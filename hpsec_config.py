@@ -365,7 +365,7 @@ class ConfigManager:
         if mode and mode.upper() == "BP":
             return []
         fractions = self.get("time_fractions", default={})
-        return sorted(fractions.items(), key=lambda x: x[1]["start"])
+        return sorted(fractions.items(), key=lambda x: x[1].get("start", 0))
 
     def get_subzones(self, parent_name):
         """Retorna les sub-zones d'una fracció principal (ordenades).

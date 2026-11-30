@@ -3514,7 +3514,8 @@ def analizar_khp_data(t_doc, y_doc_net, metadata, df_dad=None, config=None):
                 peak_info['area_original'] = area_original
                 peak_info['area'] = area_repaired
                 peak_info['area_repaired'] = area_repaired
-        except Exception:
+        except Exception as e:
+            logger.debug("Reparació cim KHP fallida: %s", e)
             irregular_top_repaired = False
 
     # === Cap final d'integració KHP (±KHP_INTEGRATION_CAP_MIN) ===
