@@ -95,7 +95,7 @@ class KHPReplicaGraphWidget(QWidget):
             ax.set_xlim(0, 1)
             ax.set_ylim(0, 1)
             ax.axis('off')
-            self.canvas.draw()
+            self.canvas.draw_idle()
             return
 
         n_replicas = len(replicas_direct)
@@ -108,7 +108,7 @@ class KHPReplicaGraphWidget(QWidget):
             self._plot_unified(ax, rep_direct, rep_uib, i + 1)
 
         self.figure.tight_layout()
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
     def _plot_unified(self, ax, rep_direct, rep_uib, replica_num):
         """Plot unified subplot: Direct (blau) + UIB (verd) + 254nm (taronja, eix dret).
@@ -430,7 +430,7 @@ class KHPReplicaGraphWidget(QWidget):
 
     def clear(self):
         self.figure.clear()
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
 
 class CalibrationLineWidget(QWidget):
@@ -493,7 +493,7 @@ class CalibrationLineWidget(QWidget):
             )
 
         self.figure.tight_layout()
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
     def _plot_regression_subplot(self, ax, cal, current_point, mode_key,
                                   current_seq_name, warning_pct, fail_pct,
@@ -660,7 +660,7 @@ class CalibrationLineWidget(QWidget):
 
     def clear(self):
         self.figure.clear()
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
 
 class HistoryBarWidget(QWidget):
@@ -731,7 +731,7 @@ class HistoryBarWidget(QWidget):
             ax.text(0.5, 0.5, "No hi ha hist\u00f2ric",
                    ha='center', va='center', fontsize=10, color='gray')
             ax.axis('off')
-            self.canvas.draw()
+            self.canvas.draw_idle()
             return
 
         if valid_indices is None:
@@ -796,14 +796,14 @@ class HistoryBarWidget(QWidget):
         ax.set_ylim(bottom=0)
 
         self.figure.tight_layout()
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
     def clear(self):
         self.figure.clear()
         self._bars = []
         self._bar_real_indices = []
         self._selected_idx = -1
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
 
 class BaselineAdjustDialog(QDialog):

@@ -1313,7 +1313,7 @@ class CalibrationLineView(QWidget):
                     transform=ax.transAxes)
             ax.set_axis_off()
             self._summary_figure.tight_layout()
-            self._summary_canvas.draw()
+            self._summary_canvas.draw_idle()
             return
 
         # Punts de regressió — buscar a regression_data d'aquesta cal o d'una altra
@@ -1425,7 +1425,7 @@ class CalibrationLineView(QWidget):
         ax.grid(True, alpha=0.3)
         ax.tick_params(labelsize=8)
         self._summary_figure.tight_layout()
-        self._summary_canvas.draw()
+        self._summary_canvas.draw_idle()
 
     def _on_summary_pdf(self):
         """Genera l'informe PDF de la calibració Direct des del summary."""
@@ -2489,7 +2489,7 @@ class CalibrationLineView(QWidget):
                 fig.tight_layout()
             except Exception:
                 pass
-            canvas.draw()
+            canvas.draw_idle()
 
             # --- Barra d'accions: Reparar pic (mateix diàleg que a Analitzar) ---
             btn_bar = QHBoxLayout()
@@ -2901,7 +2901,7 @@ class CalibrationLineView(QWidget):
 
         if not has_vigent:
             self._comparison_figure.clear()
-            self.seq_cal_comparison_canvas.draw()
+            self.seq_cal_comparison_canvas.draw_idle()
             return
 
         # --- Comparació: QTableWidget en lloc de matplotlib ---
@@ -2983,7 +2983,7 @@ class CalibrationLineView(QWidget):
             all_entries = self._seq_cal_entries or []
             if not all_entries:
                 self._seq_cal_figure.clear()
-                self.seq_cal_graph.draw()
+                self.seq_cal_graph.draw_idle()
                 return
 
             self._seq_cal_figure.clear()
@@ -3137,13 +3137,13 @@ class CalibrationLineView(QWidget):
                 self._seq_cal_figure.tight_layout()
             except Exception:
                 pass  # twinx axes: tight_layout pot fallar
-            self.seq_cal_graph.draw()
+            self.seq_cal_graph.draw_idle()
 
         except Exception as e:
             logger.warning(f"Error actualitzant gràfic SEQ_CAL: {e}")
             try:
                 self._seq_cal_figure.clear()
-                self.seq_cal_graph.draw()
+                self.seq_cal_graph.draw_idle()
             except Exception:
                 pass
 

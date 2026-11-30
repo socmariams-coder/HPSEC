@@ -135,7 +135,7 @@ if HAS_MATPLOTLIB:
             self._style_ax(ax)
             self._setup_interactive_legend(ax)
             self._figure.tight_layout()
-            self._canvas.draw()
+            self._canvas.draw_idle()
 
         @staticmethod
         def _style_ax(ax):
@@ -1957,7 +1957,7 @@ class AnalyzePanel(QWidget):
                     transform=ax.transAxes)
             ax.set_xticks([])
             ax.set_yticks([])
-            self._compare_canvas.draw()
+            self._compare_canvas.draw_idle()
             self._compare_stats.setText(
                 "<i>No es pot comparar amb una sola rèplica.</i>")
             self._review_tabs.setTabEnabled(self._review_compare_tab_idx, False)
@@ -2010,7 +2010,7 @@ class AnalyzePanel(QWidget):
             logger.warning("Error compare diff: %s", e)
 
         self._compare_figure.tight_layout()
-        self._compare_canvas.draw()
+        self._compare_canvas.draw_idle()
 
         # === Estadístiques ===
         try:
@@ -2986,7 +2986,7 @@ class AnalyzePanel(QWidget):
 
         if not names:
             ax.text(0.5, 0.5, "Sense dades", ha='center', va='center', transform=ax.transAxes)
-            self.doc_canvas.draw()
+            self.doc_canvas.draw_idle()
             return
 
         x = np.arange(len(names))
@@ -3034,7 +3034,7 @@ class AnalyzePanel(QWidget):
         self._setup_bar_hover(self.doc_figure, self.doc_canvas, ax, x, names, totals)
         self.doc_figure.tight_layout()
         self.doc_figure.subplots_adjust(bottom=0.22)
-        self.doc_canvas.draw()
+        self.doc_canvas.draw_idle()
 
     def _plot_dad_chart(self, regular, light):
         """Grafic DAD per mostra."""
@@ -3080,7 +3080,7 @@ class AnalyzePanel(QWidget):
 
         if not names:
             ax.text(0.5, 0.5, "Sense dades", ha='center', va='center', transform=ax.transAxes)
-            self.dad_canvas.draw()
+            self.dad_canvas.draw_idle()
             return
 
         x = np.arange(len(names))
@@ -3128,7 +3128,7 @@ class AnalyzePanel(QWidget):
         self._setup_bar_hover(self.dad_figure, self.dad_canvas, ax, x, names, totals)
         self.dad_figure.tight_layout()
         self.dad_figure.subplots_adjust(bottom=0.22)
-        self.dad_canvas.draw()
+        self.dad_canvas.draw_idle()
 
     @staticmethod
     def _get_line_style(data):
@@ -3222,7 +3222,7 @@ class AnalyzePanel(QWidget):
             ax.text(0.5, 0.5, "Sense dades", ha='center', va='center',
                     transform=ax.transAxes, color='#bbb',
                     fontsize=_CHART_LABEL_SIZE)
-            self.doc_overlay_canvas.draw()
+            self.doc_overlay_canvas.draw_idle()
             return
         self._draw_doc_overlay_on_ax(ax, all_samples, is_bp)
         ax.tick_params(axis='both', labelsize=_CHART_TICK_SIZE)
@@ -3238,7 +3238,7 @@ class AnalyzePanel(QWidget):
                 bbox=dict(boxstyle='round,pad=0.3', fc='#e3ecf5', ec='#c0c0c0',
                           alpha=0.85))
         self.doc_overlay_figure.tight_layout(pad=0.5)
-        self.doc_overlay_canvas.draw()
+        self.doc_overlay_canvas.draw_idle()
 
     def _plot_dad_overlay(self, regular, light):
         """Miniatura DAD overlay."""
@@ -3250,7 +3250,7 @@ class AnalyzePanel(QWidget):
             ax.text(0.5, 0.5, "Sense dades", ha='center', va='center',
                     transform=ax.transAxes, color='#bbb',
                     fontsize=_CHART_LABEL_SIZE)
-            self.dad_overlay_canvas.draw()
+            self.dad_overlay_canvas.draw_idle()
             return
         is_bp = getattr(self, '_chart_is_bp', False)
         self._draw_dad_overlay_on_ax(ax, all_samples, is_bp, wl)
@@ -3267,7 +3267,7 @@ class AnalyzePanel(QWidget):
                 bbox=dict(boxstyle='round,pad=0.3', fc='#e3ecf5', ec='#c0c0c0',
                           alpha=0.85))
         self.dad_overlay_figure.tight_layout(pad=0.5)
-        self.dad_overlay_canvas.draw()
+        self.dad_overlay_canvas.draw_idle()
 
     def _open_overlay_popup(self, chart_type):
         """Obre pop-up interactiu per l'overlay DOC o DAD."""
