@@ -12,6 +12,7 @@ Versió: 1.0
 
 import os
 import json
+import copy
 import hashlib
 import logging
 from pathlib import Path
@@ -227,8 +228,8 @@ class ConfigManager:
                 return self._migrate_config(config)
             except Exception as e:
                 logger.error(f"Error carregant configuració: {e}")
-                return DEFAULT_CONFIG.copy()
-        return DEFAULT_CONFIG.copy()
+                return copy.deepcopy(DEFAULT_CONFIG)
+        return copy.deepcopy(DEFAULT_CONFIG)
 
     def _migrate_config(self, config):
         """Migra claus obsoletes a les noves."""
@@ -270,7 +271,10 @@ class ConfigManager:
 
     def _merge_configs(self, default, saved):
         """Fusiona configuració guardada amb defaults (recursiu)."""
-        result = default.copy()
+        # deepcopy: les seccions niuades del DEFAULT no s'han de compartir per
+        # referència amb el global (set() les muta in-place → emmetzinaria els
+        # defaults de tot el procés).
+        result = copy.deepcopy(default)
         for key, value in saved.items():
             if key in result:
                 if isinstance(value, dict) and isinstance(result[key], dict):
@@ -298,7 +302,7 @@ class ConfigManager:
 
     def reset_to_defaults(self):
         """Restaura la configuració per defecte."""
-        self.config = DEFAULT_CONFIG.copy()
+        self.config = copy.deepcopy(DEFAULT_CONFIG)
         self.save()
 
     def get(self, *keys, default=None):

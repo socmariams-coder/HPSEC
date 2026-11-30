@@ -1856,8 +1856,7 @@ class AnalyzePanel(QWidget):
             logger.warning("Error persistint post auto-requantify: %s", e)
         # Refresh QuantifyPanel si està visible
         try:
-            wizard = getattr(self.main_window, '_main_wizard', None) \
-                or getattr(self.main_window, 'process_wizard', None)
+            wizard = getattr(self.main_window, 'process_panel', None)
             if wizard and hasattr(wizard, 'quantify_panel'):
                 if wizard.quantify_panel.isVisible():
                     wizard.quantify_panel.load(result)

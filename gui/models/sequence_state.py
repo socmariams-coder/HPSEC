@@ -1082,6 +1082,7 @@ def _cached_sequence_state(seq_path: str) -> SequenceState:
     st.source_path = ""
     st.twin_seq_path = ""
     st.twin_seq_name = ""
+    st.twin_match_pct = 0.0
     return st
 
 

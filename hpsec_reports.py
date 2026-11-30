@@ -13,8 +13,11 @@ Format: Estil científic, minimalista, optimitzat per impressió A4.
 
 import os
 import re
+import logging
 import numpy as np
 import pandas as pd
+
+logger = logging.getLogger(__name__)
 from datetime import datetime
 from matplotlib.backends.backend_pdf import PdfPages
 import matplotlib.pyplot as plt

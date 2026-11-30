@@ -541,9 +541,8 @@ class ExportPanel(QWidget):
 
         # Fingerprints
         try:
-            from hpsec_config import ConfigManager as Config
-            cfg = Config()
-            fp = cfg.compute_fingerprint()
+            from hpsec_config import get_config
+            fp = get_config().compute_config_fingerprint()
             parts.append(f"Config fingerprint: <code>{fp}</code>")
         except Exception:
             pass
@@ -649,8 +648,7 @@ class ExportPanel(QWidget):
                 QMessageBox.StandardButton.Cancel)
             if reply != QMessageBox.StandardButton.Yes:
                 # Saltar a Quantificar si està disponible
-                wizard = getattr(self.main_window, '_main_wizard', None) \
-                         or getattr(self.main_window, 'process_wizard', None)
+                wizard = getattr(self.main_window, 'process_panel', None)
                 if wizard and hasattr(wizard, 'tab_widget'):
                     try:
                         wizard.tab_widget.setCurrentIndex(3)  # Quantificar
