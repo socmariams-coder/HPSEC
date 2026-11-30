@@ -2852,6 +2852,53 @@ def load_khp_history(seq_path):
         return []
 
 
+def get_khp_direct_uib_factor_series(seq_path, mode=None, ref_date=None,
+                                     regime_only=False, min_area=50.0):
+    """Sèrie temporal del factor d'equivalència Direct/UIB del KHP.
+
+    Per a cada entrada del KHP_History calcula àrea_direct/àrea_uib (del camp
+    `direct_uib_factor` desat o, per a entrades antigues, de area/area_u). És
+    l'equivalència Direct↔UIB mesurada per seq amb un patró estàndard: seguida
+    en el temps marca canvis de sensibilitat (esglaó, p.ex. 0,70→1,00 = 700→1000
+    ppb) i detectors trencats (factor no-lineal amb la concentració).
+
+    Args:
+        seq_path: path per localitzar KHP_History.json
+        mode: 'COLUMN'/'BP' per filtrar (None = tots)
+        ref_date: si regime_only, filtra al règim que conté aquesta data
+        regime_only: True → només entrades del mateix règim instrumental
+        min_area: àrea mínima (Direct i UIB) per marcar el punt com a fiable
+
+    Returns:
+        llista de dicts {seq_name, date, mode, conc_ppm, factor, reliable}
+        ordenada per data i concentració.
+    """
+    cals = load_khp_history(seq_path)
+    if regime_only:
+        cals = filter_history_by_regime(cals, ref_date=ref_date)
+    out = []
+    for e in cals:
+        if mode and str(e.get('mode', '')).upper() != str(mode).upper():
+            continue
+        a = e.get('area') or 0
+        au = e.get('area_u') or 0
+        fac = e.get('direct_uib_factor')
+        if fac is None and a > 0 and au > 0:
+            fac = a / au
+        if fac is None:
+            continue
+        out.append({
+            "seq_name": e.get('seq_name'),
+            "date": str(e.get('seq_date') or e.get('date') or '')[:10],
+            "mode": e.get('mode'),
+            "conc_ppm": e.get('conc_ppm'),
+            "factor": float(fac),
+            "reliable": bool(a >= min_area and au >= min_area),
+        })
+    out.sort(key=lambda r: (r["date"] or "", r["conc_ppm"] or 0))
+    return out
+
+
 def save_khp_history(seq_path, calibrations):
     """
     Guarda l'històric de calibracions KHP.
@@ -4020,6 +4067,15 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
     shift_min_u = khp_data.get('shift_min_uib', 0)
     d254_u = khp_data.get('a254_doc_ratio_uib', 0)
 
+    # --- Factor d'equivalència Direct/UIB del KHP ---
+    # El KHP du els dos senyals; el ratio àrea_direct/àrea_uib és l'equivalència
+    # Direct↔UIB MESURADA per a aquesta seq (la mateixa que la repesca necessita).
+    # Seguit en el temps (historial KHP, filtrat per règim) revela canvis de
+    # sensibilitat (esglaó, p.ex. 0,70→1,00 = 700→1000 ppb) i detectors trencats
+    # (factor no-lineal amb la concentració). None si manca algun dels dos senyals.
+    direct_uib_factor = ((area / area_u)
+                         if (area and area > 0 and area_u and area_u > 0) else None)
+
     # --- 254nm ---
     area_254 = khp_data.get('a254_area', 0)
     if area_254 > 0:
@@ -4126,6 +4182,7 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
         "shift_sec_u": shift_sec_u,        # Shift temporal UIB (segons)
         "shift_min_u": shift_min_u,        # Shift temporal UIB (minuts)
         "d254_u": d254_u,                  # Ratio DOC/254 amb UIB
+        "direct_uib_factor": direct_uib_factor,  # àrea_direct/àrea_uib = equivalència Direct↔UIB mesurada del KHP
         "bigaussian_uib": khp_data.get('bigaussian_uib'),  # Bigaussian fit UIB
 
         # =====================================================================
