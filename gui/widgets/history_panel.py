@@ -29,6 +29,7 @@ from hpsec_calibrate import (
     get_calibration_intercept,
     get_regimes,
     get_regime_for_date,
+    get_history_path,
 )
 
 import logging
@@ -340,7 +341,23 @@ class HistoryPanel(QWidget):
                     self.uib_sens_filter.setCurrentIndex(idx)
         except Exception:
             pass
-        self._load_history()
+        # Guard: l'historial és global (no per-seq) i recarregar-lo redibuixa 7
+        # figures. Només es recarrega la 1a vegada o si KHP_History.json ha canviat.
+        if self._history_needs_reload():
+            self._load_history()
+
+    def _history_needs_reload(self) -> bool:
+        """True si cal recarregar: primera vegada o KHP_History.json modificat."""
+        try:
+            p = get_history_path(None)
+            m = os.path.getmtime(p) if (p and os.path.exists(p)) else 0.0
+        except Exception:
+            return True
+        if (getattr(self, "_last_history_mtime", None) == m
+                and getattr(self, "_all_calibrations", None)):
+            return False
+        self._last_history_mtime = m
+        return True
 
     def _load_history(self):
         """Carrega tot l'històric de calibracions des de REGISTRY/KHP_History.json."""
@@ -1070,7 +1087,7 @@ class HistoryPanel(QWidget):
             ax1.set_ylim(0, 1)
 
         self.area_figure.tight_layout()
-        self.area_canvas.draw()
+        self.area_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 2: t_max (Deriva) - colors per mode, símbols per mode
@@ -1116,7 +1133,7 @@ class HistoryPanel(QWidget):
             ax2.set_ylim(0, 1)
 
         self.tmax_figure.tight_layout()
-        self.tmax_canvas.draw()
+        self.tmax_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 3: RF_MASS - colors per VOLUM, símbols per mode
@@ -1199,7 +1216,7 @@ class HistoryPanel(QWidget):
             ax3.set_ylim(0, 1)
 
         self.rfv_figure.tight_layout()
-        self.rfv_canvas.draw()
+        self.rfv_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 4: D/254 - colors per concentració KHP
@@ -1260,7 +1277,7 @@ class HistoryPanel(QWidget):
             ax4.set_ylim(0, 1)
 
         self.ratio_figure.tight_layout()
-        self.ratio_canvas.draw()
+        self.ratio_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 5: FWHM - colors per mode
@@ -1311,7 +1328,7 @@ class HistoryPanel(QWidget):
             ax5.set_ylim(0, 1)
 
         self.fwhm_figure.tight_layout()
-        self.fwhm_canvas.draw()
+        self.fwhm_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 6: UIB Ratio (Àrea Direct / Àrea UIB)
@@ -1429,7 +1446,7 @@ class HistoryPanel(QWidget):
             ax6.set_ylim(0, 1)
 
         self.uib_figure.tight_layout()
-        self.uib_canvas.draw()
+        self.uib_canvas.draw_idle()
 
         # =====================================================================
         # Gràfic 7: Levey-Jennings (desviació % vs calibració vigent)
@@ -1662,7 +1679,7 @@ class HistoryPanel(QWidget):
                 fontsize=7, color='#7F8C8D', y=0.99)
 
         self.lj_figure.tight_layout()
-        self.lj_canvas.draw()
+        self.lj_canvas.draw_idle()
 
     def _export_csv(self):
         """Exporta les calibracions visibles a CSV."""

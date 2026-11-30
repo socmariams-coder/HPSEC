@@ -81,6 +81,7 @@ class CalibratePanel(QWidget):
     def reset(self):
         """Reinicia el panel al seu estat inicial."""
         self.calibration_data = None
+        self._last_checked_seq_path = "__INIT__"  # força re-check al proper showEvent
         self.worker = None
         self._existing_calibration = None
         self._all_calibrations = []
@@ -131,8 +132,16 @@ class CalibratePanel(QWidget):
             self._toc_align_info.setText("")
 
     def showEvent(self, event):
-        """Quan el panel es mostra, comprovar si hi ha calibració existent."""
+        """Quan el panel es mostra, comprovar si hi ha calibració existent.
+
+        Guard per seq_path: el `_check_existing_calibration` (que pot arribar a
+        disparar una calibració sencera) només s'executa quan canvia la SEQ, no
+        cada cop que es torna a mostrar el tab."""
         super().showEvent(event)
+        seq_path = getattr(self.main_window, "seq_path", None)
+        if seq_path == getattr(self, "_last_checked_seq_path", "__INIT__"):
+            return
+        self._last_checked_seq_path = seq_path
         self._check_existing_calibration()
 
     def _check_existing_calibration(self):
