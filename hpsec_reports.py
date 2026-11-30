@@ -402,7 +402,7 @@ def _plot_sample_chromatogram(ax, sample_name, replicas):
                     if "254" in str(col):
                         y254 = df_dad[col].values
                         break
-            except:
+            except Exception:
                 pass
 
         # Format arrays

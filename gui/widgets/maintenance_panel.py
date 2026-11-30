@@ -432,7 +432,7 @@ class MaintenancePanel(QWidget):
             try:
                 year = e['date'][:4]
                 years.add(year)
-            except:
+            except Exception:
                 pass
 
         for year in sorted(years, reverse=True):
@@ -501,7 +501,7 @@ class MaintenancePanel(QWidget):
             try:
                 date_obj = datetime.strptime(event['date'], "%Y-%m-%d")
                 date_display = date_obj.strftime("%d/%m/%Y")
-            except:
+            except Exception:
                 date_display = event['date']
             self.events_table.setItem(row, 0, QTableWidgetItem(date_display))
 

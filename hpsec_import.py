@@ -2337,7 +2337,7 @@ def _save_toc_calc_to_masterfile(master_path, toc_calc_df):
         return False
 
 
-def compute_toc_calc(master_data, toc_df):
+def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured_out=None):
     """
     Calcula 4-TOC_CALC in-memory quan no existeix al MasterFile (ex: plantilla).
 
@@ -2347,6 +2347,11 @@ def compute_toc_calc(master_data, toc_df):
     - Calcula net_delay des de 0-INFO (hora HPLC - hora TOC)
     - Assigna cada punt TOC a la injecció corresponent
 
+    Si es passa `warnings_out` / `warnings_structured_out` (llistes), s'hi
+    aboquen els avisos generats aquí — en especial el CRÍTIC "delay desconegut"
+    (l'assignació TOC→injecció pot ser incorrecta). Sense acumulador, aquests
+    avisos es perdien i l'usuari no en veia cap.
+
     Returns:
         pd.DataFrame amb columnes [TOC_Row, Sample, Temps_Relatiu (min), Inj_Index]
         o None si no es pot calcular.
@@ -2355,12 +2360,19 @@ def compute_toc_calc(master_data, toc_df):
     warnings = []
     warnings_structured = []
 
+    def _flush_warnings():
+        if warnings_out is not None:
+            warnings_out.extend(warnings)
+        if warnings_structured_out is not None:
+            warnings_structured_out.extend(warnings_structured)
+
     # 1. Obtenir HPLC-SEQ amb timestamps
     df_seq = master_data.get("hplc_seq")
     if df_seq is None:
         df_seq = master_data.get("seq")
     if df_seq is None or (hasattr(df_seq, 'empty') and df_seq.empty):
         logger.debug("compute_toc_calc: No hi ha 1-HPLC-SEQ")
+        _flush_warnings()
         return None
 
     # Trobar columnes rellevants
@@ -2551,6 +2563,7 @@ def compute_toc_calc(master_data, toc_df):
         })
 
     if not rows:
+        _flush_warnings()
         return None
 
     toc_calc_df = pd.DataFrame(rows)
@@ -2593,6 +2606,7 @@ def compute_toc_calc(master_data, toc_df):
             )
 
     logger.debug(f"compute_toc_calc: Calculat 4-TOC_CALC amb {len(toc_calc_df)} files")
+    _flush_warnings()
     return toc_calc_df
 
 
@@ -4237,7 +4251,10 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     if _toc_calc_existed else
                     "4-TOC_CALC no trobat al MasterFile, calculant automàticament..."
                 )
-                toc_calc_df = compute_toc_calc(result["master_data"], toc_df)
+                toc_calc_df = compute_toc_calc(
+                    result["master_data"], toc_df,
+                    warnings_out=result.setdefault("warnings", []),
+                    warnings_structured_out=result.setdefault("warnings_structured", []))
                 if toc_calc_df is not None and not toc_calc_df.empty:
                     # Actualitzar master_data amb el toc_calc calculat
                     result["master_data"]["toc_calc"] = toc_calc_df
@@ -4721,7 +4738,11 @@ def import_sequence(seq_path, config=None, progress_callback=None):
         result["master_data"]["toc"] = None
 
     # Generar avisos estructurats (nou sistema)
-    result["warnings_structured"] = _generate_import_warnings(result)
+    # Preservar els avisos estructurats ja acumulats (p.ex. delay desconegut de
+    # compute_toc_calc, o reassignació BP fallida) — _generate_import_warnings en
+    # construïa una llista nova i els descartava.
+    _pre_structured = result.get("warnings_structured", [])
+    result["warnings_structured"] = _generate_import_warnings(result) + _pre_structured
     result["warning_level"] = get_max_warning_level(result["warnings_structured"])
 
     return result
@@ -5578,7 +5599,10 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         # Si 4-TOC_CALC és buit o degradat, calcular i guardar al MasterFile
         if (_needs_regen or toc_calc_df is None or toc_calc_df.empty) and toc_df is not None:
             master_data = llegir_masterfile_nou(master_path)
-            computed = compute_toc_calc(master_data, toc_df)
+            computed = compute_toc_calc(
+                master_data, toc_df,
+                warnings_out=result.setdefault("warnings", []),
+                warnings_structured_out=result.setdefault("warnings_structured", []))
             if computed is not None and not computed.empty:
                 saved = _save_toc_calc_to_masterfile(master_path, computed)
                 if saved:
@@ -6091,7 +6115,10 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
     # Si 4-TOC_CALC és buit o degradat, calcular i guardar al MasterFile
     if (_needs_regen or toc_calc_df is None or toc_calc_df.empty) and toc_df is not None:
         master_data_temp = llegir_masterfile_nou(master_path)
-        computed = compute_toc_calc(master_data_temp, toc_df)
+        computed = compute_toc_calc(
+            master_data_temp, toc_df,
+            warnings_out=imported_data.setdefault("warnings", []),
+            warnings_structured_out=imported_data.setdefault("warnings_structured", []))
         if computed is not None and not computed.empty:
             saved = _save_toc_calc_to_masterfile(master_path, computed)
             if saved:

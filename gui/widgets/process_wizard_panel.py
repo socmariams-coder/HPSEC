@@ -1504,7 +1504,7 @@ class ProcessWizardPanel(QWidget):
                         with open(json_file, 'r', encoding='utf-8') as f:
                             data = json.load(f)
                         error_msg = data.get("error", data.get("error_message", "Error no especificat"))
-        except:
+        except Exception:
             pass
 
         QMessageBox.critical(
@@ -2147,7 +2147,7 @@ class ProcessWizardPanel(QWidget):
                 if method or mode:
                     self.seq_info.setText(f"({method} / {mode})")
                     return
-        except:
+        except Exception:
             pass
         self.seq_info.setText("")
 

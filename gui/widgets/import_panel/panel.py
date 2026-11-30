@@ -87,7 +87,7 @@ def load_sample_types_config():
             with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
                 config = json.load(f)
                 return config.get("sample_types", default_types)
-    except:
+    except Exception:
         pass
     return default_types
 
@@ -1593,7 +1593,7 @@ class ImportPanel(QWidget):
                 sample_name = name_item.data(Qt.UserRole) if name_item else ""
                 try:
                     replica = int(rep_item.text()) if rep_item else 1
-                except:
+                except Exception:
                     replica = 1
 
                 # Si l'usuari ha seleccionat un fitxer del dropdown (nom real),
@@ -2024,7 +2024,7 @@ class ImportPanel(QWidget):
 
                 try:
                     replica = int(rep_text) if rep_text.isdigit() else 1
-                except:
+                except Exception:
                     replica = 1
                 dialog = ChromatogramPreviewDialog(
                     self,
@@ -2109,7 +2109,7 @@ class ImportPanel(QWidget):
             sample_name = name_item.data(Qt.UserRole)
             try:
                 replica = int(rep_item.text())
-            except:
+            except Exception:
                 replica = 1
 
             # Comprovar UIB
