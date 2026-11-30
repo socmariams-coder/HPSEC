@@ -144,7 +144,6 @@ def _provenance(sample, config, net_delay_min):
         "dad_replica": sel.get("dad"),
         # Alineació temporal (abans no quedava registrada enlloc)
         "shift_direct_min": _num(align.get("shift_direct_min"), 4),
-        "shift_uib_min": _num(align.get("shift_uib_min"), 4),
         # Alineació de retenció entre seqüències (ancorada al KHP a 254 nm): el
         # temps de les traces ja ve desplaçat per aquest delta; aquí es documenta.
         "retention_shift_min": _num(ret.get("delta_t"), 4) if _ret_applied else 0,
@@ -165,11 +164,9 @@ def _provenance(sample, config, net_delay_min):
         "calibration_source": q.get("calibration_source"),
         # QUINA recta i QUIN règim (abans només un fingerprint de seqüència)
         "calibration_id_doc": q.get("calibration_id_direct"),
-        "calibration_id_uib": q.get("calibration_id_uib"),
         "regime_id": q.get("regime_id"),
         "repaired": bool(sample.get("repaired") or rep_d.get("applied") or rep_u.get("applied")),
         "repaired_direct": bool(rep_d.get("applied")),
-        "repaired_uib": bool(rep_u.get("applied")),
         "anomalies": anom_codes,
     }
 
@@ -188,7 +185,6 @@ def _results_columns(target_wls):
         ("sample_type", "string", "", "SAMPLE, BLANK, CONTROL or KHP (standard)"),
         ("valid", "boolean", "", "Whether the selected replica passed quality checks"),
         ("conc_ppm_doc", "number", "mg C/L", "DOC concentration from the direct TOC signal"),
-        ("conc_ppm_uib", "number", "mg C/L", "Secondary/indicative only: UIB (UV-persulfate) signal quantified with the DOC-Direct calibration. There is no independent UIB calibration, so this is NOT a calibrated result; use conc_ppm_doc as the reported value."),
         ("doc_area_total", "number", "a.u.*min", "Total integrated DOC peak area"),
     ]
     for fr in FRACTIONS:
@@ -208,7 +204,6 @@ def _results_columns(target_wls):
         ("doc_replica", "string", "", "Selected DOC replica"),
         ("dad_replica", "string", "", "Selected DAD (UV) replica"),
         ("shift_direct_min", "number", "min", "Time-shift applied to the DOC-Direct signal during alignment"),
-        ("shift_uib_min", "number", "min", "Time-shift applied to the DOC-UIB signal during alignment"),
         ("retention_shift_min", "number", "min", "KHP-anchored retention shift added to the trace time axis so all sequences share a common KHP position across the column lifetime (COLUMN only; 0 if not applied)"),
         ("retention_khp_obs_min", "number", "min", "Observed KHP apex (254 nm) in this sequence before alignment"),
         ("retention_khp_ref_min", "number", "min", "Reference KHP apex (254 nm) all sequences are aligned to"),
@@ -225,11 +220,9 @@ def _results_columns(target_wls):
         ("volume_source", "string", "", "Origin of the injection volume (manifest/0-INFO/calibration/assumed)"),
         ("calibration_source", "string", "", "Origin of the calibration applied"),
         ("calibration_id_doc", "string", "", "Identifier of the DOC calibration curve applied"),
-        ("calibration_id_uib", "string", "", "Identifier of the UIB calibration curve applied (if any)"),
         ("regime_id", "string", "", "Instrumental regime (comparability block) of the sequence"),
-        ("repaired", "boolean", "", "Whether any peak apex was repaired (DOC or UIB)"),
+        ("repaired", "boolean", "", "Whether any peak apex was repaired"),
         ("repaired_direct", "boolean", "", "Whether the DOC-Direct peak apex was repaired"),
-        ("repaired_uib", "boolean", "", "Whether the DOC-UIB peak apex was repaired"),
         ("anomalies", "string", "", "Semicolon-separated quality anomaly codes"),
     ]
     return cols + prov
@@ -256,7 +249,6 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
         "valid": ("" if is_light else (not is_invalid)),
         "conc_ppm_doc": _num(q.get("concentration_ppm_direct")
                              or q.get("concentration_ppm"), 4),
-        "conc_ppm_uib": _num(q.get("concentration_ppm_uib"), 4),
         "doc_area_total": _num(doc.get("total"), 3),
     }
     total_doc = doc.get("total") or 0
@@ -435,7 +427,7 @@ def _build_datapackage(seq_name, seq_date, mode, target_wls, results_cols,
         "dialect": {"delimiter": CSV_SEP},
         "schema": {"fields": fields(results_cols),
                    "primaryKey": ["sample"]},
-        "description": ("One row per sample: identity, DOC/UIB concentrations, DOC and "
+        "description": ("One row per sample: identity, DOC concentration, DOC and "
                         "UV fraction areas, and full processing provenance."),
     }]
     for res in trace_resources:
@@ -499,14 +491,12 @@ description) plus the processing provenance and calibration used.
 
 FILES
 -----
-  results_SEC.csv        One row per sample. Sample identity, DOC/UIB
-                         concentrations (mg C/L), DOC and UV fraction areas,
+  results_SEC.csv        One row per sample. Sample identity, DOC
+                         concentration (mg C/L), DOC and UV fraction areas,
                          and the processing recipe (injection, smoothing,
                          baseline, delay, calibration, volume, anomalies).
                          Reported concentration = conc_ppm_doc (direct TOC
-                         signal). conc_ppm_uib is SECONDARY/INDICATIVE only:
-                         the UIB signal quantified with the DOC-Direct
-                         calibration (there is no independent UIB calibration).
+                         signal).
   traces/                One CSV per sample with the time-resolved chromatogram.
                          COLUMN mode: columns are time_min, doc and one column
                          per UV wavelength (a220 ... a362).

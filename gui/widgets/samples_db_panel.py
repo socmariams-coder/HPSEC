@@ -214,80 +214,6 @@ class SamplesDBPanel(QWidget):
         self._configure_table(self._inv_table)
         layout.addWidget(self._inv_table, 1)
 
-        # --- Packaging (collapsible) ---
-        self._pkg_group = self._build_packaging_section()
-        layout.addWidget(self._pkg_group)
-
-    # ------------------------------------------------------------------
-    # Packaging section (collapsible)
-    # ------------------------------------------------------------------
-
-    def _build_packaging_section(self):
-        grp = QGroupBox("Empaquetar")
-        grp.setCheckable(True)
-        grp.setChecked(False)
-        grp.setStyleSheet("QGroupBox { font-weight: bold; }")
-
-        lay = QVBoxLayout(grp)
-        lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(8)
-
-        # SEQ selector row
-        seq_row = QHBoxLayout()
-        seq_row.addWidget(QLabel("Seqüència:"))
-        self._seq_combo = QComboBox()
-        self._seq_combo.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Fixed)
-        seq_row.addWidget(self._seq_combo)
-        lay.addLayout(seq_row)
-
-        # Content + destination row
-        opts_row = QHBoxLayout()
-        opts_row.addWidget(QLabel("Contingut:"))
-        self._pkg_excel = QCheckBox("Excels")
-        self._pkg_excel.setChecked(True)
-        opts_row.addWidget(self._pkg_excel)
-        self._pkg_summary = QCheckBox("SUMMARY")
-        self._pkg_summary.setChecked(True)
-        opts_row.addWidget(self._pkg_summary)
-        self._pkg_raw = QCheckBox("CSV RAW")
-        opts_row.addWidget(self._pkg_raw)
-        self._pkg_proc = QCheckBox("CSV PROC")
-        opts_row.addWidget(self._pkg_proc)
-        self._pkg_pdf = QCheckBox("PDF")
-        opts_row.addWidget(self._pkg_pdf)
-
-        opts_row.addSpacing(12)
-
-        # Destination
-        opts_row.addWidget(QLabel("Dest\u00ed:"))
-        self._pkg_path_edit = QLineEdit()
-        self._pkg_path_edit.setReadOnly(True)
-        self._pkg_path_edit.setPlaceholderText("Carpeta de sortida...")
-        self._pkg_path_edit.setMinimumWidth(200)
-        opts_row.addWidget(self._pkg_path_edit)
-        browse_btn = QPushButton("\U0001f4c1")
-        browse_btn.setFixedWidth(30)
-        browse_btn.clicked.connect(self._browse_pkg_dest)
-        opts_row.addWidget(browse_btn)
-        self._pkg_zip = QCheckBox("ZIP")
-        opts_row.addWidget(self._pkg_zip)
-
-        opts_row.addSpacing(12)
-
-        self._pkg_btn = QPushButton("Empaquetar")
-        self._pkg_btn.setStyleSheet(
-            f"background-color: {COLOR_PRIMARY}; color: white; "
-            "font-weight: bold; padding: 4px 16px;")
-        self._pkg_btn.clicked.connect(self._on_package)
-        opts_row.addWidget(self._pkg_btn)
-
-        opts_row.addStretch()
-
-        lay.addLayout(opts_row)
-
-        return grp
-
     # ------------------------------------------------------------------
     # Table helpers
     # ------------------------------------------------------------------
@@ -333,12 +259,9 @@ class SamplesDBPanel(QWidget):
             self._scan_seqs()
 
     def set_current_seq(self, seq_path):
-        """Called from wizard to pre-select last processed SEQ."""
-        if not seq_path:
-            return
-        # If already initialized, update combo selection
-        if self._initialized and self._all_seqs:
-            self._select_seq_in_combo(seq_path)
+        """Called from wizard. El selector de SEQ (empaquetat Excel) s'ha
+        retirat; l'inventari ja mostra totes les seqüències, no cal fer res."""
+        return
 
     # ------------------------------------------------------------------
     # Scanning
@@ -357,23 +280,6 @@ class SamplesDBPanel(QWidget):
         self._all_seqs = seqs
         self._refresh_btn.setEnabled(True)
 
-        # Populate SEQ combo (for packaging)
-        self._seq_combo.blockSignals(True)
-        self._seq_combo.clear()
-        mw_seq = self.main_window.seq_path
-
-        for i, s in enumerate(seqs):
-            label = f"{s['name']}  ({s['method']})"
-            if (mw_seq and
-                    os.path.normpath(s["path"]) == os.path.normpath(mw_seq)):
-                label = f"\u2605 {label}"
-            self._seq_combo.addItem(label, s["path"])
-        self._seq_combo.blockSignals(False)
-
-        # Pre-select current SEQ in combo
-        if mw_seq:
-            self._select_seq_in_combo(mw_seq)
-
         # Populate inventory filter
         self._inv_seq_filter.blockSignals(True)
         self._inv_seq_filter.clear()
@@ -388,13 +294,6 @@ class SamplesDBPanel(QWidget):
 
         # Build inventory
         self._build_and_show_inventory()
-
-    def _select_seq_in_combo(self, seq_path):
-        norm = os.path.normpath(seq_path)
-        for i in range(self._seq_combo.count()):
-            if os.path.normpath(self._seq_combo.itemData(i) or "") == norm:
-                self._seq_combo.setCurrentIndex(i)
-                return
 
     # ------------------------------------------------------------------
     # Inventory (per mostra)
@@ -538,75 +437,3 @@ class SamplesDBPanel(QWidget):
         """Re-filter the inventory table based on search/seq filter."""
         if self._inventory:
             self._populate_inventory_table()
-
-    # ------------------------------------------------------------------
-    # Packaging
-    # ------------------------------------------------------------------
-
-    def _browse_pkg_dest(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "Selecciona carpeta de sortida")
-        if folder:
-            self._pkg_path_edit.setText(folder)
-
-    def _on_package(self):
-        """Package the currently selected SEQ using export_sequence."""
-        idx = self._seq_combo.currentIndex()
-        if idx < 0 or idx >= len(self._all_seqs):
-            QMessageBox.warning(
-                self, "Av\u00eds",
-                "Selecciona una seq\u00fc\u00e8ncia primer.")
-            return
-
-        seq_info = self._all_seqs[idx]
-        data = self._seq_cache.get(seq_info["path"])
-        if not data:
-            # Try loading it
-            data = _load_analysis_json(seq_info["path"])
-            if data:
-                self._seq_cache[seq_info["path"]] = data
-
-        if not data:
-            QMessageBox.warning(
-                self, "Av\u00eds",
-                "Les dades de la seq\u00fc\u00e8ncia no estan carregades.")
-            return
-
-        sg = data.get("samples_grouped", {})
-        if not sg:
-            QMessageBox.warning(
-                self, "Av\u00eds", "No hi ha mostres per empaquetar.")
-            return
-
-        # Determine output dir
-        output_dir = self._pkg_path_edit.text().strip()
-        if not output_dir:
-            output_dir = os.path.join(seq_info["path"], "RESULTATS")
-
-        method = seq_info.get("method", "COLUMN")
-
-        try:
-            from hpsec_export import export_sequence
-
-            result = export_sequence(
-                samples_grouped=sg,
-                output_dir=output_dir,
-                mode=method,
-                seq_path=seq_info["path"],
-                export_raw=self._pkg_raw.isChecked(),
-                export_processed=self._pkg_proc.isChecked(),
-            )
-
-            n = result.get("n_exported", 0)
-            errs = result.get("n_errors", 0)
-            msg = f"Exportades {n} mostres a:\n{output_dir}"
-            if errs > 0:
-                msg += f"\n({errs} errors)"
-
-            QMessageBox.information(self, "Empaquetat", msg)
-
-        except Exception as e:
-            logger.error("Export error: %s", e)
-            QMessageBox.critical(
-                self, "Error",
-                f"Error durant l'exportaci\u00f3:\n{e}")

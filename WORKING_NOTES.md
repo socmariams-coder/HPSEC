@@ -4,7 +4,48 @@ Historial detallat de decisions i troballes per sessió. Separat de
 CLAUDE.md perquè el context de sessió no carregui ~700 línies de diari;
 consultar quan es necessiti el context històric d'un tema concret.
 
-> Last updated: 2026-11-26
+> Last updated: 2026-11-30
+
+### Neteja: model d'exportació antic fora + UIB fora del lliurament (2026-11-30)
+
+**Context:** auditoria de sortides (la usuària sospitava volum excessiu/redundant).
+Dues decisions seves: (1) retirar el **model d'exportació antic** (Excel + CSV
+raw/processed + SUMMARY); (2) treure la **calibració/quantificació UIB** del
+lliurament i els informes ("no ho tenim controlat").
+
+**Model antic fora:**
+- `samples_db_panel.py`: eliminada la secció d'empaquetar (botó "Empaquetar",
+  `_build_packaging_section`, `_on_package`, `_browse_pkg_dest`, selector de SEQ
+  `_seq_combo` i caselles `_pkg_*`). L'inventari de mostres es manté intacte.
+  `set_current_seq` queda com a no-op (el wizard encara el crida).
+- `hpsec_export.py`: reduït a utilitat de config+zip. Eliminats `write_final_excel`,
+  `write_light_excel`, `export_sequence`, els `_build_*_sheet`, `generate_summary_excel/csv`,
+  `write_csv_raw/processed`, `write_metadata_json` i ajudants. **Conservat**:
+  `DEFAULT_EXPORT_CONFIG`, `_load_export_config`, `create_export_zip` (els usa l'Export tab).
+  Versió del mòdul 2.2.0 → 3.0.0.
+- Això **elimina la funció "número de SEQ al nom de fitxer"** (vivia només a la via
+  Excel) i el seu test `test_nom_fitxer_amb_seq`. El FAIR no la necessita (traces amb
+  data + carpeta per SEQ). L'Export tab (`export_panel`) ja lliurava només FAIR+PDF.
+
+**UIB fora del lliurament (opció A):**
+- `hpsec_fair.py`: tretes les columnes `conc_ppm_uib`, `shift_uib_min`,
+  `calibration_id_uib`, `repaired_uib` de `results_SEC` (esquema + fila), i les
+  mencions UIB del README i de la descripció del datapackage. Verificat: paquet FAIR
+  regenerat (309_SEQ) → **0 mencions UIB** a datapackage/README/capçalera results_SEC.
+- `hpsec_reports.py`: informe d'anàlisi (PDF) sense columnes `A_UIB`/`ppm_U`
+  (capçalera i amplades reajustades a 11 columnes).
+- **Informe de calibració DUAL (Direct+UIB) eliminat** (`generate_dual_calibration_report`,
+  ~670 línies) + els dos botons a `global_calibration_panel.py` passen a generar només
+  l'informe de la calibració Direct.
+- NO tocat: el subsistema intern de calibració UIB (`rf_mass_uib`, corba UIB al panell
+  de calibració) — opció B, per a més endavant si es vol netejar del tot.
+
+**Serrell obert:** a la columna `anomalies` de `results_SEC` encara hi poden aparèixer
+codis de qualitat del senyal UIB (p. ex. `IRREGULAR_TOP_UIB`). Són diagnòstics, no
+resultats; pendent de decidir si es filtren del lliurament.
+
+**Verificació:** tots els fitxers compilen; imports offscreen dels panells OK; bateria
+**77/77** (81→77 pels 4 checks del test eliminat); paquet FAIR regenerat net d'UIB.
 
 ### Icona de timeout a la taula d'Analitzar (2026-11-26)
 

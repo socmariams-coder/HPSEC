@@ -1428,21 +1428,15 @@ class CalibrationLineView(QWidget):
         self._summary_canvas.draw()
 
     def _on_summary_pdf(self):
-        """Genera informe PDF des del summary (dual si ambdós senyals disponibles)."""
+        """Genera l'informe PDF de la calibració Direct des del summary."""
         try:
-            from hpsec_reports import generate_calibration_report, generate_dual_calibration_report
+            from hpsec_reports import generate_calibration_report
 
             cal_direct = get_active_global_calibration(signal='direct')
-            cal_uib = get_active_global_calibration(signal='uib')
-
-            if cal_direct and cal_uib:
-                pdf_path = generate_dual_calibration_report()
-            elif cal_direct:
+            if cal_direct:
                 pdf_path = generate_calibration_report(cal_direct)
-            elif cal_uib:
-                pdf_path = generate_calibration_report(cal_uib)
             else:
-                QMessageBox.warning(self, "Avís", "No hi ha calibració activa.")
+                QMessageBox.warning(self, "Avís", "No hi ha calibració Direct activa.")
                 return
 
             if pdf_path and os.path.exists(pdf_path):
@@ -3746,43 +3740,25 @@ class CalibrationLineView(QWidget):
         return [s for s in available if s not in self._cal_applied_signals]
 
     def _on_generate_cal_report(self):
-        """Genera informe PDF (dual si ambdós senyals disponibles)."""
+        """Genera l'informe PDF de la calibració activa (Direct)."""
         try:
-            from hpsec_reports import generate_calibration_report, generate_dual_calibration_report
+            from hpsec_reports import generate_calibration_report
 
-            # Si ambdós senyals tenen calibració, generar dual
-            cal_direct = get_active_global_calibration(signal='direct')
-            cal_uib = get_active_global_calibration(signal='uib')
-
-            if cal_direct and cal_uib:
-                # Verificar que almenys un té regression_data
-                has_reg = (cal_direct.get('regression_data') or
-                           cal_uib.get('regression_data'))
-                if not has_reg:
-                    QMessageBox.information(
-                        self, "Info",
-                        "Cap calibració activa té dades de regressió emmagatzemades.\n"
-                        "Les calibracions aplicades abans d'aquesta actualització no inclouen\n"
-                        "les dades de regressió necessàries per l'informe complet."
-                    )
-                    return
-                pdf_path = generate_dual_calibration_report()
-            else:
-                signal = getattr(self, '_seq_cal_signal', 'direct') or 'direct'
-                sens = getattr(self, '_seq_cal_sensitivity', None)
-                cal = get_active_global_calibration(signal=signal, sensitivity=sens)
-                if not cal:
-                    QMessageBox.warning(self, "Avís", "No hi ha calibració activa.")
-                    return
-                if not cal.get('regression_data'):
-                    QMessageBox.information(
-                        self, "Info",
-                        "La calibració activa no té dades de regressió emmagatzemades.\n"
-                        "Les calibracions aplicades abans d'aquesta actualització no inclouen\n"
-                        "les dades de regressió necessàries per l'informe complet."
-                    )
-                    return
-                pdf_path = generate_calibration_report(cal)
+            signal = getattr(self, '_seq_cal_signal', 'direct') or 'direct'
+            sens = getattr(self, '_seq_cal_sensitivity', None)
+            cal = get_active_global_calibration(signal=signal, sensitivity=sens)
+            if not cal:
+                QMessageBox.warning(self, "Avís", "No hi ha calibració activa.")
+                return
+            if not cal.get('regression_data'):
+                QMessageBox.information(
+                    self, "Info",
+                    "La calibració activa no té dades de regressió emmagatzemades.\n"
+                    "Les calibracions aplicades abans d'aquesta actualització no inclouen\n"
+                    "les dades de regressió necessàries per l'informe complet."
+                )
+                return
+            pdf_path = generate_calibration_report(cal)
             if pdf_path and os.path.exists(pdf_path):
                 QMessageBox.information(
                     self, "Informe generat",
