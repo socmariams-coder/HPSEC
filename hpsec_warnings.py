@@ -228,6 +228,19 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Indicar la sensibilitat UIB al MasterFile (0-INFO) i reimportar",
     },
+    "ANA_RECOVERED_FROM_UIB": {
+        "severity": WarningLevel.WARNING,
+        "label": "Recuperat des d'UIB",
+        "icon": "U",
+        "description": "La mostra no té DOC Direct; el Direct s'ha recuperat "
+                       "(repesca) estimant-lo des del senyal UIB (factor "
+                       "sensibilitat/1000). Dada utilitzable però distingible "
+                       "d'una mesura Direct real.",
+        "stage": "analyze",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Interpretar com a valor recuperat; si cal exactitud, repetir amb DOC Direct",
+    },
 
     # === Anomalies d'anàlisi (per rèplica) ===
     "IRREGULAR_TOP_DIRECT": {  # formerly BATMAN_DIRECT — jagged/batman artifact

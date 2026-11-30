@@ -951,9 +951,13 @@ def _recommend_replica_multi(replicas_dict, pairwise_comparisons, mode="COLUMN")
             "dad": {"replica": "1", "score": 0, "reason": "Sense rèpliques"},
         }
     if len(keys) == 1:
+        k0 = keys[0]
+        _s, _reason, _valid, _rep = _score_replica_doc(k0, replicas_dict[k0])
         return {
-            "doc": {"replica": keys[0], "score": 0.5, "reason": "Rèplica única"},
-            "dad": {"replica": keys[0], "score": 0.5, "reason": "Rèplica única"},
+            "doc": {"replica": k0, "score": 0.5,
+                    "reason": "Rèplica única" if _valid else _reason,
+                    "valid": _valid, "repairable": _rep},
+            "dad": {"replica": k0, "score": 0.5, "reason": "Rèplica única"},
         }
 
     # === DOC ===
@@ -968,7 +972,15 @@ def _recommend_replica_multi(replicas_dict, pairwise_comparisons, mode="COLUMN")
         if repairable:
             repairable_keys.append(k)
 
-    best_doc_key = max(keys, key=lambda k: doc_scores[k]["score"])
+    # Prioritat de selecció: Direct real vàlid  >  recuperat des d'UIB  >  invàlid.
+    # El score inclou SNR i un senyal UIB/recuperat pot tenir SNR enorme, així que
+    # NO es pot triar pel màxim score sobre totes (una rèplica dolenta guanyaria).
+    # Es tria el màxim DINS del millor grup disponible.
+    valid_keys = [k for k in keys if doc_scores[k]["valid"]]
+    real_keys = [k for k in valid_keys
+                 if not replicas_dict[k].get("recovered_from_uib")]
+    pool = real_keys or valid_keys or keys
+    best_doc_key = max(pool, key=lambda k: doc_scores[k]["score"])
     best_doc = doc_scores[best_doc_key]
     doc_result = {
         "replica": best_doc_key,
@@ -2105,43 +2117,49 @@ def _asample_pack(sig, sample_data, result):
 
 
 def _asample_estimate_direct_from_uib(sig, sample_data, config, result):
-    """Fase 10 — dades només-UIB: estimar el Direct des del net UIB (factor sens/1000)."""
+    """Fase 10 — REPESCA: mostres sense DOC Direct recuperades des de l'UIB.
+
+    Una mostra is_uib_only no té senyal DOC Direct. Si hi ha UIB, se'n recupera
+    una estimació del Direct (factor sens/1000, guany instrumental: UIB amplifica
+    per 1000/sens) i es MARCA com a recuperada (ANA_RECOVERED_FROM_UIB, warning no
+    invalidant): dada utilitzable però distingible d'una mesura Direct real.
+
+    Les mostres que SÍ tenen una rèplica Direct real no s'han de servir d'aquí: la
+    selecció de rèplica prefereix la rèplica Direct real sobre la recuperada.
+    """
     t_doc = sig["t_doc"]
     y_doc_net = sig["y_doc_net"]
     is_uib_only = result.get("is_uib_only", False)
+    if not is_uib_only:
+        return
 
-    # =========================================================================
-    # ESTIMACIÓ DIRECT DES D'UIB (is_uib_only)
-    # =========================================================================
-    # Quan no hi ha Direct, estimar el cromatograma Direct a partir del net UIB.
-    # Factor = sensibilitat_UIB / 1000 (guany instrumental: UIB amplifica per 1000/sens).
-    # Apliquem sobre y_doc_net (que conté UIB net) per generar y_doc_direct_net.
-    # Les àrees Direct (areas["DOC"]) es recalculen sobre l'estimat.
-    if is_uib_only:
-        # NO assumir 700 en silenci: el factor d'estimació és sens/1000, així que
-        # un valor erroni escala malament tot el Direct estimat. Comprovar None
-        # explícitament (no 'or', que també capturaria 0) i marcar si falta.
-        sens = sample_data.get("uib_sensitivity")
-        if sens not in (700, 1000):
-            result.setdefault("anomalies", []).append(
-                create_anomaly("ANA_SENSITIVITY_ASSUMED",
-                               details={"found": sens, "assumed": 700},
-                               override_label=f"Sensibilitat UIB no vàlida ({sens}) — assumit 700 ppb"))
-            sens = 700
-        direct_factor = sens / 1000.0
-        y_direct_est = y_doc_net * direct_factor
-        result["y_doc_direct_net"] = y_direct_est
-        result["y_doc_uib_net"] = y_doc_net  # Preservar UIB original
-        result["direct_estimated_from_uib"] = True
-        result["direct_estimation_factor"] = direct_factor
-        # Recalcular àrees Direct sobre l'estimat
-        areas_direct_est = calcular_fraccions_temps(t_doc, y_direct_est, config)
-        result["areas"]["DOC"] = areas_direct_est
-        logger.info("is_uib_only %s: Direct estimat (factor=%.3f, sens=%d ppb), "
-                     "area_direct_est=%.0f, area_uib=%.0f",
-                     sample_data.get("name", "?"), direct_factor, sens,
-                     areas_direct_est.get("total", 0),
-                     result.get("areas_uib", {}).get("total", 0))
+    # NO assumir 700 en silenci: el factor d'estimació és sens/1000, així que un
+    # valor erroni escala malament tot el Direct recuperat. Comprovar None
+    # explícitament (no 'or', que també capturaria 0) i marcar si falta.
+    sens = sample_data.get("uib_sensitivity")
+    if sens not in (700, 1000):
+        result.setdefault("anomalies", []).append(
+            create_anomaly("ANA_SENSITIVITY_ASSUMED",
+                           details={"found": sens, "assumed": 700},
+                           override_label=f"Sensibilitat UIB no vàlida ({sens}) — assumit 700 ppb"))
+        sens = 700
+    direct_factor = sens / 1000.0
+    y_direct_est = y_doc_net * direct_factor
+    result["y_doc_direct_net"] = y_direct_est
+    result["y_doc_uib_net"] = y_doc_net  # Preservar UIB original
+    result["direct_estimated_from_uib"] = True
+    result["recovered_from_uib"] = True
+    result["direct_estimation_factor"] = direct_factor
+    # Recalcular àrees Direct sobre l'estimat recuperat
+    areas_direct_est = calcular_fraccions_temps(t_doc, y_direct_est, config)
+    result["areas"]["DOC"] = areas_direct_est
+    result.setdefault("anomalies", []).append(
+        create_anomaly("ANA_RECOVERED_FROM_UIB",
+                       details={"sensitivity_ppb": sens, "factor": direct_factor}))
+    logger.info("is_uib_only %s: Direct RECUPERAT des d'UIB (factor=%.3f, sens=%d ppb), "
+                "area_direct_est=%.0f",
+                sample_data.get("name", "?"), direct_factor, sens,
+                areas_direct_est.get("total", 0))
 
 
 # =============================================================================
