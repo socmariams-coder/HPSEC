@@ -1023,6 +1023,68 @@ def _extract_seq_num_and_suffix(seq_name: str) -> tuple:
     return (0, '', is_bp)
 
 
+# --------------------------------------------------------------------------- #
+# Cache de SequenceState per mtime
+# --------------------------------------------------------------------------- #
+# El dashboard reconstruïa els ~140 SequenceState a cada refresc, i cada un fa
+# json.load de diversos fitxers de CHECK/data des de Dades3 (còpia de SharePoint,
+# stat/lectura lents). Amb la cache, una seq que no ha canviat no es torna a
+# llegir: la signatura (un sol scandir de CHECK/data, mtimes) és barata i, si
+# coincideix, es reusa l'objecte ja construït. Una seq reprocessada canvia els
+# mtimes → es reconstrueix sola.
+_SEQ_STATE_CACHE = {}  # seq_path -> (signature, SequenceState)
+
+
+def clear_sequence_cache():
+    """Buida la cache de SequenceState (força una relectura completa de disc)."""
+    _SEQ_STATE_CACHE.clear()
+
+
+def _seq_status_signature(seq_path: str):
+    """Signatura barata de l'estat en disc d'una SEQ: (nom, mtime) de tots els
+    .json de CHECK/data + mtime de CHECK i RESULTATS. Un sol scandir; a Windows
+    l'stat ja ve amb l'entrada del directori."""
+    parts = []
+    data_dir = os.path.join(seq_path, "CHECK", "data")
+    try:
+        with os.scandir(data_dir) as it:
+            for e in it:
+                if e.name.endswith(".json"):
+                    try:
+                        parts.append((e.name, e.stat().st_mtime))
+                    except OSError:
+                        parts.append((e.name, 0.0))
+    except OSError:
+        pass
+    for extra in ("CHECK", "RESULTATS"):
+        try:
+            parts.append((extra, os.path.getmtime(os.path.join(seq_path, extra))))
+        except OSError:
+            parts.append((extra, 0.0))
+    return tuple(sorted(parts))
+
+
+def _cached_sequence_state(seq_path: str) -> SequenceState:
+    """Retorna el SequenceState de la cache si la signatura no ha canviat; si no,
+    el (re)construeix llegint de disc. Reseteja els atributs transitoris que es
+    recalculen a cada escaneig (agrupació de siblings i detecció de twins)."""
+    sig = _seq_status_signature(seq_path)
+    hit = _SEQ_STATE_CACHE.get(seq_path)
+    if hit is not None and hit[0] == sig:
+        st = hit[1]
+    else:
+        st = SequenceState(seq_path)
+        _SEQ_STATE_CACHE[seq_path] = (sig, st)
+    # Transitoris (es tornen a fixar fora de __init__ a cada get_all_sequences)
+    st.siblings = []
+    st.is_sibling = False
+    st.source_folder = ""
+    st.source_path = ""
+    st.twin_seq_path = ""
+    st.twin_seq_name = ""
+    return st
+
+
 def _scan_single_folder(data_folder: str, group_siblings: bool = True) -> List[SequenceState]:
     """
     Escaneja UNA carpeta i retorna les SequenceState trobades.
@@ -1062,7 +1124,7 @@ def _scan_single_folder(data_folder: str, group_siblings: bool = True) -> List[S
         primary_path, _ = paths_suffixes[0]
 
         try:
-            state = SequenceState(primary_path)
+            state = _cached_sequence_state(primary_path)
 
             if group_siblings and len(paths_suffixes) > 1:
                 # Afegir siblings secundaris
@@ -1074,7 +1136,7 @@ def _scan_single_folder(data_folder: str, group_siblings: bool = True) -> List[S
             if not group_siblings:
                 for sibling_path, suffix in paths_suffixes[1:]:
                     try:
-                        sibling_state = SequenceState(sibling_path)
+                        sibling_state = _cached_sequence_state(sibling_path)
                         sibling_state.is_sibling = True
                         sequences.append(sibling_state)
                     except Exception as e:
