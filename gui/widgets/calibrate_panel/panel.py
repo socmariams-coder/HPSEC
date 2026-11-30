@@ -51,6 +51,7 @@ from gui.widgets.styles import (
     COLOR_SUCCESS_LIGHT, COLOR_WARNING_LIGHT, COLOR_ERROR_LIGHT,
     create_subtitle_font, apply_panel_layout
 )
+from gui.styles.charts import SIGNAL_COLORS as _SIG
 
 
 class CalibratePanel(QWidget):
@@ -2853,7 +2854,7 @@ class CalibratePanel(QWidget):
                 if vis.any():
                     ax.plot(t_shifted[vis], y_seg[vis], 'b-', lw=0.5, alpha=0.7)
 
-            ax.set_ylabel('DOC (ppb)', color='blue')
+            ax.set_ylabel('DOC (ppb)', color=_SIG['DOC'])
         elif len(t_toc) > 0:
             # Fallback: delay global únic
             delay = self._bp_delay_current or 0
@@ -2861,7 +2862,7 @@ class CalibratePanel(QWidget):
             mask = (t_shifted >= win_start) & (t_shifted <= win_end)
             if mask.any():
                 ax.plot(t_shifted[mask], y_toc[mask], 'b-', lw=0.5, alpha=0.7)
-            ax.set_ylabel('DOC (ppb)', color='blue')
+            ax.set_ylabel('DOC (ppb)', color=_SIG['DOC'])
 
         # DAD fix (eix HPLC)
         if len(t_dad) > 0:
