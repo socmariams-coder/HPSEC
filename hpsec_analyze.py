@@ -578,31 +578,9 @@ def calculate_snr_info(y_doc_net, peak_info, y_doc_uib=None,
             else:
                 result["snr_direct"] = calc_snr(y_doc_net, height)
 
-    # UIB
-    if y_doc_uib is not None and len(y_doc_uib) > 10:
-        if use_windowed:
-            bl_stats_uib = baseline_stats_windowed(
-                t_min, y_doc_uib,
-                method=method,
-                timeout_positions=timeout_positions
-            )
-            result["baseline_window_uib"] = bl_stats_uib.get("window_used", "unknown")
-        else:
-            bl_stats_uib = baseline_stats(y_doc_uib)
-            result["baseline_window_uib"] = "percentile"
-
-        noise_uib = bl_stats_uib.get("std", 0.0)
-        result["baseline_noise_uib"] = noise_uib
-        result["lod_uib"] = 3.0 * noise_uib
-        result["loq_uib"] = 10.0 * noise_uib
-
-        if peak_info and peak_info.get("valid"):
-            # Usar el màxim de UIB com a alçada del pic
-            height_uib = float(np.max(y_doc_uib))
-            if noise_uib > 0:
-                result["snr_uib"] = height_uib / noise_uib
-            else:
-                result["snr_uib"] = calc_snr(y_doc_uib, height_uib)
+    # UIB DUAL retirat (fase 3a): no es calcula SNR/LOD/LOQ UIB.
+    # El paràmetre y_doc_uib es conserva a la signatura per compatibilitat de
+    # crides, però ja no s'usa.
 
     return result
 
@@ -1717,60 +1695,14 @@ def _asample_detect_peak_and_repairs(sig, sample_data, config, result,
                 result["anomalies"].append(create_anomaly("ROUGH_TOP_DIRECT"))
                 result["rough_top_direct"] = True
 
-    # Detectar cim irregular UIB (si DUAL) — auto-repair consistent amb Direct
-    if is_dual and y_doc_uib_net is not None and len(y_doc_uib_net) > 0:
-        y_uib_smooth = apply_smoothing(y_doc_uib_net)
-        irr_uib_result = detect_irregular_top(t_doc, y_uib_smooth)
-        if irr_uib_result.get("is_irregular_top"):
-            result["anomalies"].append(create_anomaly("IRREGULAR_TOP_UIB", details=irr_uib_result))
-            result["irregular_top_uib"] = True
-            result["irregular_top_uib_info"] = irr_uib_result
-            _log_detection_issue(seq_name, sample_name, "irregular_top", "uib", irr_uib_result)
+    # UIB DUAL retirat (fase 3a): fora la detecció+auto-repair del cim irregular UIB.
 
-            # Auto-repair UIB (com Direct a detect_main_peak)
-            from hpsec_core import repair_with_parabola
-            uib_peak_idx = int(np.argmax(y_uib_smooth))
-            t_uib_peak = float(t_doc[uib_peak_idx])
-            uib_hw = 3.0 if is_bp else 5.0
-            uib_seg_mask = (t_doc >= t_uib_peak - uib_hw) & (t_doc <= t_uib_peak + uib_hw)
-            t_uib_seg = t_doc[uib_seg_mask]
-            y_uib_seg = y_doc_uib_net[uib_seg_mask]
-
-            if len(y_uib_seg) > 20:
-                y_uib_seg_rep, uib_repair_info, uib_was_repaired = repair_with_parabola(
-                    t_uib_seg, y_uib_seg
-                )
-                if uib_was_repaired:
-                    result["y_doc_uib_net_original"] = y_doc_uib_net.tolist()
-                    y_doc_uib_net = y_doc_uib_net.copy()
-                    y_doc_uib_net[uib_seg_mask] = y_uib_seg_rep
-                    result["irregular_top_uib_repaired"] = True
-                    _uc = uib_repair_info.get("coeffs")
-                    result["irregular_top_uib_repair_info"] = {
-                        "method": "parabola_tangent",
-                        "mode": "auto",
-                        "t_max": uib_repair_info.get("t_max"),
-                        "y_max_original": uib_repair_info.get("y_max_original"),
-                        "y_max_theoretical": uib_repair_info.get("y_max_theoretical"),
-                        "coeffs": ([float(c) for c in _uc] if _uc is not None else None),
-                        "anchor_left": [uib_repair_info.get("t_anchor_left"),
-                                        uib_repair_info.get("y_anchor_left")],
-                        "anchor_right": [uib_repair_info.get("t_anchor_right"),
-                                         uib_repair_info.get("y_anchor_right")],
-                    }
-                    logger.info(f"{seq_name}/{sample_name}: UIB irregular_top auto-repaired")
-                else:
-                    result["irregular_top_uib_repaired"] = False
-            else:
-                result["irregular_top_uib_repaired"] = False
-        else:
-            result["irregular_top_uib"] = False
-
-    # Detectar saturació UIB per forma del pic (Gaussian clipping)
-    # Un pic saturat té el cim retallat: y_max << amplitud Gaussiana predita pels flancs.
-    # No depèn de cap paràmetre de sensibilitat — detecta per la forma intrínseca.
-    y_uib_for_sat = y_doc_uib if is_dual else (y_doc if sample_data.get("is_uib_only") else None)
-    t_uib_for_sat = t_doc_uib if is_dual else (t_doc if sample_data.get("is_uib_only") else None)
+    # Detectar saturació del senyal per forma del pic (Gaussian clipping).
+    # Només per a is_uib_only (dades que SÓN UIB): el seu únic senyal pot estar
+    # saturat i això afecta la validesa de la mostra (reservat a la fase 3b).
+    # El camí DUAL ja no comprova saturació UIB.
+    y_uib_for_sat = y_doc if sample_data.get("is_uib_only") else None
+    t_uib_for_sat = t_doc if sample_data.get("is_uib_only") else None
     if y_uib_for_sat is not None and len(y_uib_for_sat) > 0:
         from hpsec_core import detect_peak_clipping
         clip_info = detect_peak_clipping(t_uib_for_sat, y_uib_for_sat)
@@ -2061,11 +1993,10 @@ def _asample_areas_uib(sig, sample_data, config, result, areas):
     is_uib_only = sample_data.get("is_uib_only", False)
     result["is_uib_only"] = is_uib_only
 
-    if is_dual and "DOC" in areas and y_doc_uib_net is not None:
-        areas_uib = calcular_fraccions_temps(t_doc, y_doc_uib_net, config)
-        result["areas_uib"] = areas_uib
-    elif is_uib_only and "DOC" in areas:
-        # Només UIB: les àrees DOC ja són d'UIB, copiar a areas_uib
+    # UIB DUAL retirat (fase 3a): no es calculen àrees UIB paral·leles.
+    # Es manté NOMÉS la còpia per a is_uib_only (dades que SÓN UIB); alimenta
+    # la reconstrucció del Direct, que es retira a la fase 3b.
+    if is_uib_only and "DOC" in areas:
         result["areas_uib"] = areas.get("DOC", {}).copy()
 
 
@@ -2083,27 +2014,8 @@ def _asample_column_metrics(sig, config, result, areas):
     # MÈTRIQUES ADDICIONALS (només COLUMN)
     # =========================================================================
     if not is_bp:
-        # --- Pearson Direct vs UIB ---
-        if is_dual and y_doc_uib_net is not None and len(y_doc_uib_net) == len(y_doc_direct_net):
-            try:
-                pearson_val, _ = pearsonr(y_doc_direct_net, y_doc_uib_net)
-                result["pearson_direct_uib"] = float(pearson_val)
-            except Exception:
-                result["pearson_direct_uib"] = np.nan
-
-        # --- Area diff % Direct vs UIB per fracció ---
-        if is_dual and "areas_uib" in result:
-            areas_direct = areas.get("DOC", {})
-            areas_uib = result["areas_uib"]
-            area_diff_pct = {}
-            for frac in ["BioP", "HS", "BB", "SB", "LMW", "total"]:
-                a_d = areas_direct.get(frac, 0)
-                a_u = areas_uib.get(frac, 0)
-                if max(a_d, a_u) > 0:
-                    area_diff_pct[frac] = abs(a_d - a_u) / max(a_d, a_u) * 100
-                else:
-                    area_diff_pct[frac] = 0.0
-            result["area_diff_pct"] = area_diff_pct
+        # UIB DUAL retirat (fase 3a): fora Pearson Direct↔UIB, area_diff_pct i
+        # SB/HS ratio UIB (mètriques de comparació amb una corba que ja no es calcula).
 
         # --- SB/HS ratio (Direct) ---
         if "DOC" in areas:
@@ -2113,15 +2025,6 @@ def _asample_column_metrics(sig, config, result, areas):
                 result["sb_hs_ratio"] = float(area_sb / area_hs)
             else:
                 result["sb_hs_ratio"] = np.nan
-
-        # --- SB/HS ratio (UIB) ---
-        if is_dual and "areas_uib" in result:
-            area_hs_uib = result["areas_uib"].get("HS", 0)
-            area_sb_uib = result["areas_uib"].get("SB", 0)
-            if area_hs_uib > 0:
-                result["sb_hs_ratio_uib"] = float(area_sb_uib / area_hs_uib)
-            else:
-                result["sb_hs_ratio_uib"] = np.nan
 
         # --- DOC/254 ratio per fracció ---
         if "DOC" in areas and "A254" in areas:
@@ -2165,10 +2068,6 @@ def _asample_column_metrics(sig, config, result, areas):
         # DOC
         if t_doc is not None and y_doc_net is not None and len(t_doc) > 0:
             _count_peaks_in_zones(np.asarray(t_doc), np.asarray(y_doc_net), "DOC")
-
-        # UIB
-        if is_dual and y_doc_uib_net is not None and len(y_doc_uib_net) > 0:
-            _count_peaks_in_zones(np.asarray(t_doc), np.asarray(y_doc_uib_net), "UIB")
 
         # DAD wavelengths
         if df_dad is not None and not df_dad.empty and 'time (min)' in df_dad.columns:
