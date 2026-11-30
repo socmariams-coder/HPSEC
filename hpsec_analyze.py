@@ -25,21 +25,10 @@ NO fa:
 Usat per HPSEC_Suite.py
 """
 
-__version__ = "1.6.0"
-__version_date__ = "2026-02-05"
-# v1.6.0: Millores quantificació DUAL i comparació DAD
-#         - areas_uib ara es calcula per DUAL (tant COLUMN com BP)
-#         - quantify_sample(): retorna ppm_direct i ppm_uib separats
-#         - compare_replicas(): R² DAD per les 6 λ (pearson_per_wavelength)
-#         - Afegit pearson_min i wavelength_min per DAD
-# v1.5.0: Comparació rèpliques, recomanació i quantificació
-#         - compare_replicas(): Pearson + diff àrees per fracció
-#         - recommend_replica(): Selecció automàtica DOC/DAD independent
-#         - quantify_sample(): Aplicar calibració (àrea → ppm)
-#         - analyze_sequence() ara genera samples_grouped amb tot
-# v1.3.0: Afegides mètriques DUAL/COLUMN: irregular_top_uib, pearson_direct_uib,
-#         area_diff_pct, sb_hs_ratio, doc_254_ratio, n_peaks_254_HS
-# v1.2.0: Afegit càlcul FWHM i simetria del pic (usat calculate_fwhm de hpsec_core)
+# Versió centralitzada a hpsec_version.SUITE_VERSION (aquest mòdul no manté una
+# versió pròpia). Nota: la corba UIB paral·lela (DUAL) es va retirar del motor
+# (2026-11); l'historial de versions antic s'ha tret per no anunciar funcions
+# que ja no existeixen (areas_uib DUAL, pearson_direct_uib, area_diff_pct).
 
 import os
 import json
@@ -2012,14 +2001,11 @@ def _asample_areas_uib(sig, sample_data, config, result, areas):
 
 
 def _asample_column_metrics(sig, config, result, areas):
-    """Fase 8 — mètriques només-COLUMN: Pearson Direct↔UIB, ratios i recompte de pics."""
+    """Fase 8 — mètriques només-COLUMN: ratios DOC/254 i recompte de pics."""
     t_doc = sig["t_doc"]
     y_doc_net = sig["y_doc_net"]
-    y_doc_direct_net = sig["y_doc_direct_net"]
-    y_doc_uib_net = sig["y_doc_uib_net"]
     df_dad = sig["df_dad"]
     is_bp = sig["is_bp"]
-    is_dual = sig["is_dual"]
 
     # =========================================================================
     # MÈTRIQUES ADDICIONALS (només COLUMN)

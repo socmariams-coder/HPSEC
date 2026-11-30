@@ -1847,8 +1847,6 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
     # El MasterFile ha d'estar ben format: columnes A-F amb dades.
     # Si falta alguna columna → error clar indicant quina fulla revisar.
     # ==========================================================================
-    errors = []
-
     sample_col = None
     inj_col = None
     line_col = None
@@ -2270,9 +2268,6 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
             )
 
     # Afegir errors de validació MasterFile al principi dels warnings
-    if errors:
-        warnings = errors + warnings
-
     # Retornar també el total de línies del MasterFile per validació posterior
     return injections, warnings, total_rows_with_line
 

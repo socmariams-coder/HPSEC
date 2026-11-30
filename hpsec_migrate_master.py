@@ -235,7 +235,6 @@ def _find_rawdata(seq_path: str) -> Optional[str]:
 
 def _read_rawdata(filepath: str) -> Dict[str, Any]:
     """Llegeix les dades del fitxer rawdata."""
-    import sys
     print(f"  Llegint: {os.path.basename(filepath)}...", end='', flush=True)
     data = {}
 
@@ -364,15 +363,6 @@ def _extract_info(data: Dict, seq_path: str) -> Dict[str, Any]:
     # (ja no s'assigna automàticament per número de seqüència)
 
     return info
-
-
-def _extract_seq_number(seq_id) -> Optional[int]:
-    """Extreu número de SEQ del ID (ex: '283_SEQ' -> 283)."""
-    if not seq_id:
-        return None
-    import re
-    match = re.match(r'^(\d+)', str(seq_id))
-    return int(match.group(1)) if match else None
 
 
 def _extract_khp_from_dad(df_dad: pd.DataFrame) -> Optional[Dict[str, pd.DataFrame]]:
@@ -661,19 +651,6 @@ def _create_masterfile(data: Dict, info: Dict, seq_path: str) -> tuple:
     wb.close()
 
     return output_path, n_rows
-
-
-def _normalize_key(s: str) -> str:
-    """
-    Normalitza string per matching (consistent amb hpsec_import.normalize_key).
-
-    - Elimina guions (-) i espais
-    - MANTÉ underscores (_) perquè són significatius
-    - Converteix a majúscules
-    """
-    import re
-    result = re.sub(r"[\-\s]+", "", str(s or ""))
-    return result.upper()
 
 
 def _create_sample_rep(df_hplc: pd.DataFrame, sample_col: str) -> List[str]:

@@ -720,7 +720,6 @@ def generate_calibration_report(calibration=None, output_path=None):
     Returns:
         str: path del PDF generat, o None si error
     """
-    import json as _json
     from hpsec_calibrate import (
         load_calibration_reference, get_active_global_calibration,
         get_registry_folder, compute_calibration_fingerprint,
