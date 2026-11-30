@@ -3593,6 +3593,7 @@ def save_analysis_result(analysis_data, output_path=None):
             "is_dual": sample.get("is_dual", False),
             "is_uib_only": sample.get("is_uib_only", False),
             "direct_estimated_from_uib": sample.get("direct_estimated_from_uib", False),
+            "recovered_from_uib": sample.get("recovered_from_uib", False),
             "direct_estimation_factor": sample.get("direct_estimation_factor"),
             "irregular_top_direct": sample.get("irregular_top_direct"),
             "irregular_top_direct_info": sample.get("irregular_top_direct_info"),

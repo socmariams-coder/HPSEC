@@ -166,6 +166,10 @@ def _provenance(sample, config, net_delay_min):
         "regime_id": q.get("regime_id"),
         "repaired": bool(sample.get("repaired") or rep_d.get("applied")),
         "repaired_direct": bool(rep_d.get("applied")),
+        # Repesca: el DOC d'aquesta mostra no és una mesura Direct real sinó una
+        # recuperació estimada des del senyal UIB (mostra sense DOC Direct).
+        "doc_recovered_from_uib": bool(rep.get("recovered_from_uib")
+                                       or sample.get("recovered_from_uib")),
         "anomalies": anom_codes,
     }
 
@@ -222,6 +226,7 @@ def _results_columns(target_wls):
         ("regime_id", "string", "", "Instrumental regime (comparability block) of the sequence"),
         ("repaired", "boolean", "", "Whether any peak apex was repaired"),
         ("repaired_direct", "boolean", "", "Whether the DOC-Direct peak apex was repaired"),
+        ("doc_recovered_from_uib", "boolean", "", "Whether conc_ppm_doc was recovered (estimated) from the UIB signal because the sample had no direct DOC signal"),
         ("anomalies", "string", "", "Semicolon-separated quality anomaly codes"),
     ]
     return cols + prov
