@@ -1306,13 +1306,19 @@ def generate_calibration_report(calibration=None, output_path=None):
 
 
 def _find_khp_chromatogram_pngs(calibration, reg):
-    """Busca PNGs de cromatogrames KHP associats a la calibració."""
+    """Busca PNGs de cromatogrames KHP (NOMÉS Direct) associats a la calibració.
+
+    Opció B (2026-11): l'UIB ja no es calibra; s'exclouen els cromatogrames
+    `*_uib.png` perquè l'informe mostri només el senyal Direct."""
     import glob as _glob
+
+    def _direct_only(paths):
+        return [p for p in paths if '_uib' not in os.path.basename(p).lower()]
 
     # 1. Buscar a regression_data.chromatogram_plots_dir
     plots_dir = reg.get('chromatogram_plots_dir')
     if plots_dir and os.path.isdir(plots_dir):
-        pngs = sorted(_glob.glob(os.path.join(plots_dir, "khp_*.png")))
+        pngs = _direct_only(sorted(_glob.glob(os.path.join(plots_dir, "khp_*.png"))))
         if pngs:
             return pngs
 
@@ -1331,7 +1337,7 @@ def _find_khp_chromatogram_pngs(calibration, reg):
                 seq_dir = os.path.join(data_folder, seq_name)
                 chrom_dir = os.path.join(seq_dir, "CHECK", "data", "khp_plots")
                 if os.path.isdir(chrom_dir):
-                    pngs = sorted(_glob.glob(os.path.join(chrom_dir, "khp_*.png")))
+                    pngs = _direct_only(sorted(_glob.glob(os.path.join(chrom_dir, "khp_*.png"))))
                     if pngs:
                         return pngs
 
@@ -1477,9 +1483,11 @@ def save_all_khp_chromatograms(calibration_result, seq_path):
     method = calibration_result.get('method', 'COLUMN')
     saved_paths = []
 
-    # Iterar sobre entrades de calibració (directe i UIB)
-    for signal_key in ['calibrations_direct', 'calibrations_uib']:
-        signal_name = 'direct' if 'direct' in signal_key else 'uib'
+    # Opció B (2026-11): l'UIB ja no es calibra — només es generen els
+    # cromatogrames KHP del senyal DIRECT. L'UIB queda com a diagnòstic
+    # (seguiment del factor Direct/UIB del KHP), no com a corba de calibració.
+    for signal_key in ['calibrations_direct']:
+        signal_name = 'direct'
         entries = calibration_result.get(signal_key, [])
 
         for entry in entries:
