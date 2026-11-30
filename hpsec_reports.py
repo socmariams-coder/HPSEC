@@ -1320,14 +1320,14 @@ def _find_khp_chromatogram_pngs(calibration, reg):
     # 2. Buscar a source.seq_references (escanejar CHECK/data/khp_plots/)
     seq_refs = calibration.get('source', {}).get('seq_references', [])
     if seq_refs:
-        from hpsec_config import get_config
+        # La clau 'data_folder' sota 'general' no existeix (migrada a
+        # paths.data_folders, llista); abans aquest fallback quedava sempre mort.
+        from hpsec_config import get_data_folders
         try:
-            config = get_config()
-            data_folder = config.get('general', 'data_folder', default='')
+            folders = get_data_folders() or []
         except Exception:
-            data_folder = ''
-
-        if data_folder:
+            folders = []
+        for data_folder in folders:
             for seq_name in seq_refs:
                 seq_dir = os.path.join(data_folder, seq_name)
                 chrom_dir = os.path.join(seq_dir, "CHECK", "data", "khp_plots")

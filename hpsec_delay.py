@@ -287,6 +287,8 @@ def estimate_delay_impact(mf_path, old_delay, new_delay, pre_margin_min=None):
             'n_changed': 0,
             'n_injections': len(hplc_times),
             'changed_injections': set(),
+            'old_assignments': [],
+            'new_assignments': [],
         }
 
     old_assign = _assign_toc_rows(hplc_times, toc_rows, old_delay, pre_margin_min)
