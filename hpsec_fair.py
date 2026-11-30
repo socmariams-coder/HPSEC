@@ -137,6 +137,7 @@ def _provenance(sample, config, net_delay_min):
     _nd = align.get("net_delay_min")
     ret = prov.get("retention_align") or {}
     _ret_applied = bool(ret.get("applied"))
+    _req = prov.get("repesca_equivalence") or {}
     return {
         "injection_index": rep.get("injection_index"),
         "doc_replica": sel.get("doc"),
@@ -170,6 +171,14 @@ def _provenance(sample, config, net_delay_min):
         # recuperació estimada des del senyal UIB (mostra sense DOC Direct).
         "doc_recovered_from_uib": bool(rep.get("recovered_from_uib")
                                        or sample.get("recovered_from_uib")),
+        # Guardià de la repesca: equivalència Direct↔UIB MESURADA dins la seq, per
+        # validar el factor nominal (sens/1000) amb què s'ha recuperat el Direct.
+        "doc_repesca_factor_nominal": _num(_req.get("nominal_factor"), 4),
+        "doc_repesca_k_measured": _num(_req.get("k_measured"), 4),
+        "doc_repesca_r2": _num(_req.get("r2"), 4),
+        "doc_repesca_n_anchors": _req.get("n_anchors"),
+        "doc_repesca_validated": (bool(_req.get("validated"))
+                                  if _req.get("k_measured") is not None else None),
         "anomalies": anom_codes,
     }
 
@@ -227,6 +236,11 @@ def _results_columns(target_wls):
         ("repaired", "boolean", "", "Whether any peak apex was repaired"),
         ("repaired_direct", "boolean", "", "Whether the DOC-Direct peak apex was repaired"),
         ("doc_recovered_from_uib", "boolean", "", "Whether conc_ppm_doc was recovered (estimated) from the UIB signal because the sample had no direct DOC signal"),
+        ("doc_repesca_factor_nominal", "number", "", "Nominal Direct/UIB factor used by the recovery (UIB sensitivity / 1000)"),
+        ("doc_repesca_k_measured", "number", "", "Direct/UIB equivalence measured within this sequence from dual samples (Direct = k*UIB, origin fit)"),
+        ("doc_repesca_r2", "number", "", "R-squared of the within-sequence Direct=k*UIB fit"),
+        ("doc_repesca_n_anchors", "integer", "", "Number of dual samples (real Direct + UIB) used to measure the equivalence"),
+        ("doc_repesca_validated", "boolean", "", "Whether the nominal recovery factor was validated by the measured within-sequence equivalence"),
         ("anomalies", "string", "", "Semicolon-separated quality anomaly codes"),
     ]
     return cols + prov

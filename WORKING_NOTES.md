@@ -6,6 +6,39 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-11-30
 
+### Guardià d'equivalència Direct↔UIB (validar la repesca per seq) (2026-11-30)
+
+**Idea de la usuària:** la repesca recupera el Direct des de l'UIB amb un factor
+NOMINAL = `sens/1000` (guany instrumental) — una equivalència *suposada*. En lloc
+d'interpolar des d'altres mostres (descartat: cada cromatograma és propi de la
+mostra), **mesurar l'equivalència Direct↔UIB DINS la pròpia seq**. Clau física:
+la sensibilitat UIB és **constant dins la seq i només canvia entre seqs**, així que
+el factor s'ha de mesurar per seq, no global.
+
+**Mesura (288_SEQ):** per a les 17 mostres amb Direct real, integrant
+`y_doc_direct_net` i `y_doc_uib_net` sobre el mateix eix i ajustant Direct = k·UIB
+per l'origen → **k = 0,7095, R² = 0,988**. El factor nominal és **0,700** (=700/1000,
+sens=700 a tota la seq). O sigui: l'equivalència mesurada **confirma** el nominal
+(divergència 1,4%); canviar-lo mouria LQ0205-08 només +1,4% (immaterial). El valor
+real és com a **guardià**, no per canviar el número.
+
+**Decisió usuària:** guardià + k a la provinença (NO substituir el factor).
+
+**Implementat (no canvia cap valor; documenta i valida):**
+- `hpsec_analyze.py`: `measure_seq_uib_equivalence()` (ajust Direct=k·UIB per
+  l'origen sobre mostres duals amb Direct real; filtra àrea <50 per soroll a baixa
+  conc.) + `apply_repesca_equivalence_guard()` cridat al final d'`analyze_sequence`
+  (després de construir `samples_grouped`). Escriu
+  `provenance['repesca_equivalence'] = {nominal_factor, k_measured, r2, n_anchors,
+  divergence_pct, validated}` a cada mostra recuperada. Llindars:
+  MIN_ANCHORS=3, MIN_AREA=50, MIN_R2=0,90, MAX_DIVERGENCE=15%.
+- `hpsec_warnings.py`: `ANA_REPESCA_FACTOR_UNVALIDATED` (WARNING, no invalida) —
+  s'afegeix si k divergeix del nominal o no hi ha àncora dual fiable.
+- `hpsec_fair.py`: columnes `doc_repesca_factor_nominal/k_measured/r2/n_anchors/
+  validated` a results_SEC.csv.
+- Verificat 288_SEQ: totes les recuperades `validated=True` (div 1,36%), cap
+  ANA_REPESCA_FACTOR_UNVALIDATED; firma Direct intacta; 77/77.
+
 ### UIB fora del MOTOR — capa 3 (simplificació) (2026-11-30)
 
 **Decisió usuària:** simplificar la Suite i treure l'UIB del motor. Si alguna

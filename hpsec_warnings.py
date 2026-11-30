@@ -241,6 +241,20 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Interpretar com a valor recuperat; si cal exactitud, repetir amb DOC Direct",
     },
+    "ANA_REPESCA_FACTOR_UNVALIDATED": {
+        "severity": WarningLevel.WARNING,
+        "label": "Factor repesca no validat",
+        "icon": "U",
+        "description": "El factor nominal de la repesca (sensibilitat/1000) no s'ha "
+                       "pogut validar amb l'equivalència Direct↔UIB mesurada dins "
+                       "la seq: o bé divergeix del factor nominal, o no hi ha prou "
+                       "mostres duals amb Direct real per ancorar-la. El valor recuperat "
+                       "es manté, però el factor no queda confirmat per les dades.",
+        "stage": "analyze",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Revisar la sensibilitat UIB de la seq i, si cal, confirmar amb mostres duals Direct+UIB",
+    },
 
     # === Anomalies d'anàlisi (per rèplica) ===
     "IRREGULAR_TOP_DIRECT": {  # formerly BATMAN_DIRECT — jagged/batman artifact

@@ -2163,6 +2163,129 @@ def _asample_estimate_direct_from_uib(sig, sample_data, config, result):
 
 
 # =============================================================================
+# GUARDIÀ D'EQUIVALÈNCIA DIRECT↔UIB (validació de la repesca per seq)
+# =============================================================================
+# La repesca recupera el DOC Direct des de l'UIB amb un factor NOMINAL = sens/1000
+# (guany instrumental). Això és una equivalència SUPOSADA. El guardià la MESURA
+# dins la pròpia seq (la sensibilitat és constant dins la seq; només canvia entre
+# seqs): per a les mostres amb Direct real integra y_doc_direct_net i y_doc_uib_net
+# sobre el mateix eix i ajusta Direct = k·UIB per l'origen. Si el k mesurat encaixa
+# amb el nominal (prou àncores, R² alt, divergència petita) → repesca VALIDADA; si
+# no → es marca ANA_REPESCA_FACTOR_UNVALIDATED. No canvia el valor: el documenta.
+REPESCA_EQUIV_MIN_ANCHORS = 3        # mínim de mostres duals amb Direct real
+REPESCA_EQUIV_MIN_AREA = 50.0        # àrea mínima per ser àncora fiable (evita soroll a baixa conc.)
+REPESCA_EQUIV_MIN_R2 = 0.90          # ajust Direct=k·UIB prou net
+REPESCA_EQUIV_MAX_DIVERGENCE = 0.15  # 15% màxim entre k mesurat i factor nominal
+
+
+def _integ_signal(y, t):
+    """Integral trapezoïdal d'un senyal net sobre el seu eix (None si no vàlid)."""
+    if y is None or t is None:
+        return None
+    y = np.atleast_1d(np.asarray(y, dtype=float))
+    t = np.atleast_1d(np.asarray(t, dtype=float))
+    if y.size != t.size or y.size < 2:
+        return None
+    _tz = getattr(np, "trapezoid", None) or np.trapz
+    try:
+        return float(_tz(y, t))
+    except Exception:
+        return None
+
+
+def measure_seq_uib_equivalence(samples_grouped):
+    """Mesura l'equivalència Direct↔UIB DINS la seq.
+
+    Per a cada mostra amb Direct real (no is_uib_only, no recuperada) integra
+    y_doc_direct_net i y_doc_uib_net sobre el mateix eix i ajusta Direct = k·UIB
+    per l'origen. Retorna {n_anchors, k_measured, r2}.
+    """
+    xs, ys = [], []  # A_uib, A_direct
+    for _name, sg in (samples_grouped or {}).items():
+        reps = sg.get("replicas") or {}
+        sel = (sg.get("selected") or {}).get("doc")
+        rv = reps.get(sel)
+        if rv is None and reps:
+            rv = reps.get(sorted(reps)[0])
+        if not rv or rv.get("is_uib_only") or rv.get("recovered_from_uib"):
+            continue
+        t = rv.get("t_doc")
+        a_dir = _integ_signal(rv.get("y_doc_direct_net"), t)
+        a_uib = _integ_signal(rv.get("y_doc_uib_net"), t)
+        if (a_dir and a_uib and a_dir > REPESCA_EQUIV_MIN_AREA
+                and a_uib > REPESCA_EQUIV_MIN_AREA):
+            xs.append(a_uib)
+            ys.append(a_dir)
+    n = len(xs)
+    out = {"n_anchors": n, "k_measured": None, "r2": None}
+    if n < REPESCA_EQUIV_MIN_ANCHORS:
+        return out
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    denom = float(np.sum(xs * xs))
+    if denom <= 0:
+        return out
+    k = float(np.sum(xs * ys) / denom)  # ajust per l'origen
+    resid = ys - k * xs
+    ss_res = float(np.sum(resid ** 2))
+    ss_tot = float(np.sum((ys - ys.mean()) ** 2))
+    out["k_measured"] = k
+    out["r2"] = (1.0 - ss_res / ss_tot) if ss_tot > 0 else None
+    return out
+
+
+def apply_repesca_equivalence_guard(samples_grouped):
+    """Guardià: valida el factor nominal de la repesca amb l'equivalència mesurada
+    a la seq i ho registra a la provinença de cada mostra recuperada.
+
+    Afegeix prov['repesca_equivalence'] = {nominal_factor, k_measured, r2,
+    n_anchors, divergence_pct, validated}. Si no queda validada, afegeix
+    ANA_REPESCA_FACTOR_UNVALIDATED (warning, no invalida). No modifica cap valor.
+    """
+    recovered = []
+    for name, sg in (samples_grouped or {}).items():
+        for rk, rv in (sg.get("replicas") or {}).items():
+            if rv.get("recovered_from_uib"):
+                recovered.append((name, rk, rv))
+    if not recovered:
+        return
+    eq = measure_seq_uib_equivalence(samples_grouped)
+    k = eq.get("k_measured")
+    r2 = eq.get("r2")
+    n = eq.get("n_anchors", 0)
+    for _name, _rk, rv in recovered:
+        nominal = rv.get("direct_estimation_factor")
+        div = (abs(k - nominal) / nominal) if (k is not None and nominal) else None
+        validated = bool(
+            k is not None and r2 is not None
+            and n >= REPESCA_EQUIV_MIN_ANCHORS
+            and r2 >= REPESCA_EQUIV_MIN_R2
+            and div is not None and div <= REPESCA_EQUIV_MAX_DIVERGENCE
+        )
+        info = {
+            "nominal_factor": nominal,
+            "k_measured": k,
+            "r2": r2,
+            "n_anchors": n,
+            "divergence_pct": (div * 100.0) if div is not None else None,
+            "validated": validated,
+        }
+        prov = rv.setdefault("provenance", {})
+        prov["repesca_equivalence"] = info
+        if not validated:
+            if k is None:
+                reason = f"sense àncora dual fiable (n={n})"
+            else:
+                reason = (f"k mesurat {k:.3f} vs nominal "
+                          f"{(nominal if nominal is not None else float('nan')):.3f} "
+                          f"(R²={r2 if r2 is not None else float('nan'):.3f}, n={n})")
+            rv.setdefault("anomalies", []).append(
+                create_anomaly("ANA_REPESCA_FACTOR_UNVALIDATED",
+                               details=info,
+                               override_label=f"Factor repesca no validat — {reason}"))
+
+
+# =============================================================================
 # PROCESSAMENT D'UNA MOSTRA
 # =============================================================================
 def analyze_sample(sample_data, calibration_data=None, config=None):
@@ -3120,6 +3243,16 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                 )
 
         result["samples_grouped"][sample_name] = sample_group
+
+    # =========================================================================
+    # GUARDIÀ D'EQUIVALÈNCIA DIRECT↔UIB (validació de la repesca per seq)
+    # =========================================================================
+    # Un cop totes les mostres hi són, mesura l'equivalència Direct↔UIB dins la
+    # seq i valida el factor nominal usat per la repesca (k + R² a la provinença).
+    try:
+        apply_repesca_equivalence_guard(result["samples_grouped"])
+    except Exception as e:
+        logger.warning("Guardià equivalència repesca ha fallat: %s", e)
 
     # =========================================================================
     # ESTIMAR TIMEOUTS UIB (post-processat de seqüència)
