@@ -133,7 +133,6 @@ def _provenance(sample, config, net_delay_min):
     repair = prov.get("repair") or {}
     pbound = prov.get("peak_boundaries") or {}
     rep_d = repair.get("direct") or {}
-    rep_u = repair.get("uib") or {}
     bd = base.get("direct") or {}
     _nd = align.get("net_delay_min")
     ret = prov.get("retention_align") or {}
@@ -165,7 +164,7 @@ def _provenance(sample, config, net_delay_min):
         # QUINA recta i QUIN règim (abans només un fingerprint de seqüència)
         "calibration_id_doc": q.get("calibration_id_direct"),
         "regime_id": q.get("regime_id"),
-        "repaired": bool(sample.get("repaired") or rep_d.get("applied") or rep_u.get("applied")),
+        "repaired": bool(sample.get("repaired") or rep_d.get("applied")),
         "repaired_direct": bool(rep_d.get("applied")),
         "anomalies": anom_codes,
     }
