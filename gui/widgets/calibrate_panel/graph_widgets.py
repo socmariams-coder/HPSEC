@@ -19,6 +19,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import numpy as np
 
+from gui.styles.charts import SIGNAL_COLORS, style_ax as _style_ax, style_figure as _style_figure
+
 # Importar funció bigaussiana per plotar el fit
 try:
     from hpsec_core import bigaussian
@@ -132,10 +134,10 @@ class KHPReplicaGraphWidget(QWidget):
         if abs(shift_d) > 1e-6:
             t_doc = t_doc + shift_d
 
-        # Colors consistents amb analyze panel
-        color_direct = '#1565C0'   # Deep blue (analyze R1)
-        color_uib = '#2E7D32'     # Dark green (analyze UIB)
-        color_254 = '#E67E22'     # Orange (254nm)
+        # Colors canònics de senyal (font única: gui/styles/charts)
+        color_direct = SIGNAL_COLORS["DOC"]   # blau #2563EB
+        color_uib = SIGNAL_COLORS["UIB"]      # verd fosc #2E7D32
+        color_254 = SIGNAL_COLORS["254"]      # taronja #E67E22
 
         # --- Direct DOC curve ---
         ax.plot(t_doc, y_doc, color=color_direct, linewidth=1.2, label='Direct')

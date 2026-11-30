@@ -38,12 +38,15 @@ try:
 except ImportError:
     HAS_MATPLOTLIB = False
 
-# --- Estil global grafics ---
-_CHART_FONT = "Segoe UI"
-_CHART_BG = "#FAFAFA"
-_CHART_TITLE_SIZE = 9
-_CHART_LABEL_SIZE = 8
-_CHART_TICK_SIZE = 7
+# --- Estil global grafics (font única: gui/styles/charts) ---
+from gui.styles.charts import (
+    CHART_FONT as _CHART_FONT,
+    CHART_BG as _CHART_BG,
+    CHART_TITLE_SIZE as _CHART_TITLE_SIZE,
+    CHART_LABEL_SIZE as _CHART_LABEL_SIZE,
+    CHART_TICK_SIZE as _CHART_TICK_SIZE,
+    SIGNAL_COLORS, REPLICA_COLORS, style_ax as _shared_style_ax,
+)
 
 from hpsec_analyze import analyze_sequence, save_analysis_result, load_analysis_result
 from gui.widgets.styles import (
