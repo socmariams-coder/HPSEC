@@ -22,22 +22,38 @@ sens=700 a tota la seq). O sigui: l'equivalència mesurada **confirma** el nomin
 (divergència 1,4%); canviar-lo mouria LQ0205-08 només +1,4% (immaterial). El valor
 real és com a **guardià**, no per canviar el número.
 
-**Decisió usuària:** guardià + k a la provinença (NO substituir el factor).
+**Decisió usuària (definitiva):** NOMÉS validació, CAP correcció automàtica. El
+valor recuperat es queda sempre amb el factor nominal `sens/1000`; la k mesurada
+no toca mai el número, només serveix per avisar si difereix. (Motiu reforçat per
+les dades: factor mesurat ≈ nominal quan la dada és bona; només divergeixen quan
+el règim està trencat, i aleshores cap dels dos és fiable.)
+
+**Referència per validar — jerarquia (sempre comparable, mai travessant règim):**
+1. **KHP de la mateixa seq** (patró, conc coneguda) — preferent.
+2. Si no → **mostres duals de producció de la mateixa seq** (consens + R², exigeix
+   n≥3 i R²≥0,90).
+3. Si no → **KHP de la seq immediatament ANTERIOR del MATEIX RÈGIM** (dins un
+   règim la sensibilitat no canvia; mai es travessa la frontera, que és on salta).
+4. Si cap → **no validable** (avís explícit).
 
 **Implementat (no canvia cap valor; documenta i valida):**
-- `hpsec_analyze.py`: `measure_seq_uib_equivalence()` (ajust Direct=k·UIB per
-  l'origen sobre mostres duals amb Direct real; filtra àrea <50 per soroll a baixa
-  conc.) + `apply_repesca_equivalence_guard()` cridat al final d'`analyze_sequence`
-  (després de construir `samples_grouped`). Escriu
-  `provenance['repesca_equivalence'] = {nominal_factor, k_measured, r2, n_anchors,
-  divergence_pct, validated}` a cada mostra recuperada. Llindars:
-  MIN_ANCHORS=3, MIN_AREA=50, MIN_R2=0,90, MAX_DIVERGENCE=15%.
+- `hpsec_calibrate.py`: camp `direct_uib_factor` (=area/area_u) a cada entrada
+  KHP_History + `get_khp_direct_uib_factor_series()` (sèrie filtrable per mode i
+  règim, flag `reliable`). Seguiment del factor en el temps: esglaó=canvi de
+  sensibilitat, no-lineal=detector trencat. Dades reals COLUMN conc2: 288/293/297/298
+  →0,69-0,70 (sa, sens700); 303→6,58 (règim ×8 trencat).
+- `hpsec_analyze.py`: `_sel_dual_areas()` + `_fit_origin_factor()` +
+  `_prev_seq_khp_factor()` + `measure_seq_uib_reference()` (jerarquia dalt) +
+  `apply_repesca_equivalence_guard(samples_grouped, seq_path, mode)` cridat al final
+  d'`analyze_sequence`. Escriu `provenance['repesca_equivalence'] = {nominal_factor,
+  k_reference, reference_source, r2, n_reference, divergence_pct, validated}`.
+  Llindars: MIN_ANCHORS=3, MIN_AREA=50, MIN_R2=0,90, MAX_DIVERGENCE=15%.
 - `hpsec_warnings.py`: `ANA_REPESCA_FACTOR_UNVALIDATED` (WARNING, no invalida) —
-  s'afegeix si k divergeix del nominal o no hi ha àncora dual fiable.
-- `hpsec_fair.py`: columnes `doc_repesca_factor_nominal/k_measured/r2/n_anchors/
-  validated` a results_SEC.csv.
-- Verificat 288_SEQ: totes les recuperades `validated=True` (div 1,36%), cap
-  ANA_REPESCA_FACTOR_UNVALIDATED; firma Direct intacta; 77/77.
+  si el nominal difereix de la referència o no hi ha referència a la seq/règim.
+- `hpsec_fair.py`: columnes `doc_repesca_factor_nominal/factor_reference/
+  reference_source/r2/n_reference/validated` a results_SEC.csv.
+- Verificat 288_SEQ: referència=KHP (0,695), nominal 0,70, div 0,72% →
+  `validated=True` en silenci; valor recuperat intacte; firma Direct intacta; 77/77.
 
 ### UIB fora del MOTOR — capa 3 (simplificació) (2026-11-30)
 

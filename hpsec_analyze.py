@@ -2193,21 +2193,24 @@ def _integ_signal(y, t):
         return None
 
 
-def measure_seq_uib_equivalence(samples_grouped):
-    """Mesura l'equivalència Direct↔UIB DINS la seq.
-
-    Per a cada mostra amb Direct real (no is_uib_only, no recuperada) integra
-    y_doc_direct_net i y_doc_uib_net sobre el mateix eix i ajusta Direct = k·UIB
-    per l'origen. Retorna {n_anchors, k_measured, r2}.
-    """
-    xs, ys = [], []  # A_uib, A_direct
-    for _name, sg in (samples_grouped or {}).items():
+def _sel_dual_areas(samples_grouped, which="all"):
+    """Recull (A_uib, A_direct) de les mostres amb TOTS DOS senyals reals (Direct
+    i UIB), integrats sobre el mateix eix. `which`: 'khp' = només KHP (patró),
+    'production' = exclou KHP, 'all' = totes. Exclou is_uib_only i recuperades."""
+    xs, ys = [], []
+    for name, sg in (samples_grouped or {}).items():
         reps = sg.get("replicas") or {}
         sel = (sg.get("selected") or {}).get("doc")
         rv = reps.get(sel)
         if rv is None and reps:
             rv = reps.get(sorted(reps)[0])
         if not rv or rv.get("is_uib_only") or rv.get("recovered_from_uib"):
+            continue
+        is_khp = (str(rv.get("sample_type", "")).upper() == "KHP"
+                  or str(name).upper().startswith("KHP"))
+        if which == "khp" and not is_khp:
+            continue
+        if which == "production" and is_khp:
             continue
         t = rv.get("t_doc")
         a_dir = _integ_signal(rv.get("y_doc_direct_net"), t)
@@ -2216,31 +2219,100 @@ def measure_seq_uib_equivalence(samples_grouped):
                 and a_uib > REPESCA_EQUIV_MIN_AREA):
             xs.append(a_uib)
             ys.append(a_dir)
+    return xs, ys
+
+
+def _fit_origin_factor(xs, ys):
+    """Ajusta Direct = k·UIB per l'origen. Retorna (k, r2, n); r2=None si <2 punts."""
     n = len(xs)
-    out = {"n_anchors": n, "k_measured": None, "r2": None}
-    if n < REPESCA_EQUIV_MIN_ANCHORS:
-        return out
-    xs = np.asarray(xs, dtype=float)
-    ys = np.asarray(ys, dtype=float)
-    denom = float(np.sum(xs * xs))
+    if n < 1:
+        return None, None, 0
+    xa = np.asarray(xs, dtype=float)
+    ya = np.asarray(ys, dtype=float)
+    denom = float(np.sum(xa * xa))
     if denom <= 0:
-        return out
-    k = float(np.sum(xs * ys) / denom)  # ajust per l'origen
-    resid = ys - k * xs
+        return None, None, n
+    k = float(np.sum(xa * ya) / denom)
+    if n < 2:
+        return k, None, n
+    resid = ya - k * xa
     ss_res = float(np.sum(resid ** 2))
-    ss_tot = float(np.sum((ys - ys.mean()) ** 2))
-    out["k_measured"] = k
-    out["r2"] = (1.0 - ss_res / ss_tot) if ss_tot > 0 else None
-    return out
+    ss_tot = float(np.sum((ya - ya.mean()) ** 2))
+    r2 = (1.0 - ss_res / ss_tot) if ss_tot > 0 else None
+    return k, r2, n
 
 
-def apply_repesca_equivalence_guard(samples_grouped):
-    """Guardià: valida el factor nominal de la repesca amb l'equivalència mesurada
-    a la seq i ho registra a la provinença de cada mostra recuperada.
+def _prev_seq_khp_factor(seq_path, mode):
+    """Factor Direct/UIB del KHP de la seq immediatament ANTERIOR, DINS EL MATEIX
+    RÈGIM (mai travessant una frontera: és on la sensibilitat salta). None si no
+    n'hi ha cap de fiable abans, o si la seq és la primera del seu règim."""
+    if not seq_path:
+        return None
+    try:
+        from hpsec_calibrate import (get_khp_direct_uib_factor_series,
+                                      get_seq_acquisition_date)
+        sd = get_seq_acquisition_date(seq_path)
+        sd = (sd.strftime('%Y-%m-%d') if hasattr(sd, 'strftime')
+              else (str(sd)[:10] if sd else None))
+        if not sd:
+            return None  # sense data no es pot ancorar al règim → no travessar a cegues
+        series = get_khp_direct_uib_factor_series(seq_path, mode=mode,
+                                                  ref_date=sd, regime_only=True)
+        this_seq = os.path.basename(seq_path)
+        prior = [r for r in series if r.get("reliable") and r.get("date")
+                 and r["date"] < sd and r.get("seq_name") != this_seq]
+        if not prior:
+            return None
+        prev = max(prior, key=lambda r: r["date"])
+        return {"factor": float(prev["factor"]), "seq_name": prev.get("seq_name"),
+                "date": prev.get("date")}
+    except Exception as e:
+        logger.debug("prev_seq_khp_factor: %s", e)
+        return None
 
-    Afegeix prov['repesca_equivalence'] = {nominal_factor, k_measured, r2,
-    n_anchors, divergence_pct, validated}. Si no queda validada, afegeix
-    ANA_REPESCA_FACTOR_UNVALIDATED (warning, no invalida). No modifica cap valor.
+
+def measure_seq_uib_reference(samples_grouped, seq_path=None, mode=None):
+    """Referència Direct↔UIB per VALIDAR (no corregir) el factor de la repesca.
+    Jerarquia:
+
+      1. KHP de la MATEIXA seq (patró, conc coneguda) — preferent, n≥1.
+      2. Si no → mostres duals de PRODUCCIÓ de la mateixa seq (consens, exigeix
+         n≥MIN_ANCHORS i R²≥MIN_R2).
+      3. Si no → KHP de la seq immediatament ANTERIOR del MATEIX RÈGIM (la
+         sensibilitat no canvia dins un règim; no es travessa mai la frontera).
+      4. Si cap → sense referència (no validable).
+
+    Retorna {k_reference, reference_source, r2, n_reference}.
+    """
+    kx, ky = _sel_dual_areas(samples_grouped, "khp")
+    k_khp, r2_khp, n_khp = _fit_origin_factor(kx, ky)
+    if k_khp is not None:
+        return {"k_reference": k_khp, "reference_source": "khp",
+                "r2": r2_khp, "n_reference": n_khp}
+    px, py = _sel_dual_areas(samples_grouped, "production")
+    k_prod, r2_prod, n_prod = _fit_origin_factor(px, py)
+    if (k_prod is not None and n_prod >= REPESCA_EQUIV_MIN_ANCHORS
+            and r2_prod is not None and r2_prod >= REPESCA_EQUIV_MIN_R2):
+        return {"k_reference": k_prod, "reference_source": "dual_samples",
+                "r2": r2_prod, "n_reference": n_prod}
+    prev = _prev_seq_khp_factor(seq_path, mode)
+    if prev is not None:
+        return {"k_reference": prev["factor"],
+                "reference_source": f"prev_seq_khp:{prev['seq_name']}",
+                "r2": None, "n_reference": 1}
+    return {"k_reference": None, "reference_source": "none",
+            "r2": None, "n_reference": (n_prod if k_prod is not None else 0)}
+
+
+def apply_repesca_equivalence_guard(samples_grouped, seq_path=None, mode=None):
+    """Guardià: VALIDA (no corregeix) el factor nominal de la repesca comparant-lo
+    amb l'equivalència Direct↔UIB mesurada a la seq (KHP, o mostres duals si no hi
+    ha KHP). El valor recuperat NO es toca mai.
+
+    Afegeix prov['repesca_equivalence'] = {nominal_factor, k_reference,
+    reference_source, r2, n_reference, divergence_pct, validated}. Si el nominal
+    difereix de la referència (>MAX_DIVERGENCE) o no hi ha referència a la seq,
+    afegeix ANA_REPESCA_FACTOR_UNVALIDATED (warning, no invalida).
     """
     recovered = []
     for name, sg in (samples_grouped or {}).items():
@@ -2249,36 +2321,34 @@ def apply_repesca_equivalence_guard(samples_grouped):
                 recovered.append((name, rk, rv))
     if not recovered:
         return
-    eq = measure_seq_uib_equivalence(samples_grouped)
-    k = eq.get("k_measured")
-    r2 = eq.get("r2")
-    n = eq.get("n_anchors", 0)
+    ref = measure_seq_uib_reference(samples_grouped, seq_path=seq_path, mode=mode)
+    k_ref = ref.get("k_reference")
+    src = ref.get("reference_source")
+    r2 = ref.get("r2")
+    n = ref.get("n_reference", 0)
     for _name, _rk, rv in recovered:
         nominal = rv.get("direct_estimation_factor")
-        div = (abs(k - nominal) / nominal) if (k is not None and nominal) else None
-        validated = bool(
-            k is not None and r2 is not None
-            and n >= REPESCA_EQUIV_MIN_ANCHORS
-            and r2 >= REPESCA_EQUIV_MIN_R2
-            and div is not None and div <= REPESCA_EQUIV_MAX_DIVERGENCE
-        )
+        div = (abs(k_ref - nominal) / nominal) if (k_ref is not None and nominal) else None
+        validated = bool(k_ref is not None and div is not None
+                         and div <= REPESCA_EQUIV_MAX_DIVERGENCE)
         info = {
             "nominal_factor": nominal,
-            "k_measured": k,
+            "k_reference": k_ref,
+            "reference_source": src,
             "r2": r2,
-            "n_anchors": n,
+            "n_reference": n,
             "divergence_pct": (div * 100.0) if div is not None else None,
             "validated": validated,
         }
         prov = rv.setdefault("provenance", {})
         prov["repesca_equivalence"] = info
         if not validated:
-            if k is None:
-                reason = f"sense àncora dual fiable (n={n})"
+            if k_ref is None:
+                reason = "sense referència Direct↔UIB a la seq (ni KHP ni mostra dual)"
             else:
-                reason = (f"k mesurat {k:.3f} vs nominal "
-                          f"{(nominal if nominal is not None else float('nan')):.3f} "
-                          f"(R²={r2 if r2 is not None else float('nan'):.3f}, n={n})")
+                _src_lbl = "KHP" if src == "khp" else "mostres duals"
+                reason = (f"factor nominal {nominal:.3f} vs {_src_lbl} {k_ref:.3f} "
+                          f"(divergència {div * 100:.1f}%)")
             rv.setdefault("anomalies", []).append(
                 create_anomaly("ANA_REPESCA_FACTOR_UNVALIDATED",
                                details=info,
@@ -3250,7 +3320,10 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     # Un cop totes les mostres hi són, mesura l'equivalència Direct↔UIB dins la
     # seq i valida el factor nominal usat per la repesca (k + R² a la provinença).
     try:
-        apply_repesca_equivalence_guard(result["samples_grouped"])
+        apply_repesca_equivalence_guard(
+            result["samples_grouped"],
+            seq_path=result.get("seq_path"),
+            mode=result.get("method") or result.get("data_mode"))
     except Exception as e:
         logger.warning("Guardià equivalència repesca ha fallat: %s", e)
 
