@@ -6,6 +6,46 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-11-30
 
+### Auditoria exhaustiva de codi + neteja (2026-11-30)
+
+**Mètode:** 6 revisors experts en paral·lel (general-purpose), un per bloc del codi
+(68.5k línies: motor×4 + export + GUI×2), encàrrec comú: cadenes trencades (èmfasi
+en òrfens de l'eliminació UIB), bugs, codi poc optimitzat, comentaris/codi mort.
+Revisió, no edició; cada troballa verificada per mi al codi real abans d'aplicar.
+
+**Per què surten ARA:** fins ara "robustesa" = test_robustesa_audit (77 checks,
+comportament sobre escenaris coneguts) + AUDITORIA_ROBUSTESA_v01 (S1-S8). Això
+NO exercita casos límit. La revisió estàtica és una altra lupa; i part dels
+defectes són conseqüència dels refactors recents (UIB per capes → òrfens;
+extracció BP → vestigis; migració data_folder→data_folders → lectures velles).
+
+**5 HIGH (reals, verificats, arreglats):**
+- hpsec_config: DEFAULT_CONFIG.copy() superficial → set() emmetzinava els defaults
+  de tot el procés. deepcopy. (verificat runtime)
+- hpsec_import compute_toc_calc: descartava l'avís CRÍTIC de delay desconegut
+  (assignació TOC→injecció incorrecta) → acumuladors + preservar a 4738.
+- hpsec_reports:733 logger indefinit → NameError sense calibració.
+- export_panel: cfg.compute_fingerprint() inexistent (fingerprint FAIR mai sortia)
+  + atribut wizard inexistent (_main_wizard/process_wizard → process_panel).
+
+**MEDIUM/LOW aplicats:** reset twin_match_pct a la cache; fuga callbacks mpl
+Històric (tooltips SEQ equivocada); KeyError estimate_delay_impact; fallback config
+mort a reports (get_data_folders); òrfens motor (3 claus persist always-None,
+compare_signals/calc_pearson/calibrate_factor morts); 9 `except:` nus → Exception;
+codi mort (migrate ×2 funcs, import errors no-op, config helpers, analyze version
+header + locals); guard KeyError get_all_fractions; logs.
+
+**Fals positiu enganxat:** samples_db bp_data NO és mort (el panell l'escriu a :336).
+
+**Verificació:** firma Direct IDÈNTICA (588) + 77/77 a cada commit que toca motor.
+Commits 7af16b2, 3cf94a6, 676540a, af1d5dc, a7a0da1, d665e24.
+
+**Deixat a propòsit (decisió usuària / estil amb risc):** menú mort _setup_menubar
+(wire o treure?); 141 colors hardcoded (refactor gran, invisible); debounce cerca
+dashboard + threading samples_db (perf, no bugs); format_value zero-trap, duplicats
+254 "backward compat"; _flagged_samples quantify (intenció de comportament); nit
+de la data TOC il·legible (impossible amb MasterFiles d'instrument).
+
 ### Rendiment de la GUI — auditoria i fixes (2026-11-30)
 
 **Motiu:** la GUI anava molt lenta. Revisió sistemàtica de tot `gui/` (31k línies).
