@@ -93,7 +93,6 @@ def populate_signal_summary(table, rep_data, signal_keys, show_timeouts=True):
 
     tmax_signals = rep_data.get("tmax_signals") or {}
     areas = rep_data.get("areas") or {}
-    areas_uib = rep_data.get("areas_uib") or {}
     snr_info = rep_data.get("snr_info") or {}
     snr_dad = rep_data.get("snr_info_dad") or {}
     timeout_info = rep_data.get("timeout_info") or {}
@@ -115,11 +114,6 @@ def populate_signal_summary(table, rep_data, signal_keys, show_timeouts=True):
                 timeout_text = f"T({n_timeouts}) {timeout_severity}"
                 if timeout_zones:
                     timeout_text += f" zona {', '.join(timeout_zones)}"
-        elif key == "UIB":
-            tmax = tmax_signals.get("DOC", 0)  # Same detector
-            area = areas_uib.get("total", 0)
-            snr = snr_info.get("snr_uib", 0)
-            timeout_text = "propagat de Direct" if n_timeouts > 0 else ""
         else:
             tmax = tmax_signals.get(key, 0)
             area = (areas.get(key) or {}).get("total", 0)
@@ -156,9 +150,8 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
     table.setRowCount(0)
 
     areas = rep_data.get("areas") or {}
-    areas_uib = rep_data.get("areas_uib") or {}
 
-    headers = ["Fracció", "Rang (min)", "DOC Direct", "DOC UIB"] + wavelengths
+    headers = ["Fracció", "Rang (min)", "DOC Direct"] + wavelengths
     table.setColumnCount(len(headers))
     table.setHorizontalHeaderLabels(headers)
     header = table.horizontalHeader()
@@ -166,7 +159,6 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
         header.setSectionResizeMode(i, QHeaderView.ResizeToContents)
 
     doc_areas = areas.get("DOC") or {}
-    uib_areas = areas_uib or {}
 
     if is_bp:
         fracs = [("Total", "0-70")]
@@ -174,19 +166,17 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
         fracs = [(f, FRACTION_RANGES[f]) for f in FRACTION_NAMES]
 
     # Compute totals for percentage calculation
-    totals = {"DOC_D": 0, "DOC_U": 0}
+    totals = {"DOC_D": 0}
     for wl in wavelengths:
         totals[wl] = 0
 
     for frac_name, _ in fracs:
         if frac_name == "Total":
             totals["DOC_D"] = doc_areas.get("total", 0)
-            totals["DOC_U"] = uib_areas.get("total", 0)
             for wl in wavelengths:
                 totals[wl] = (areas.get(wl) or {}).get("total", 0)
         else:
             totals["DOC_D"] += doc_areas.get(frac_name, 0)
-            totals["DOC_U"] += uib_areas.get(frac_name, 0)
             for wl in wavelengths:
                 totals[wl] += (areas.get(wl) or {}).get(frac_name, 0)
 
@@ -199,10 +189,9 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
 
         key = "total" if frac_name == "Total" else frac_name
         _set_area_cell(table, row, 2, doc_areas.get(key, 0))
-        _set_area_cell(table, row, 3, uib_areas.get(key, 0))
 
         for j, wl in enumerate(wavelengths):
-            _set_area_cell(table, row, 4 + j, (areas.get(wl) or {}).get(key, 0))
+            _set_area_cell(table, row, 3 + j, (areas.get(wl) or {}).get(key, 0))
 
     # --- Total + percentage rows (COLUMN only) ---
     if not is_bp:
@@ -215,7 +204,7 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
         _set_font_cell(table, row, 0, "Total", bold)
         table.setItem(row, 1, QTableWidgetItem("0-70"))
 
-        for col_idx, key in enumerate(["DOC_D", "DOC_U"] + wavelengths):
+        for col_idx, key in enumerate(["DOC_D"] + wavelengths):
             val = totals[key]
             item = QTableWidgetItem(f"{val:.1f}" if val else "-")
             item.setFont(bold)
@@ -236,11 +225,10 @@ def populate_fractions_table(table, rep_data, is_bp, wavelengths,
             table.setItem(row, 1, QTableWidgetItem(""))
 
             _set_pct_cell(table, row, 2, doc_areas.get(frac_name, 0), totals.get("DOC_D", 0))
-            _set_pct_cell(table, row, 3, uib_areas.get(frac_name, 0), totals.get("DOC_U", 0))
 
             for j, wl in enumerate(wavelengths):
                 val = (areas.get(wl) or {}).get(frac_name, 0)
-                _set_pct_cell(table, row, 4 + j, val, totals.get(wl, 0))
+                _set_pct_cell(table, row, 3 + j, val, totals.get(wl, 0))
 
         # --- DOC/A254 ratio (optional, for detail dialog) ---
         if show_ratio:
@@ -600,16 +588,7 @@ def classify_sample_status(doc_rep_data, dad_rep_data, comparison,
         zone_summary = timeout_info.get("zone_summary", {})
         zones_str = ", ".join(zone_summary.keys()) if zone_summary else "?"
         tooltip_parts.append(
-            f"Timeouts Direct: {n_timeouts} ({timeout_severity}) \u2014 zones: {zones_str}")
-        uib_ti = doc_rep_data.get("timeout_info_uib") or {}
-        if uib_ti.get("n_timeouts", 0) > 0:
-            uib_zone_summary = uib_ti.get("zone_summary", {})
-            uib_in_peak = doc_rep_data.get("timeout_in_peak_uib", False)
-            uib_zones_str = ", ".join(uib_zone_summary.keys()) if uib_zone_summary else "?"
-            uib_tip = f"Timeouts UIB: {uib_ti['n_timeouts']} \u2014 zones: {uib_zones_str}"
-            if uib_in_peak:
-                uib_tip += " \u2014 DINS DEL PIC UIB!"
-            tooltip_parts.append(uib_tip)
+            f"Timeouts: {n_timeouts} ({timeout_severity}) \u2014 zones: {zones_str}")
     if replica_warnings:
         for rw in replica_warnings:
             tooltip_parts.append(rw.get("label", rw.get("code", str(rw))) if isinstance(rw, dict) else str(rw))

@@ -56,10 +56,8 @@ DAD_WL_MAIN, DAD_WL_ALL = _load_wavelengths()
 # ---------------------------------------------------------------------------
 SIGNAL_KEYS_MAIN = [
     ("DOC Direct", "DOC"),
-    ("DOC UIB", "UIB"),
 ] + [(wl, wl) for wl in DAD_WL_MAIN]
 
 SIGNAL_KEYS_ALL = [
     ("DOC Direct", "DOC"),
-    ("DOC UIB", "UIB"),
 ] + [(wl, wl) for wl in DAD_WL_ALL]

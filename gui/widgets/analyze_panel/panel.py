@@ -1682,8 +1682,6 @@ class AnalyzePanel(QWidget):
         r2_doc = (comparison.get("doc") or {}).get("pearson")
         if r2_doc is not None:
             tip_parts.append(f"r² DOC = {r2_doc:.3f}")
-        if doc_rep.get("uib_saturated"):
-            tip_parts.append("⚠ UIB saturat")
         if n_to:
             sev = ti.get("severity", "")
             zones = ti.get("zones") or []
@@ -2316,9 +2314,6 @@ class AnalyzePanel(QWidget):
                    or quant.get("concentration_ppm"))
             if ppm:
                 parts.append(f"ppm: <b>{ppm:.2f}</b>")
-            ppm_u = quant.get("concentration_ppm_uib")
-            if ppm_u:
-                parts.append(f"UIB: <b>{ppm_u:.2f}</b>")
         else:
             parts.append("<i style='color:#888'>ppm pendent</i>")
         snr = (doc_rep.get("snr_info") or {}).get("snr_direct", 0)

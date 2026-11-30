@@ -6,7 +6,7 @@ SampleDetailDialog — Comparació visual R1 vs R2.
 
 Layout:
   Header:  nom mostra | mode | ppm | botons selecció
-  Cos:     per cada senyal (DOC, UIB, A254):
+  Cos:     per cada senyal (DOC, A254):
            - Esquerra (65%): cromatograma R1+R2 overlay + diferència ×5
            - Dreta (35%): barres fraccions R1 vs R2
   Peu:     anomalies cara a cara (R1 | R2) + timeouts
@@ -41,8 +41,6 @@ except ImportError:
 _C_R1 = '#1565C0'      # Blau R1
 _C_R2 = '#E65100'      # Taronja R2
 _C_DIFF = '#888888'     # Gris diferència
-_C_UIB_R1 = '#2E7D32'  # Verd fosc UIB R1
-_C_UIB_R2 = '#66BB6A'  # Verd clar UIB R2
 _LW = 0.9
 
 # Fraction colors (consistent with panel.py)
@@ -155,14 +153,8 @@ class SampleDetailDialog(QDialog):
         # ppm
         quant = self.sample_data.get("quantification", {})
         ppm_d = quant.get("concentration_ppm_direct") or quant.get("concentration_ppm")
-        ppm_u = quant.get("concentration_ppm_uib")
-        ppm_parts = []
         if ppm_d:
-            ppm_parts.append(f"<b style='color:#1565C0'>{ppm_d:.3f} ppm</b>")
-        if ppm_u:
-            ppm_parts.append(f"<b style='color:#2E7D32'>{ppm_u:.3f} ppm<sub>UIB</sub></b>")
-        if ppm_parts:
-            h.addWidget(QLabel(" | ".join(ppm_parts)))
+            h.addWidget(QLabel(f"<b style='color:#1565C0'>{ppm_d:.3f} ppm</b>"))
 
         h.addStretch()
 
@@ -181,7 +173,7 @@ class SampleDetailDialog(QDialog):
         return frame
 
     # ------------------------------------------------------------------
-    # Signal blocks (DOC, UIB, A254)
+    # Signal blocks (DOC, A254)
     # ------------------------------------------------------------------
 
     def _add_signal_blocks(self, layout):
@@ -229,29 +221,6 @@ class SampleDetailDialog(QDialog):
         )
         if doc_block:
             layout.addWidget(doc_block)
-
-        # --- DOC UIB ---
-        y1_uib = _as_array(r1.get("y_doc_uib_net"))
-        y2_uib = _as_array(r2.get("y_doc_uib_net")) if r2 else None
-
-        has_uib = (y1_uib is not None and t1 is not None
-                   and len(y1_uib) == len(t1))
-        if has_uib:
-            uib_block = self._build_signal_block(
-                title="DOC UIB",
-                t1=t1, y1=y1_uib, t2=t2, y2=y2_uib,
-                c1=_C_UIB_R1, c2=_C_UIB_R2,
-                rep_keys=rep_keys,
-                areas_r1=_get_uib_areas(r1),
-                areas_r2=_get_uib_areas(r2) if r2 else {},
-                fracs=fracs, x_range=(x_min, x_max),
-                selected_rep=doc_sel,
-                timeout_r1=r1.get("timeout_info_uib", r1.get("timeout_info")),
-                timeout_r2=(r2.get("timeout_info_uib", r2.get("timeout_info"))
-                            if r2 else None),
-            )
-            if uib_block:
-                layout.addWidget(uib_block)
 
         # --- DAD A254 ---
         df_dad1 = r1.get("df_dad")
@@ -797,10 +766,3 @@ def _get_frac_areas(rep_data, signal_key):
     areas = rep_data.get("areas") or {}
     sig_areas = areas.get(signal_key) or {}
     return sig_areas
-
-
-def _get_uib_areas(rep_data):
-    """Extreu àrees UIB."""
-    if rep_data is None:
-        return {}
-    return rep_data.get("areas_uib") or {}
