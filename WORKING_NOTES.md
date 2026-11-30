@@ -6,6 +6,35 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-11-30
 
+### Rendiment de la GUI — auditoria i fixes (2026-11-30)
+
+**Motiu:** la GUI anava molt lenta. Revisió sistemàtica de tot `gui/` (31k línies).
+**Important:** no és regressió de la feina UIB (que no toca la GUI); són deute latent
+(alguns ja TODO al CLAUDE.md: guards showEvent "funciona però redundant") que ha
+crescut amb el nº de seqs (~140) × latència de Dades3 (còpia SharePoint, stat lent).
+
+**Fixes (additius, cap canvi de lògica/números, 77/77):**
+- **Dashboard — cache de SequenceState per mtime** (`64c08cf`, `gui/models/sequence_state.py`):
+  `refresh_sequences`→`get_all_sequences` reconstruïa els ~140 SequenceState (json.load
+  de CHECK/data) a cada tornada, fil UI. Ara `_cached_sequence_state` reusa per mtime
+  (signatura = scandir de CHECK/data). **Benchmark: 1334 ms → 6 ms** (46 seqs). Compartit:
+  Cal.Global (`_refresh_cal_list`) també hi guanya. `clear_sequence_cache()` per forçar.
+- **showEvent guards** (`067acd8`): Històric (`_history_needs_reload` per mtime de
+  KHP_History; recarregava + redibuixava 7 figures cada show) i Calibrar (guard per
+  seq_path; `_check_existing_calibration` podia disparar una calibració sencera cada show;
+  `reset()` l'invalida). Verificat fum offscreen: 3 shows→1 càrrega.
+- **draw()→draw_idle()** (`067acd8` històric + `e8fa60f`): 33 draws bloquejants a
+  Històric/Analitzar/Cal.Global/graph_widgets → no bloquegen el fil UI. Segur: únic
+  `savefig` (analyze_panel:3321) és sobre figura a part; cap copy_from_bbox/buffer.
+
+**Verificat net (NO és el problema):** la GUI no re-neteja senyal en dibuixar (motor ho
+fa 1 cop, desa y_doc_net; calcular_fraccions/repair només a diàlegs sota demanda); el
+processament pesat (import/analyze/calibrate) ja va en workers; canvas creats mandrosos.
+
+**Pendent (baixa prioritat):** reconstrucció incremental de la taula del dashboard;
+5 draw() en diàlegs modals d'un sol ús (negligible); samples_db `_scan_seqs` només 1 cop
+(no refresca si s'afegeixen seqs en calent).
+
 ### Guardià d'equivalència Direct↔UIB (validar la repesca per seq) (2026-11-30)
 
 **Idea de la usuària:** la repesca recupera el Direct des de l'UIB amb un factor
