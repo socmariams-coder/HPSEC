@@ -1319,16 +1319,11 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
     # =========================================================================
     mode_key = mode.lower()  # 'column' o 'bp'
 
-    # Intentar usar calibració global — calibracions independents per senyal
-    uib_sensitivity = sample_result.get('uib_sensitivity')
+    # Intentar usar calibració global — calibració Direct (UIB retirat, fase 3a)
     rf_mass_direct = get_rf_mass_cal(signal='direct', mode=mode_key, seq_date=seq_date)
-    rf_mass_uib = get_rf_mass_cal(signal='uib', mode=mode_key, seq_date=seq_date,
-                                   sensitivity=uib_sensitivity)
 
     # Obtenir intercept per signal/mode (0 si origin, ex: BP)
     intercept_direct = get_calibration_intercept(signal='direct', mode=mode_key, seq_date=seq_date)
-    intercept_uib = get_calibration_intercept(signal='uib', mode=mode_key, seq_date=seq_date,
-                                               sensitivity=uib_sensitivity)
 
     # Traçabilitat: QUINA calibració (id) i QUIN règim s'apliquen a aquesta mostra.
     # Abans només quedava un fingerprint a nivell de seqüència; ara cada mostra
@@ -1343,7 +1338,6 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
             return None
 
     result["calibration_id_direct"] = _resolve_cal_id("direct")
-    result["calibration_id_uib"] = _resolve_cal_id("uib", uib_sensitivity)
     try:
         _reg = get_regime_traceability(seq_date)
     except Exception:
@@ -1436,51 +1430,13 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
             result["below_loq"] = ppm_d < result["loq_ppm"]
 
     # =========================================================================
-    # QUANTIFICACIÓ DOC UIB (si DUAL i rf_mass_uib disponible)
+    # UIB RETIRAT DEL MOTOR (simplificació 2026-11-30, fase 3a)
     # =========================================================================
-    areas_uib = sample_result.get("areas_uib", {})
-    area_total_uib = areas_uib.get("total", 0)
-    if area_total_uib:
-        result["area_total_uib"] = float(area_total_uib)
-
-    if area_total_uib > 0:
-        if rf_mass_uib and rf_mass_uib > 0:
-            # Usar fórmula global amb intercept UIB independent
-            ppm_uib = apply_formula(area_total_uib, rf_mass_uib, intercept=intercept_uib)
-            result["concentration_ppm_uib"] = float(ppm_uib)
-            result["rf_mass_cal_uib_used"] = rf_mass_uib
-            result["intercept_uib"] = intercept_uib
-
-            # Concentracions UIB per fracció (només COLUMN)
-            if mode.upper() == "COLUMN":
-                for frac in ["BioP", "HS", "BB", "SB", "LMW"]:
-                    area_frac = areas_uib.get(frac, 0)
-                    if area_frac > 0:
-                        result["fractions_uib"][frac] = float(apply_formula(area_frac, rf_mass_uib,
-                                                                             intercept=intercept_uib))
-                    else:
-                        result["fractions_uib"][frac] = 0.0
-        else:
-            # Fallback: usar RF UIB local si disponible — SENSE INTERCEPT
-            logger.warning("quantify_sample: rf_mass_uib global no disponible, "
-                           "usant RF UIB local per %s",
-                           sample_result.get("sample_name", "?"))
-            if calibration_data:
-                rf_uib_local = calibration_data.get("rf_uib", 0)
-                if rf_uib_local and rf_uib_local > 0:
-                    result["concentration_ppm_uib"] = float(area_total_uib / rf_uib_local)
-
-                    if mode.upper() == "COLUMN":
-                        for frac in ["BioP", "HS", "BB", "SB", "LMW"]:
-                            area_frac = areas_uib.get(frac, 0)
-                            if area_frac > 0:
-                                result["fractions_uib"][frac] = float(area_frac / rf_uib_local)
-                            else:
-                                result["fractions_uib"][frac] = 0.0
-
-    # Fallback: si no hi ha Direct (is_uib_only), usar UIB com a concentration_ppm principal
-    if result["concentration_ppm"] is None and result["concentration_ppm_uib"] is not None:
-        result["concentration_ppm"] = result["concentration_ppm_uib"]
+    # La corba UIB paral·lela ja no es quantifica. Les claus *_uib del result
+    # queden a None/[] (inicialitzades a dalt) per compatibilitat amb consumidors
+    # que encara les llegeixen amb .get(). El camí Direct no es toca.
+    # Les mostres is_uib_only (288_SEQ) mantenen el ppm via Direct estimat
+    # (_asample_estimate_direct_from_uib); la seva retirada és la fase 3b.
 
     return result
 
