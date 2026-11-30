@@ -76,7 +76,6 @@ from hpsec_core import (
     apply_shift,
     # Funcions noves
     calc_snr_complete,
-    compare_signals,
     # Constants
     THRESH_SNR,
     apply_smoothing,
@@ -3789,8 +3788,6 @@ def save_analysis_result(analysis_data, output_path=None):
             "snr_info": sample.get("snr_info", {}),
             "snr_info_dad": sample.get("snr_info_dad", {}),
             "irregular_top_uib": sample.get("irregular_top_uib"),
-            "pearson_direct_uib": sample.get("pearson_direct_uib"),
-            "area_diff_pct": sample.get("area_diff_pct"),
             # --- Camps escalars nous ---
             "tmax_signals": sample.get("tmax_signals", {}),
             "n_peaks_254_HS": sample.get("n_peaks_254_HS"),
@@ -3813,7 +3810,6 @@ def save_analysis_result(analysis_data, output_path=None):
             "fwhm_254": sample.get("fwhm_254"),
             "symmetry_254": sample.get("symmetry_254"),
             "sb_hs_ratio": sample.get("sb_hs_ratio"),
-            "sb_hs_ratio_uib": sample.get("sb_hs_ratio_uib"),
             "doc_254_ratio": sample.get("doc_254_ratio"),
             "mode": sample.get("mode"),
             "uib_sensitivity": sample.get("uib_sensitivity"),

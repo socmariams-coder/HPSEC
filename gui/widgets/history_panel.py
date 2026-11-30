@@ -826,6 +826,18 @@ class HistoryPanel(QWidget):
         canvas_id = id(canvas)
         self._tooltip_annots[canvas_id] = None
 
+        # Desconnectar els handlers previs d'aquest canvas (persistent): sense
+        # això, cada _update_graphs acumulava callbacks amb closures obsoletes
+        # (sorted_cals/x_values antics) → un clic disparava diversos handlers i
+        # podia mostrar el tooltip d'una SEQ equivocada.
+        if not hasattr(self, '_pick_cids'):
+            self._pick_cids = {}
+        for _cid in self._pick_cids.get(canvas_id, []):
+            try:
+                canvas.mpl_disconnect(_cid)
+            except Exception:
+                pass
+
         def on_pick(event):
             # Netejar tooltip anterior d'aquest canvas
             if self._tooltip_annots.get(canvas_id):
@@ -894,8 +906,9 @@ class HistoryPanel(QWidget):
                 self._tooltip_annots[canvas_id] = None
                 canvas.draw_idle()
 
-        canvas.mpl_connect('pick_event', on_pick)
-        canvas.mpl_connect('button_press_event', on_click)
+        cid_pick = canvas.mpl_connect('pick_event', on_pick)
+        cid_click = canvas.mpl_connect('button_press_event', on_click)
+        self._pick_cids[canvas_id] = [cid_pick, cid_click]
 
     def _update_graphs(self, calibrations):
         """

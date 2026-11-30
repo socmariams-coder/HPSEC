@@ -608,26 +608,6 @@ class ConfigPanel(QWidget):
         self._widgets[key] = spin
         return row + 1
 
-    def _add_combo(self, grid, row, key, label, options, default):
-        """Afegeix un QComboBox al grid i el registra."""
-        grid.addWidget(QLabel(label), row, 0)
-        combo = QComboBox()
-        combo.addItems(options)
-        idx = combo.findText(default)
-        if idx >= 0:
-            combo.setCurrentIndex(idx)
-        grid.addWidget(combo, row, 1)
-        self._widgets[key] = combo
-        return row + 1
-
-    def _add_checkbox(self, grid, row, key, label, default):
-        """Afegeix un QCheckBox al grid i el registra."""
-        cb = QCheckBox(label)
-        cb.setChecked(default)
-        grid.addWidget(cb, row, 0, 1, 2)
-        self._widgets[key] = cb
-        return row + 1
-
     # =========================================================================
     # BROWSE HELPERS
     # =========================================================================
