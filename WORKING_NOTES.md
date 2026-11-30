@@ -6,6 +6,54 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-11-30
 
+### UIB fora del MOTOR — capa 3 (simplificació) (2026-11-30)
+
+**Decisió usuària:** simplificar la Suite i treure l'UIB del motor. Si alguna
+mostra en depèn → **eina/processament a part**, no forçar-ho dins la Suite
+(igual que la consolidació COLUMN↔BP).
+
+**Diagnòstic previ (`research/uib_removal/`):**
+- `count_uib_dependent.py` → de **588 mostres, només 5 depenen de l'UIB** per al
+  seu Direct, totes a **288_SEQ** (LQ0204-LQ0208). Són les que anirà a l'eina a part.
+- `direct_signature.py` → firma del «Direct» (ppm/docA/a254A) de 5 SEQ
+  representatives (290/288/298/286_BP/309). `before.txt` capturat ABANS de tocar
+  res. Regla: el Direct de les 583 no s'ha de moure; només les 5 poden canviar (3b).
+
+**L'UIB al motor són DUES coses separades:**
+1. Corba UIB **paral·lela** (DUAL: `areas_uib`, `conc_ppm_uib`, `snr_uib`, mètriques
+   Direct↔UIB) — redundant per a 583 mostres → **fase 3a**.
+2. **Reconstrucció del Direct des de l'UIB** (`is_uib_only`,
+   `direct_estimated_from_uib`, `_asample_estimate_direct_from_uib`) — el que usen
+   les 5 de 288_SEQ → **fase 3b**.
+
+**REENFOC usuària (mig procés):** NO llençar les mostres sense Direct → cal
+**identificar quines no tenen DOC Direct i, si hi ha UIB, REPESCAR-ne la dada**.
+Per tant l'UIB queda amb **una sola feina a la Suite: repescar mostres sense
+Direct** (no és "eina a part"; es fa dins la Suite, marcat). La corba UIB
+paral·lela (per a mostres que SÍ tenen Direct) continua fora (3a).
+
+**Fet (firma Direct IDÈNTICA a les 588, 77/77):**
+- `01f4b3d` (3a-1): `quantify_sample` — fora quantificació UIB (rf_mass_uib,
+  concentration_ppm_uib, fractions_uib, fallback RF local) + vars UIB orfes.
+- `24b85af` (3a-2): outputs UIB del camí DUAL — `_asample_areas_uib` (fora càlcul
+  dual), `_asample_column_metrics` (fora Pearson/area_diff/SB·HS UIB + pics UIB),
+  `_asample_detect_peak_and_repairs` (fora irregular_top_uib + saturació UIB-dual),
+  `calculate_snr_info` (fora SNR UIB).
+- `37fe24a` (3b REPESCA): `_asample_estimate_direct_from_uib` recupera el Direct des
+  de l'UIB (factor sens/1000) NOMÉS per `is_uib_only`, marca `recovered_from_uib` +
+  anomalia `ANA_RECOVERED_FROM_UIB` (WARNING, NO invalida). + **fix bug de selecció**:
+  `_score_replica_doc` donava score=0.1+snr·1e-4 a rèplica invàlida i l'UIB té SNR
+  enorme (~30000) → una rèplica dolenta guanyava el `max`. Ara prioritat **Direct real
+  vàlid > recuperat UIB > invàlid** (màxim dins el millor grup). Recupera **LQ0204**
+  (288_SEQ), que TÉ rèplica Direct real → l'usa en lloc de la recuperada.
+  - Estat 288_SEQ: LQ0204 Direct real (3.062), LQ0205-0208 recuperades+marcades, totes vàlides.
+
+**Pendent (plumbing, menys risc):** `_asample_prepare_signals` (càrrega/alineació
+y_doc_uib), `_asample_pack` (y_doc_uib_net), `hpsec_import.py` (càrrega senyal UIB),
+`hpsec_calibrate.py` (corba UIB al panell). Dead compute / neteja estructural. Nota:
+el plumbing UIB s'ha de CONSERVAR el mínim que alimenta la repesca (y_doc_uib → y_doc_net
+per a is_uib_only); no és eliminació total.
+
 ### Neteja: model d'exportació antic fora + UIB fora del lliurament (2026-11-30)
 
 **Context:** auditoria de sortides (la usuària sospitava volum excessiu/redundant).
