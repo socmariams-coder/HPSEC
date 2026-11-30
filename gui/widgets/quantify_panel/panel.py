@@ -330,17 +330,11 @@ class QuantifyPanel(QWidget):
             mode_key = "bp" if method == "bp" else "column"
             rf_d = get_rf_mass_cal(signal="direct", mode=mode_key)
             in_d = get_calibration_intercept(signal="direct", mode=mode_key)
-            rf_u = get_rf_mass_cal(signal="uib", mode=mode_key)
-            in_u = get_calibration_intercept(signal="uib", mode=mode_key)
             parts = []
             if rf_d is not None:
                 parts.append(
                     f"<b>Direct/{mode_key.upper()}:</b> RF={rf_d:.1f}"
                     f"&nbsp;·&nbsp;intercept={in_d:.2f}")
-            if rf_u is not None:
-                parts.append(
-                    f"<b>UIB/{mode_key.upper()}:</b> RF={rf_u:.1f}"
-                    f"&nbsp;·&nbsp;intercept={in_u:.2f}")
             if not parts:
                 self._cal_info_label.setText(
                     "<span style='color:#EF4444'>"
@@ -486,7 +480,7 @@ class QuantifyPanel(QWidget):
         rows = [(name, sg) for name, sg in samples.items()
                 if sg.get("sample_type") != "KHP"]
 
-        headers = ["Mostra", "n", "ppm̄ Direct ± SD", "RSD%", "ppm̄ UIB ± SD", "Δ% D↔U", "Estat"]
+        headers = ["Mostra", "n", "ppm̄ Direct ± SD", "RSD%", "Estat"]
         self._table.setColumnCount(len(headers))
         self._table.setHorizontalHeaderLabels(headers)
         self._table.setRowCount(len(rows))
@@ -495,7 +489,6 @@ class QuantifyPanel(QWidget):
             q = sg.get("quantification") or {}
             stats = q.get("statistics") or {}
             sd = stats.get("direct") or {}
-            su = stats.get("uib") or {}
 
             # Estat
             sample_type = sg.get("sample_type", "SAMPLE")
@@ -504,25 +497,19 @@ class QuantifyPanel(QWidget):
 
             if pending:
                 ppm_d_txt = "—"
-                ppm_u_txt = "—"
                 rsd_txt = "—"
-                delta_txt = "—"
                 n_txt = "—"
                 estat = "pendent"
                 estat_color = "#888"
             elif sample_type == "BLANK":
                 ppm_d_txt = "—"
-                ppm_u_txt = "—"
                 rsd_txt = "—"
-                delta_txt = "—"
                 n_txt = "—"
                 estat = "BLANC"
                 estat_color = "#888"
             elif not valid:
                 ppm_d_txt = "—"
-                ppm_u_txt = "—"
                 rsd_txt = "—"
-                delta_txt = "—"
                 n_txt = "—"
                 estat = "✗ " + (reason or "no vàlida")
                 estat_color = "#EF4444"
@@ -531,26 +518,17 @@ class QuantifyPanel(QWidget):
                 mean_d = sd.get("mean")
                 sd_d = sd.get("sd")
                 rsd_d = sd.get("rsd_pct")
-                mean_u = su.get("mean")
-                sd_u = su.get("sd")
                 n_txt = str(n) if n else "—"
                 ppm_d_txt = (f"{mean_d:.3f} ± {sd_d:.3f}" if mean_d is not None and sd_d is not None
                              else (f"{mean_d:.3f}" if mean_d is not None else "—"))
-                ppm_u_txt = (f"{mean_u:.3f} ± {sd_u:.3f}" if mean_u is not None and sd_u is not None
-                             else (f"{mean_u:.3f}" if mean_u is not None else "—"))
                 rsd_txt = f"{rsd_d:.2f}" if rsd_d is not None else "—"
-                if mean_d and mean_u:
-                    delta = 100 * (mean_u - mean_d) / mean_d
-                    delta_txt = f"{delta:+.1f}"
-                else:
-                    delta_txt = "—"
                 estat = "✓"
                 estat_color = "#22C55E"
 
-            cells = [name, n_txt, ppm_d_txt, rsd_txt, ppm_u_txt, delta_txt, estat]
+            cells = [name, n_txt, ppm_d_txt, rsd_txt, estat]
             for c, val in enumerate(cells):
                 item = QTableWidgetItem(str(val))
-                if c == 6:
+                if c == 4:
                     item.setForeground(QBrush(QColor(estat_color)))
                 # Marca RSD alt
                 if c == 3 and rsd_txt not in ("—",):
@@ -654,7 +632,6 @@ class QuantifyPanel(QWidget):
         # Estadística
         if stats:
             sd = stats.get("direct") or {}
-            su = stats.get("uib") or {}
             parts = []
             if sd.get("mean") is not None:
                 rsd = sd.get("rsd_pct")
@@ -662,15 +639,6 @@ class QuantifyPanel(QWidget):
                 parts.append(
                     f"<b>Direct</b>: {sd['mean']:.3f} ± {sd.get('sd', 0):.3f} "
                     f"(n={sd.get('n', 0)}){rsd_txt}")
-            if su.get("mean") is not None:
-                rsd = su.get("rsd_pct")
-                rsd_txt = f"&nbsp;&nbsp;<i>RSD={rsd:.2f}%</i>" if rsd is not None else ""
-                parts.append(
-                    f"<b>UIB</b>: {su['mean']:.3f} ± {su.get('sd', 0):.3f} "
-                    f"(n={su.get('n', 0)}){rsd_txt}")
-            if sd.get("mean") and su.get("mean"):
-                delta = 100 * (su["mean"] - sd["mean"]) / sd["mean"]
-                parts.append(f"<b>Δ Direct↔UIB</b>: {delta:+.2f}%")
             sel_rep = q.get("selected_replica")
             if sel_rep:
                 parts.append(f"<i>Rèplica final: R{sel_rep}</i>")
@@ -685,7 +653,7 @@ class QuantifyPanel(QWidget):
     def _draw_replica_bars(self, per_rep: dict, sample_data: dict = None,
                             selected: str = None):
         """Bar stacked: alçada = ppm Direct total, segments per fracció
-        (proporcionals a les àrees integrades). Marker taronja = ppm UIB.
+        (proporcionals a les àrees integrades).
 
         Per BP (sense fraccions), una sola barra plena en color BB-blau.
         """
@@ -707,7 +675,6 @@ class QuantifyPanel(QWidget):
 
         labels = []
         ppm_direct_total = []
-        ppm_uib_total = []
         # Per cada fracció, llista de ppm per cada rèplica (mateix ordre que keys)
         frac_ppm = {fn: [] for fn in FRACTION_ORDER}
 
@@ -716,9 +683,7 @@ class QuantifyPanel(QWidget):
             sib = v.get("source_label", "")
             labels.append(f"R{k}[{sib}]" if sib else f"R{k}")
             p_d = v.get("ppm_direct") or 0
-            p_u = v.get("ppm_uib") or 0
             ppm_direct_total.append(p_d)
-            ppm_uib_total.append(p_u)
 
             # Àrees de la rèplica per derivar ppm per fracció
             rd = replicas_full.get(k) or {}
@@ -765,13 +730,6 @@ class QuantifyPanel(QWidget):
                         ha="center", va="bottom", fontsize=9,
                         fontweight="bold", color="#2c3e50")
 
-        # Marker per ppm UIB (línia horitzontal taronja al damunt de cada barra)
-        for i, pu in enumerate(ppm_uib_total):
-            if pu:
-                ax.plot([i - w/2 * 0.85, i + w/2 * 0.85], [pu, pu],
-                        color="#E67E22", lw=2.4, solid_capstyle="round",
-                        label="UIB" if i == 0 else None)
-
         # Marca rèplica seleccionada amb un fons subtil
         if selected and str(selected) in keys:
             sel_idx = keys.index(str(selected))
@@ -790,7 +748,7 @@ class QuantifyPanel(QWidget):
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
 
-        # Llegenda compacta: fraccions principals + UIB marker
+        # Llegenda compacta: fraccions principals
         handles, leg_labels = ax.get_legend_handles_labels()
         if handles:
             ax.legend(handles, leg_labels, fontsize=7, loc="upper right",
