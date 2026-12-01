@@ -62,6 +62,7 @@ class SequenceState:
     quantify_status: PhaseStatus = field(default_factory=PhaseStatus)  # v2.2.0
     review_status: PhaseStatus = field(default_factory=PhaseStatus)
     export_status: PhaseStatus = field(default_factory=PhaseStatus)
+    analyze_stale: bool = False  # anàlisi desada amb lògica anterior a l'actual
 
     # Info addicional
     has_khp: bool = False
@@ -138,6 +139,15 @@ class SequenceState:
         self.quantify_status = self._check_quantify()  # v2.2.0
         self.review_status = self._check_phase("review_result.json")
         self.export_status = self._check_export()
+        # Obsolescència: anàlisi desada amb una versió de lògica anterior a l'actual
+        self.analyze_stale = False
+        if self.analyze_status.completed:
+            try:
+                from hpsec_version import is_analysis_stale
+                self.analyze_stale = is_analysis_stale(
+                    (self.analyze_status.data or {}).get("analysis_engine_version"))
+            except Exception:
+                self.analyze_stale = False
         self._extract_metadata()
 
     def _check_quantify(self) -> PhaseStatus:
@@ -231,7 +241,8 @@ class SequenceState:
             data = {}
             for key in ('success', 'timestamp', 'date', 'method', 'data_mode',
                         'seq_path', 'seq_name', 'warning_level',
-                        'config_fingerprint', 'quantification_pending'):
+                        'config_fingerprint', 'quantification_pending',
+                        'analysis_engine_version', 'suite_version'):
                 pattern = rf'"{key}"\s*:\s*("([^"]*)"|(true|false|null|\d+[\.\d]*))'
                 m = re.search(pattern, head)
                 if m:

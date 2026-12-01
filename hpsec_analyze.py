@@ -3700,10 +3700,10 @@ def save_analysis_result(analysis_data, output_path=None):
         output_path = os.path.join(data_folder, "analysis_result.json")
 
     # Preparar dades per serialitzar (eliminar arrays grans)
-    from hpsec_version import SUITE_VERSION
+    from hpsec_version import SUITE_VERSION, ANALYSIS_ENGINE_VERSION
     result = {
         "suite_version": SUITE_VERSION,
-        "analyze_module": __version__,
+        "analysis_engine_version": ANALYSIS_ENGINE_VERSION,
         "timestamp": datetime.now().isoformat(),
         "seq_name": analysis_data.get("seq_name", ""),
         "seq_path": os.path.basename(seq_path),  # Relatiu: només nom SEQ

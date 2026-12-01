@@ -1836,6 +1836,13 @@ class DashboardPanel(QWidget):
 
             if cal_bg:
                 item.setBackground(cal_bg)
+            # Anàlisi OBSOLETA: feta amb una versió de lògica anterior a l'actual
+            if (col == COL_ANA and state == 'ok'
+                    and getattr(seq, 'analyze_stale', False)):
+                item.setText("⟳")
+                item.setForeground(QColor(COLOR_WARNING))
+                item.setToolTip("Anàlisi OBSOLETA — feta amb una versió anterior de "
+                                "la lògica d'anàlisi. Cal reanalitzar.")
             self.table.setItem(row, col, item)
 
         # Actualitzar avisos
