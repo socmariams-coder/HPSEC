@@ -1238,9 +1238,7 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
         dict amb:
             - concentration_ppm: concentració total DOC Direct (ppm) - compatibilitat
             - concentration_ppm_direct: concentració DOC Direct (ppm)
-            - concentration_ppm_uib: concentració DOC UIB (ppm) - si DUAL
             - fractions: dict amb concentració per fracció (COLUMN)
-            - fractions_uib: dict amb concentració UIB per fracció (COLUMN DUAL)
             - calibration_source: "GLOBAL" o "LOCAL" (fallback)
             - rf_mass_cal_used: rf_mass_cal utilitzat
             - intercept: valor intercept aplicat (0 si origin)
@@ -1248,16 +1246,11 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
     result = {
         "concentration_ppm": None,
         "concentration_ppm_direct": None,
-        "concentration_ppm_uib": None,
         "area_total": None,        # v2.2.0+: àrea total Direct (per traçabilitat)
-        "area_total_uib": None,
         "fractions": {},
-        "fractions_uib": {},
         "calibration_source": None,
         "rf_mass_cal_used": None,  # RF Direct
-        "rf_mass_cal_uib_used": None,  # v2.2.0+: RF UIB
         "intercept": 0,            # Intercept Direct
-        "intercept_uib": 0,        # v2.2.0+: Intercept UIB
         "volume_uL": None,         # v2.2.0+: volum injecció emprat
         "below_lod": False,
         "below_loq": False,
@@ -3242,7 +3235,6 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                 sample_group["quantification"] = {
                     "concentration_ppm": None,
                     "concentration_ppm_direct": None,
-                    "concentration_ppm_uib": None,
                     "valid": False,
                     "reason": "Patró de referència (sense quantificació)"
                 }
@@ -3282,7 +3274,6 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                     sample_group["quantification"] = {
                         "concentration_ppm": None,
                         "concentration_ppm_direct": None,
-                        "concentration_ppm_uib": None,
                         "valid": False,
                         "reason": "Patró de referència (sense quantificació)"
                     }
@@ -3507,7 +3498,6 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
             sample_group["quantification"] = {
                 "concentration_ppm": None,
                 "concentration_ppm_direct": None,
-                "concentration_ppm_uib": None,
                 "valid": False,
                 "reason": "Patró de referència (sense quantificació)"
             }
@@ -3520,7 +3510,6 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
             sample_group["quantification"] = {
                 "concentration_ppm": None,
                 "concentration_ppm_direct": None,
-                "concentration_ppm_uib": None,
                 "valid": False,
                 "reason": "Rèplica explícitament exclosa per l'usuari"
             }
@@ -3578,13 +3567,9 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
                 continue
             per_replica[str(rk)] = {
                 "ppm_direct": q_rep.get("concentration_ppm_direct"),
-                "ppm_uib": q_rep.get("concentration_ppm_uib"),
                 "area_total": q_rep.get("area_total"),
-                "area_total_uib": q_rep.get("area_total_uib"),
                 "rf_mass_cal_used": q_rep.get("rf_mass_cal_used"),
-                "rf_mass_cal_uib_used": q_rep.get("rf_mass_cal_uib_used"),
                 "intercept": q_rep.get("intercept"),
-                "intercept_uib": q_rep.get("intercept_uib"),
                 "volume_uL": q_rep.get("volume_uL"),
                 "source_label": rd.get("_source_label", ""),
                 "injection_index": rd.get("injection_index"),
@@ -3594,8 +3579,6 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
         import statistics as _stats
         direct_vals = [v["ppm_direct"] for v in per_replica.values()
                        if v["ppm_direct"] is not None]
-        uib_vals = [v["ppm_uib"] for v in per_replica.values()
-                    if v["ppm_uib"] is not None]
 
         def _stat(values):
             if not values:
@@ -3608,7 +3591,6 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
 
         statistics_block = {
             "direct": _stat(direct_vals),
-            "uib": _stat(uib_vals),
         }
 
         # Quantificació "final" de la mostra: la rèplica seleccionada
