@@ -345,7 +345,6 @@ class CalibratePanel(QWidget):
         if rf == 0 and conc > 0:
             rf = area / conc
         rf_direct = cal.get('rf_direct', rf)
-        rf_uib = cal.get('rf_uib', 0)
         rf_mass = cal.get('rf_mass', 0)
 
         replicas_info = cal.get('replicas_info', [])
@@ -396,34 +395,20 @@ class CalibratePanel(QWidget):
 
         self._try_load_signals_for_replicas(cal_enriched)
 
-        khp_data_uib = None
-        replicas_info_uib = cal.get('replicas_info_uib', [])
-        if replicas_info_uib:
-            # UIB rèpliques guardades al JSON — carregar directament
-            uib_replicas = []
-            for rep_info in replicas_info_uib:
-                rep_u = dict(rep_info)
-                rep_u['doc_source'] = 'uib'
-                uib_replicas.append(rep_u)
-            khp_data_uib = {'replicas': uib_replicas, 'doc_source': 'uib'}
-
         result = {
             "success": True,
             "mode": cal.get('mode', "DUAL" if cal.get('doc_mode') == 'DUAL' else "DIRECT"),
             "rf_direct": rf_direct,
-            "rf_uib": rf_uib,
             "rf": rf,
             "rf_mass": rf_mass,
             "shift_direct": cal.get('shift_min', 0),
             "shift_uib": cal.get('shift_min_u', cal.get('shift_min', 0)),
             "khp_area_direct": area,
-            "khp_area_uib": cal.get('area_u', 0),
             "khp_area": area,
             "khp_conc": conc,
             "khp_source": f"HIST\u00d2RIC: {cal.get('seq_name', 'N/A')}",
             "khp_data": cal_enriched,
             "khp_data_direct": cal_enriched,
-            "khp_data_uib": khp_data_uib,
             "calibration": cal,
             "errors": [],
             "loaded_from_history": True,
@@ -1215,7 +1200,6 @@ class CalibratePanel(QWidget):
         self.calibration_data = {
             "success": False,
             "factor_direct": 0,
-            "factor_uib": 0,
             "shift_direct": shift_direct,
             "shift_uib": shift_uib,
             "khp_source": khp_source,
@@ -1383,14 +1367,7 @@ class CalibratePanel(QWidget):
 
             if rf_mass_measured > 0:
                 mode_str = mode.lower() if mode else 'column'
-                # Determinar senyal i sensibilitat del KHP principal
-                main_signal = 'direct' if result.get("khp_data_direct") else 'uib'
-                main_sensitivity = None
-                if main_signal == 'uib':
-                    imported = self.main_window.imported_data or {}
-                    main_sensitivity = imported.get("uib_sensitivity")
-                rf_mass_cal = get_rf_mass_cal(signal=main_signal, mode=mode_str,
-                                              sensitivity=main_sensitivity)
+                rf_mass_cal = get_rf_mass_cal(signal='direct', mode=mode_str)
                 if rf_mass_cal and rf_mass_cal > 0:
                     deviation_pct = (rf_mass_measured - rf_mass_cal) / rf_mass_cal * 100
                     if abs(deviation_pct) < 5:
@@ -2294,14 +2271,7 @@ class CalibratePanel(QWidget):
                 config = get_config()
 
                 cal_direct = get_active_global_calibration(signal='direct')
-                imported = self.main_window.imported_data or {}
-                uib_sens = imported.get("uib_sensitivity")
-                # Només carregar calibració UIB si la SEQ té dades UIB
-                cal_uib = None
-                if has_uib_data:
-                    cal_uib = get_active_global_calibration(signal='uib', sensitivity=uib_sens)
-
-                if not cal_direct and not cal_uib:
+                if not cal_direct:
                     self.calibration_line_graph.clear()
                     self.cal_line_group.setVisible(False)
                 else:
@@ -2314,15 +2284,6 @@ class CalibratePanel(QWidget):
                             'area': current_area_d,
                         }
 
-                    # Punt actual UIB
-                    current_area_u = result.get('khp_area_uib', 0)
-                    current_uib = None
-                    if current_area_u > 0 and khp_conc > 0 and current_volume > 0:
-                        current_uib = {
-                            'ug_doc': khp_conc * current_volume / 1000,
-                            'area': current_area_u,
-                        }
-
                     # Títol
                     mode_key = method.lower()
                     rf_d = 0
@@ -2330,17 +2291,14 @@ class CalibratePanel(QWidget):
                         rf_dict = cal_direct.get('rf_mass_cal', {})
                         rf_d = rf_dict.get(mode_key, 0) if isinstance(rf_dict, dict) else 0
                     ref_label = f"RF={rf_d:.0f}" if rf_d > 0 else "N/A"
-                    dual_text = " (Direct + UIB)" if cal_uib else ""
                     self.cal_line_group.setTitle(
-                        f"Recta de calibraci\u00f3 vigent \u2014 {ref_label} ({method}){dual_text}"
+                        f"Recta de calibraci\u00f3 vigent \u2014 {ref_label} ({method})"
                     )
                     self.cal_line_group.setVisible(True)
 
                     self.calibration_line_graph.plot_stored_regression(
                         cal_direct=cal_direct,
-                        cal_uib=cal_uib if current_uib or (cal_uib and cal_uib.get('regression_data')) else None,
                         current_direct=current_direct,
-                        current_uib=current_uib,
                         current_mode=method.lower(),
                         current_seq_name=current_seq,
                         warning_pct=config.get('calibration', 'qc_thresholds', 'warning_pct', default=5.0),
@@ -2353,7 +2311,7 @@ class CalibratePanel(QWidget):
                 self.calibration_line_graph.clear()
                 self.cal_line_group.setVisible(False)
 
-            # Resum ampliat amb UIB
+            # Resum
             n_valid = len(valid_indices)
             n_excluded = len(filtered_history) - n_valid
 
@@ -2365,15 +2323,6 @@ class CalibratePanel(QWidget):
                 std_area = np.std(valid_areas) if len(valid_areas) > 1 else 0
                 cv_area = (std_area / mean_area * 100) if mean_area > 0 else 0
                 summary_parts.append(f"Direct: {mean_area:.0f} \u00b1 {std_area:.0f} ({cv_area:.1f}%)")
-
-                # UIB stats
-                if has_uib_data:
-                    valid_uib = [filtered_history[i].get('area_u', 0) for i in valid_indices if filtered_history[i].get('area_u', 0) > 0]
-                    if valid_uib:
-                        mean_uib = np.mean(valid_uib)
-                        std_uib = np.std(valid_uib) if len(valid_uib) > 1 else 0
-                        cv_uib = (std_uib / mean_uib * 100) if mean_uib > 0 else 0
-                        summary_parts.append(f"UIB: {mean_uib:.0f} \u00b1 {std_uib:.0f} ({cv_uib:.1f}%)")
 
             self.history_summary.setText(" | ".join(summary_parts))
 
