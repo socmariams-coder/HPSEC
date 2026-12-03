@@ -1426,7 +1426,6 @@ def _sanitize_regression_data(reg_data):
 # =============================================================================
 
 def requantify_analysis_json(json_path, new_rf_direct, new_intercept_direct,
-                              new_rf_uib=None, new_intercept_uib=None,
                               new_rf_bp=None, new_intercept_bp=None):
     """
     Re-quantifica un analysis_result.json amb nous RF/intercept.
@@ -1438,8 +1437,6 @@ def requantify_analysis_json(json_path, new_rf_direct, new_intercept_direct,
         json_path: Path a analysis_result.json
         new_rf_direct: Nou RF mass cal per direct
         new_intercept_direct: Nou intercept per direct
-        new_rf_uib: RF per UIB (None = usar same as direct)
-        new_intercept_uib: Intercept per UIB (None = usar same as direct)
         new_rf_bp: RF per BP direct (None = no tocar si és BP)
         new_intercept_bp: Intercept per BP (None = 0)
 
@@ -1467,13 +1464,9 @@ def requantify_analysis_json(json_path, new_rf_direct, new_intercept_direct,
     if is_bp:
         rf_direct = new_rf_bp if new_rf_bp is not None else new_rf_direct
         intercept_direct = new_intercept_bp if new_intercept_bp is not None else 0
-        rf_uib = new_rf_uib or rf_direct
-        intercept_uib = new_intercept_uib if new_intercept_uib is not None else intercept_direct
     else:
         rf_direct = new_rf_direct
         intercept_direct = new_intercept_direct
-        rf_uib = new_rf_uib or rf_direct
-        intercept_uib = new_intercept_uib if new_intercept_uib is not None else intercept_direct
 
     if rf_direct <= 0:
         result["errors"].append(f"RF direct invàlid: {rf_direct}")
@@ -1498,9 +1491,7 @@ def requantify_analysis_json(json_path, new_rf_direct, new_intercept_direct,
             quantification = {
                 "concentration_ppm": None,
                 "concentration_ppm_direct": None,
-                "concentration_ppm_uib": None,
                 "fractions": {},
-                "fractions_uib": {},
                 "valid": True,
             }
             sg["quantification"] = quantification
@@ -1543,24 +1534,6 @@ def requantify_analysis_json(json_path, new_rf_direct, new_intercept_direct,
                         fractions[frac_name] = 0.0
                 quantification["fractions"] = fractions
 
-        # === Requantificar DOC UIB ===
-        areas_uib = doc_replica.get("areas_uib", {})
-        area_total_uib = areas_uib.get("total", 0)
-
-        if area_total_uib > 0 and rf_uib and rf_uib > 0:
-            ppm_uib = _apply_formula(area_total_uib, rf_uib, intercept_uib)
-            quantification["concentration_ppm_uib"] = float(ppm_uib)
-
-            # Fraccions UIB (només COLUMN)
-            if not is_bp:
-                fractions_uib = quantification.get("fractions_uib", {})
-                for frac_name in ["BioP", "HS", "BB", "SB", "LMW"]:
-                    area_frac = areas_uib.get(frac_name, 0)
-                    if area_frac > 0:
-                        fractions_uib[frac_name] = float(_apply_formula(area_frac, rf_uib, intercept_uib))
-                    else:
-                        fractions_uib[frac_name] = 0.0
-                quantification["fractions_uib"] = fractions_uib
 
         # Metadata de calibració
         quantification["rf_mass_cal_used"] = rf_direct
