@@ -4710,36 +4710,23 @@ def detect_seq_cal_data(calib_result, seq_path, method=None, uib_sensitivity=Non
             uib_sensitivity = None
 
     cals_direct = calib_result.get('calibrations_direct', [])
-    cals_uib = calib_result.get('calibrations_uib', [])
     cals_unified = calib_result.get('calibrations', [])
 
     logger.info(f"detect_seq_cal_data: cals_direct={len(cals_direct)}, "
-                f"cals_uib={len(cals_uib)}, cals_unified={len(cals_unified)}")
+                f"cals_unified={len(cals_unified)}")
 
     # Verificar doc_source de les rèpliques per diagnòstic
     if cals_direct:
         reps = cals_direct[0].get('replicas', [])
         src = reps[0].get('doc_source', '?') if reps else 'NO_REPS'
         logger.info(f"  cals_direct[0] primer replica doc_source={src}")
-    if cals_uib:
-        reps = cals_uib[0].get('replicas', [])
-        src = reps[0].get('doc_source', '?') if reps else 'NO_REPS'
-        logger.info(f"  cals_uib[0] primer replica doc_source={src}")
 
     # Fallback: si no hi ha llistes per senyal, construir-les des de la unificada
-    if not cals_direct and not cals_uib and cals_unified:
-        logger.info("  FALLBACK: construint llistes per senyal des de la unificada")
+    if not cals_direct and cals_unified:
+        logger.info("  FALLBACK: usant la llista unificada com a Direct")
         cals_direct = cals_unified
-        has_uib_data = any(
-            (c.get('area_uib') or c.get('area_u', 0)) > 0 for c in cals_unified
-        )
-        if has_uib_data:
-            cals_uib = cals_unified
-            # ATENCIÓ: les rèpliques de cals_unified són DIRECT!
-            # Cal buscar rèpliques UIB a _uib_match_for_replicas
-            logger.warning("  cals_uib = cals_unified → rèpliques seran DIRECT, no UIB!")
 
-    cals = cals_direct or cals_uib or cals_unified
+    cals = cals_direct or cals_unified
 
     if not cals or len(cals) < 3:
         return None
@@ -4768,44 +4755,23 @@ def detect_seq_cal_data(calib_result, seq_path, method=None, uib_sensitivity=Non
 
     seq_basename = os.path.basename(seq_path) if seq_path else ''
 
-    def _build_entries(cal_list, signal_name):
-        """Construeix llista d'entrades de calibració per un senyal.
-
-        Quan signal_name=='uib' i les entrades venen de la llista unificada,
-        usa area_uib/area_u com a àrea principal (en lloc de area que és Direct).
-        """
+    def _build_entries(cal_list):
+        """Construeix la llista d'entrades de calibracio Direct."""
         entries = []
         for cal in cal_list:
             conc = cal.get('conc_ppm', 0)
             vol = cal.get('volume_uL', 0)
 
-            # Àrea i RF: per UIB, preferir camps UIB-específics de la llista unificada
-            if signal_name == 'uib':
-                area = (cal.get('area_uib') or cal.get('area_u', 0)
-                        or cal.get('area', 0))
-                rf_mass_raw = (cal.get('rf_mass_uib') or cal.get('rf_mass_u', 0)
-                               or cal.get('rf_mass', 0))
-            else:
-                area = cal.get('area', 0)
-                rf_mass_raw = cal.get('rf_mass', 0)
+            area = cal.get('area', 0)
+            rf_mass_raw = cal.get('rf_mass', 0)
 
             if conc <= 0 or vol <= 0 or area <= 0:
                 continue
 
-            # Saturació UIB: només aplica quan el senyal és UIB
             uib_saturated = cal.get('uib_saturated', False)
-            sat_invalidates = uib_saturated and signal_name == 'uib'
+            sat_invalidates = False
 
-            # Rèpliques: per UIB, si l'entrada ve de la llista unificada (Direct),
-            # les rèpliques pròpies són Direct. Cal buscar les UIB a _uib_match_for_replicas.
-            if signal_name == 'uib':
-                uib_match = cal.get('_uib_match_for_replicas')
-                if uib_match and uib_match.get('replicas'):
-                    replicas = uib_match['replicas']
-                else:
-                    replicas = cal.get('replicas', [])
-            else:
-                replicas = cal.get('replicas', [])
+            replicas = cal.get('replicas', [])
 
             entry = {
                 'seq_name': seq_basename,
@@ -4851,25 +4817,22 @@ def detect_seq_cal_data(calib_result, seq_path, method=None, uib_sensitivity=Non
             entries.append(entry)
         return entries
 
-    entries_direct = _build_entries(cals_direct, 'direct')
-    entries_uib = _build_entries(cals_uib, 'uib')
-    cal_entries = entries_direct or entries_uib
+    entries_direct = _build_entries(cals_direct)
+    cal_entries = entries_direct
 
     logger.info(
         f"SEQ_CAL detectada: {len(cal_entries)} entries, "
         f"{len(concs)} concentracions ({sorted(concs)}), "
-        f"Direct={len(entries_direct)}, UIB={len(entries_uib)}"
+        f"Direct={len(entries_direct)}"
     )
 
     return {
         'entries': cal_entries,
         'entries_direct': entries_direct,
-        'entries_uib': entries_uib,
         'method': method,
         'concs': sorted(concs),
         'n_entries': len(cal_entries),
         'has_direct': len(entries_direct) > 0,
-        'has_uib': len(entries_uib) > 0,
     }
 
 
