@@ -434,7 +434,6 @@ class GlobalCalibrationPanel(QWidget):
 
         paths = self._combine_paths
         all_entries_direct = []
-        all_entries_uib = []
         methods = set()
         imported_list = []
 
@@ -456,28 +455,21 @@ class GlobalCalibrationPanel(QWidget):
                 entry['_source_method'] = method
                 all_entries_direct.append(entry)
 
-            for entry in seq_cal_data.get('entries_uib', []):
-                entry['_source_seq'] = seq_name
-                entry['_source_method'] = method
-                all_entries_uib.append(entry)
-
             if result.get('imported_data'):
                 imported_list.append(result['imported_data'])
 
-        if not all_entries_direct and not all_entries_uib:
+        if not all_entries_direct:
             QMessageBox.warning(self, "Error", "Cap entrada KHP trobada a les SEQs seleccionades.")
             return
 
         # Construir seq_cal_data combinat
         combined = {
-            'entries': all_entries_direct or all_entries_uib,
+            'entries': all_entries_direct,
             'entries_direct': all_entries_direct,
-            'entries_uib': all_entries_uib,
             'method': '+'.join(sorted(methods)),
-            'concs': sorted(set(e.get('conc_ppm', 0) for e in (all_entries_direct or all_entries_uib))),
-            'signal': 'direct' if all_entries_direct else 'uib',
+            'concs': sorted(set(e.get('conc_ppm', 0) for e in all_entries_direct)),
+            'signal': 'direct',
             'has_direct': bool(all_entries_direct),
-            'has_uib': bool(all_entries_uib),
             '_combined': True,
             '_source_seqs': [os.path.basename(p) for p in paths],
         }
@@ -717,7 +709,6 @@ class CalibrationLineView(QWidget):
         self._seq_cal_regression = None
         self._seq_cal_entries = []
         self._seq_cal_entries_direct = []
-        self._seq_cal_entries_uib = []
         self._seq_cal_method = "COLUMN"
         self._seq_cal_signal = "direct"
         self._seq_cal_excluded = set()
@@ -871,20 +862,14 @@ class CalibrationLineView(QWidget):
                     continue
                 for rk, rd in sorted(sd.get("replicas", {}).items()):
                     direct = rd.get("direct", {})
-                    uib = rd.get("uib", {})
                     t_d = direct.get("t") if isinstance(direct, dict) else None
                     y_d = direct.get("y_net", direct.get("y")) if isinstance(direct, dict) else None
-                    t_u = uib.get("t") if isinstance(uib, dict) else None
-                    y_u = uib.get("y_net", uib.get("y")) if isinstance(uib, dict) else None
                     if t_d is not None and len(t_d) > 5:
                         khp_chroms.append({
                             "name": sn, "rep": rk,
                             "t_d": np.array(t_d), "y_d": np.array(y_d) if y_d is not None else None,
-                            "t_u": np.array(t_u) if t_u is not None else None,
-                            "y_u": np.array(y_u) if y_u is not None else None,
                         })
 
-            has_uib = any(k.get("y_u") is not None and len(k["y_u"]) > 5 for k in khp_chroms)
             n_subplots = 1 + (1 if khp_chroms else 0)
 
             self._align_figure.clear()
@@ -920,23 +905,15 @@ class CalibrationLineView(QWidget):
                 ax_khp = self._align_figure.add_subplot(n_subplots, 1, 2)
                 colors_d = ['#1565C0', '#1976D2', '#1E88E5', '#2196F3', '#42A5F5',
                             '#64B5F6', '#90CAF9', '#BBDEFB']
-                colors_u = ['#2E7D32', '#388E3C', '#43A047', '#4CAF50', '#66BB6A',
-                            '#81C784', '#A5D6A7', '#C8E6C9']
 
                 for i, k in enumerate(khp_chroms):
                     cd = colors_d[i % len(colors_d)]
-                    cu = colors_u[i % len(colors_u)]
                     label_d = f'{k["name"][:6]} R{k["rep"]} D'
                     ax_khp.plot(k["t_d"], k["y_d"], color=cd, lw=0.8, alpha=0.7,
                                label=label_d)
-                    if k.get("y_u") is not None and len(k["y_u"]) > 5:
-                        label_u = f'{k["name"][:6]} R{k["rep"]} U'
-                        ax_khp.plot(k["t_u"], k["y_u"], color=cu, lw=0.8,
-                                   alpha=0.7, ls='--', label=label_u)
 
                 ax_khp.axhline(0, c='k', lw=0.3, alpha=0.3)
-                uib_str = " + UIB (verd --)" if has_uib else ""
-                ax_khp.set_title(f'KHP: Direct (blau){uib_str}', fontsize=8)
+                ax_khp.set_title('KHP: Direct (blau)', fontsize=8)
                 ax_khp.set_xlabel('min', fontsize=8)
                 ax_khp.set_ylabel('ppb', fontsize=8)
                 ax_khp.legend(fontsize=6, loc='upper right', ncol=2)
@@ -1147,7 +1124,7 @@ class CalibrationLineView(QWidget):
         # -- Taula paràmetres actius --
         # Recollir calibracions actives
         active_cals = []
-        for key in ['direct', 'uib', 'uib_700', 'uib_1000']:
+        for key in ['direct']:
             cal_id = active_ids.get(key)
             if not cal_id:
                 continue
@@ -1589,7 +1566,6 @@ class CalibrationLineView(QWidget):
 
         self._seq_cal_entries = entries
         self._seq_cal_entries_direct = seq_cal_data.get('entries_direct', [])
-        self._seq_cal_entries_uib = seq_cal_data.get('entries_uib', [])
         self._seq_cal_method = method
 
         # Log per diagnòstic: verificar que cada llista té replicas del senyal correcte
@@ -1598,65 +1574,22 @@ class CalibrationLineView(QWidget):
             src = reps[0].get('doc_source', '?') if reps else 'N/A'
             logger.info(f"  entries_direct: {len(self._seq_cal_entries_direct)} entries, "
                         f"primer doc_source={src}")
-        if self._seq_cal_entries_uib:
-            reps = self._seq_cal_entries_uib[0].get('replicas', [])
-            src = reps[0].get('doc_source', '?') if reps else 'N/A'
-            logger.info(f"  entries_uib: {len(self._seq_cal_entries_uib)} entries, "
-                        f"primer doc_source={src}")
 
         # Auto-excloure punts amb UIB saturada (només si senyal = uib)
         self._seq_cal_excluded = set()
-        signal_name = seq_cal_data.get('signal', 'direct')
-        for i, e in enumerate(entries):
-            if e.get('uib_saturated') and signal_name == 'uib':
-                self._seq_cal_excluded.add(i)
 
-        # Configurar selector senyal Direct/UIB
-        has_direct = seq_cal_data.get('has_direct', len(self._seq_cal_entries_direct) > 0)
-        has_uib = seq_cal_data.get('has_uib', len(self._seq_cal_entries_uib) > 0)
+        self._seq_cal_signal = "direct"
 
-        self.seq_cal_signal_combo.blockSignals(True)
-        self.seq_cal_signal_combo.clear()
-        if has_direct:
-            self.seq_cal_signal_combo.addItem("DOC Direct", "direct")
-        if has_uib:
-            self.seq_cal_signal_combo.addItem("DOC UIB", "uib")
-        # Default: direct si disponible
-        self._seq_cal_signal = "direct" if has_direct else "uib"
-        self.seq_cal_signal_combo.setCurrentIndex(0)
-        self.seq_cal_signal_combo.blockSignals(False)
-
-        # Visibilitat: combo senyal només si hi ha ambdós senyals
-        has_both_signals = has_direct and has_uib
-        self.seq_cal_signal_label.setVisible(has_both_signals)
-        self.seq_cal_signal_combo.setVisible(has_both_signals)
-
-        # Sensibilitat UIB de la seqüència
         self._seq_cal_sensitivity = None
-        if has_uib and self._seq_cal_entries_uib:
-            for e in self._seq_cal_entries_uib:
-                s = e.get('uib_sensitivity')
-                if s:
-                    self._seq_cal_sensitivity = s
-                    break
 
         # Compact header: SEQ name + n_inj / n_conc + mode [+ sensitivity UIB]
         n_inj = sum(e.get('n_replicas', 1) for e in entries)
         n_conc = len(concs)
-        sens_tag = ""
-        if self._seq_cal_sensitivity:
-            sens_tag = (
-                f" &nbsp;&middot;&nbsp; <span style='color:#E67E22;'>"
-                f"UIB {self._seq_cal_sensitivity:g} ppb</span>"
-            )
         self.seq_cal_info.setText(
             f"<b style='font-size:13px;'>{seq_name}</b> &nbsp; "
             f"<span style='font-size:11px;'>{n_inj} Inj / {n_conc} conc &nbsp;&middot;&nbsp; "
-            f"{method}{sens_tag}</span>"
+            f"{method}</span>"
         )
-
-        # Auto-excloure per barreja sensibilitats UIB
-        self._check_uib_sensitivity_mixing()
 
         # Executar regressió
         self._run_seq_cal_regression(entries, method)
@@ -1718,49 +1651,8 @@ class CalibrationLineView(QWidget):
         )
         header_layout.addWidget(self.seq_cal_info, 1)
 
-        # Dreta: selectors (signal combo + repair checkbox)
-        selectors_widget = QWidget()
-        selectors_widget.setStyleSheet("background: transparent;")
-        selectors_layout = QVBoxLayout(selectors_widget)
-        selectors_layout.setContentsMargins(0, 0, 0, 0)
-        selectors_layout.setSpacing(4)
-
-        # Signal combo row
-        signal_row = QHBoxLayout()
-        signal_row.setSpacing(6)
-        self.seq_cal_signal_label = QLabel("Senyal:")
-        self.seq_cal_signal_label.setStyleSheet(
-            "font-weight: bold; color: #1D4ED8; font-size: 11px;"
-        )
-        signal_row.addWidget(self.seq_cal_signal_label)
-
-        self.seq_cal_signal_combo = QComboBox()
-        self.seq_cal_signal_combo.setMaximumWidth(160)
-        self.seq_cal_signal_combo.setStyleSheet(
-            "QComboBox { background: white; border: 1px solid #BDC3C7; "
-            "border-radius: 3px; padding: 3px 6px; font-size: 11px; }"
-        )
-        self.seq_cal_signal_combo.currentIndexChanged.connect(
-            self._on_seq_cal_signal_changed
-        )
-        signal_row.addWidget(self.seq_cal_signal_combo)
-        signal_row.addStretch()
-        selectors_layout.addLayout(signal_row)
-
-        header_layout.addWidget(selectors_widget)
-
-        self.seq_cal_signal_frame = header_frame  # keep ref for visibility toggle
         seq_cal_layout.addWidget(header_frame)
 
-        # --- 2. Warning sensibilitat UIB barrejada ---
-        self.seq_cal_sensitivity_warning = QLabel()
-        self.seq_cal_sensitivity_warning.setWordWrap(True)
-        self.seq_cal_sensitivity_warning.setStyleSheet(
-            "background: #FCF3CF; border: 1px solid #F39C12; border-radius: 4px; "
-            "padding: 8px; color: #7D6608; font-size: 11px; font-weight: normal;"
-        )
-        self.seq_cal_sensitivity_warning.setVisible(False)
-        seq_cal_layout.addWidget(self.seq_cal_sensitivity_warning)
 
         # --- 3. Taula de punts de calibració ---
         self.seq_cal_points_table = QTableWidget()
@@ -2071,48 +1963,6 @@ class CalibrationLineView(QWidget):
     # Lògica regressió (recuperada de analyze_panel/panel.py)
     # ------------------------------------------------------------------
 
-    def _check_uib_sensitivity_mixing(self):
-        """Detecta barreja de sensibilitats UIB i auto-exclou la minoria."""
-        if self._seq_cal_signal != "uib":
-            self.seq_cal_sensitivity_warning.setVisible(False)
-            return
-
-        entries = self._seq_cal_entries
-        if not entries:
-            self.seq_cal_sensitivity_warning.setVisible(False)
-            return
-
-        sens_counts = {}
-        for i, e in enumerate(entries):
-            if i in self._seq_cal_excluded:
-                continue
-            s = e.get('uib_sensitivity')
-            if s and s > 0:
-                sens_counts.setdefault(s, []).append(i)
-
-        unique_sens = sorted(sens_counts.keys())
-
-        if len(unique_sens) <= 1:
-            self.seq_cal_sensitivity_warning.setVisible(False)
-            return
-
-        majority_sens = max(sens_counts, key=lambda s: len(sens_counts[s]))
-        minority_count = 0
-        for s, indices in sens_counts.items():
-            if s != majority_sens:
-                for idx in indices:
-                    self._seq_cal_excluded.add(idx)
-                    minority_count += 1
-
-        sens_str = ", ".join(f"{s:g} ppb ({len(sens_counts[s])} punts)" for s in unique_sens)
-        self.seq_cal_sensitivity_warning.setText(
-            f"⚠️ <b>Barreja de sensibilitats UIB detectada:</b> {sens_str}<br>"
-            f"S'han auto-exclòs {minority_count} punt(s) amb sensibilitat ≠ {majority_sens:g} ppb. "
-            f"Una regressió amb sensibilitats barrejades no seria vàlida."
-        )
-        self.seq_cal_sensitivity_warning.setVisible(True)
-        logger.info(f"UIB sensitivity mixing: {sens_str}, majority={majority_sens}, excluded={minority_count}")
-
     def _run_seq_cal_regression(self, cal_entries, method):
         """Executa la regressió i actualitza la UI."""
         enabled = []
@@ -2132,7 +1982,6 @@ class CalibrationLineView(QWidget):
             enabled, mode=method, signal=self._seq_cal_signal, model="intercept"
         )
         reg_result['signal'] = self._seq_cal_signal
-        reg_result['uib_sensitivity'] = self._seq_cal_sensitivity
 
         self._seq_cal_regression = reg_result
 
@@ -2262,8 +2111,6 @@ class CalibrationLineView(QWidget):
             # Col 11: Anomalies (icones compactes)
             cal_anoms = entry.get('calibration_anomalies', [])
             anomaly_parts = []
-            if entry.get('uib_saturated') and self._seq_cal_signal == 'uib':
-                anomaly_parts.append("\u26d4 SAT")
             if entry.get('irregular_top_repaired'):
                 anomaly_parts.append("\u2705 rep")
             elif entry.get('has_irregular_top'):
@@ -2378,13 +2225,6 @@ class CalibrationLineView(QWidget):
         self._last_seq_cal_chrom_row = row
         entry = self._seq_cal_entries[row]
         replicas = entry.get('replicas', [])
-
-        # Si no hi ha rèpliques pròpies i estem en UIB, buscar a _uib_match_for_replicas
-        if not replicas and self._seq_cal_signal == 'uib':
-            uib_match = entry.get('_uib_match_for_replicas')
-            if uib_match:
-                replicas = uib_match.get('replicas', [])
-                logger.info(f"Chromatogram popup: usant rèpliques de _uib_match_for_replicas")
 
         if not replicas:
             return
@@ -2602,15 +2442,10 @@ class CalibrationLineView(QWidget):
         if not seq_path:
             QMessageBox.information(self, "Reparar pic", "No hi ha cap SEQ_CAL carregada.")
             return
-        signal = (self._seq_cal_signal or 'direct').lower()
-        y_key = 'y_doc_net' if signal == 'direct' else 'y_doc_uib_net'
+        y_key = 'y_doc_net'
         is_bp = (self._seq_cal_method == 'BP')
 
         replicas = entry.get('replicas', [])
-        if not replicas and signal == 'uib':
-            um = entry.get('_uib_match_for_replicas')
-            if um:
-                replicas = um.get('replicas', [])
 
         overrides = load_manual_repairs(seq_path)
         adapter = {}
@@ -2828,10 +2663,6 @@ class CalibrationLineView(QWidget):
         # CRÍTIC: sincronitzar camps específics per senyal —
         # fit_calibration_from_history llegeix area_u (UIB) o area_254 (254nm)
         entry['area'] = new_area
-        if self._seq_cal_signal == 'uib':
-            entry['area_u'] = new_area
-        elif self._seq_cal_signal == '254':
-            entry['area_254'] = new_area
         entry['a254_area'] = new_a254
         conc = entry.get('conc_ppm', 0)
         vol = entry.get('volume_uL', 0)
@@ -2880,45 +2711,12 @@ class CalibrationLineView(QWidget):
             enabled, mode=method, signal=self._seq_cal_signal, model="intercept"
         )
         reg_result['signal'] = self._seq_cal_signal
-        reg_result['uib_sensitivity'] = self._seq_cal_sensitivity
 
         self._seq_cal_regression = reg_result
 
         if reg_result and reg_result.get('success'):
             self._update_seq_cal_graph(reg_result, method)
             self._update_seq_cal_comparison(reg_result, method)
-
-    def _on_seq_cal_signal_changed(self, index):
-        """Quan l'usuari canvia el senyal (Direct/UIB) del selector."""
-        if index < 0:
-            return
-        signal = self.seq_cal_signal_combo.itemData(index)
-        if not signal or signal == self._seq_cal_signal:
-            return
-
-        self._seq_cal_signal = signal
-
-        if signal == "uib" and self._seq_cal_entries_uib:
-            self._seq_cal_entries = self._seq_cal_entries_uib
-            logger.info(f"Signal canviat a UIB: {len(self._seq_cal_entries_uib)} entries, "
-                        f"doc_source primer={self._seq_cal_entries_uib[0].get('replicas', [{}])[0].get('doc_source', '?') if self._seq_cal_entries_uib and self._seq_cal_entries_uib[0].get('replicas') else 'N/A'}")
-        elif signal == "direct" and self._seq_cal_entries_direct:
-            self._seq_cal_entries = self._seq_cal_entries_direct
-        elif signal == "uib" and not self._seq_cal_entries_uib:
-            logger.warning("Signal UIB seleccionat però _seq_cal_entries_uib buit — mantenint entries actuals")
-        elif signal == "direct" and not self._seq_cal_entries_direct:
-            logger.warning("Signal Direct seleccionat però _seq_cal_entries_direct buit — mantenint entries actuals")
-
-        self._seq_cal_excluded = set()
-        for i, e in enumerate(self._seq_cal_entries):
-            if e.get('uib_saturated') and signal == 'uib':
-                self._seq_cal_excluded.add(i)
-
-        self._check_uib_sensitivity_mixing()
-
-        if self._seq_cal_entries and self._seq_cal_method:
-            self._run_seq_cal_regression(self._seq_cal_entries, self._seq_cal_method)
-            self._populate_apply_section()
 
     def _on_seq_cal_recalculate(self):
         """Recalcula la regressió amb els punts seleccionats."""
@@ -3448,7 +3246,7 @@ class CalibrationLineView(QWidget):
             get_pending_regime_events,
         )
         mode_key_eq = "bp" if is_bp else "column"
-        uib_sens_eq = self._seq_cal_sensitivity if cal_signal == 'uib' else None
+        uib_sens_eq = None
         seq_acq_date = (get_seq_acquisition_date(self._seq_path)
                         if self._seq_path else None) or valid_from
         equiv = check_calibration_equivalence(
@@ -3585,14 +3383,7 @@ class CalibrationLineView(QWidget):
             rf_values[mode_key] = rf_new
             intercept_values[mode_key] = intercept_new
 
-            # Determinar uib_sensitivity per UIB
             uib_sensitivity = None
-            if cal_signal == 'uib' and hasattr(self, '_seq_cal_entries'):
-                for e in self._seq_cal_entries:
-                    sens = e.get('uib_sensitivity')
-                    if sens:
-                        uib_sensitivity = sens
-                        break
 
             # Source info — amb traçabilitat per mode
             other_mode = 'column' if mode_key == 'bp' else 'bp'
@@ -3768,36 +3559,13 @@ class CalibrationLineView(QWidget):
                 except Exception:
                     pass
 
-            # Marcar senyal aplicat al combo (prefix ✓)
-            current_idx = self.seq_cal_signal_combo.findData(cal_signal)
-            if current_idx >= 0:
-                old_text = self.seq_cal_signal_combo.itemText(current_idx)
-                if not old_text.startswith("✓"):
-                    self.seq_cal_signal_combo.setItemText(current_idx, f"✓ {old_text}")
-
-            # --- Auto-flow: canviar al següent senyal o tornar a resum ---
-            remaining = self._get_remaining_signals()
-            if remaining:
-                next_signal = remaining[0]
-                next_label = "UIB" if next_signal == "uib" else "DIRECT"
-                QMessageBox.information(
-                    self, "Calibració aplicada",
-                    f"Calibració {cal_signal.upper()} aplicada correctament.\n\n"
-                    f"Ara es mostra el senyal {next_label} per revisar i aplicar."
-                )
-                idx = self.seq_cal_signal_combo.findData(next_signal)
-                if idx >= 0:
-                    self.seq_cal_signal_combo.setCurrentIndex(idx)
-                    # _on_seq_cal_signal_changed() s'executa automàticament
-            else:
-                QMessageBox.information(
-                    self, "Calibració completa",
-                    "Tots els senyals disponibles han estat calibrats.\n"
-                    "Es mostra la vista resum."
-                )
-                self._cal_applied_per_signal.clear()
-                self._cal_applied_signals.clear()
-                self.show_summary()
+            QMessageBox.information(
+                self, "Calibració aplicada",
+                "Calibració aplicada correctament.\nEs mostra la vista resum."
+            )
+            self._cal_applied_per_signal.clear()
+            self._cal_applied_signals.clear()
+            self.show_summary()
 
         except Exception as e:
             logger.error(f"Error aplicant calibració: {e}")
@@ -3805,15 +3573,6 @@ class CalibrationLineView(QWidget):
                 f"<span style='color:{COLOR_ERROR}'>Error: {e}</span>"
             )
             self._cal_apply_btn.setEnabled(True)
-
-    def _get_remaining_signals(self):
-        """Retorna llista de senyals disponibles encara no aplicats."""
-        available = []
-        if self._seq_cal_entries_direct:
-            available.append('direct')
-        if self._seq_cal_entries_uib:
-            available.append('uib')
-        return [s for s in available if s not in self._cal_applied_signals]
 
     def _on_generate_cal_report(self):
         """Genera l'informe PDF de la calibració activa (Direct)."""
