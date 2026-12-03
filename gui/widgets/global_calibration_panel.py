@@ -296,34 +296,44 @@ class GlobalCalibrationPanel(QWidget):
 
         self._cal_seq_list = []
         for seq in all_seqs:
-            if "_CAL" not in seq.seq_name.upper():
-                continue
+            name_is_cal = "_CAL" in seq.seq_name.upper()
             # Info del MasterFile/manifest
             check_dir = os.path.join(seq.seq_path, "CHECK", "data")
             has_cal = os.path.exists(os.path.join(check_dir, "calibration_result.json"))
             has_manifest = os.path.exists(os.path.join(check_dir, "import_manifest.json"))
 
-            n_khp = seq.n_khp
-            n_inj = seq.n_inj_master
-            method = seq.method or ("BP" if "BP" in seq.seq_name.upper() else "COLUMN")
-            date = seq.seq_date or ""
-
             # Volum i concentracions del calibration_result si existeix
             vol = ""
             concs = ""
+            n_cal_points = 0
+            n_distinct_conc = 0
             if has_cal:
                 try:
                     with open(os.path.join(check_dir, "calibration_result.json"),
                               'r', encoding='utf-8') as f:
                         cr = _json.load(f)
                     cals = cr.get('calibrations', [])
+                    n_cal_points = len(cals)
                     if cals:
                         vols = set(c.get('volume_uL', 0) for c in cals if c.get('volume_uL'))
                         vol = "/".join(str(int(v)) for v in sorted(vols))
                         cs = sorted(set(c.get('conc_ppm', 0) for c in cals if c.get('conc_ppm', 0) > 0))
+                        n_distinct_conc = len(cs)
                         concs = ", ".join(f"{c:g}" for c in cs)
                 except Exception:
                     pass
+
+            # Inclusi\u00f3 a la llista: per NOM (_CAL) O per CONTINGUT (seq processada amb
+            # escala KHP: \u22653 punts i \u22652 concentracions). Aix\u00f2 trenca el binari \u2014 una
+            # seq normal, processada pel circuit, tamb\u00e9 es pot usar per calibrar.
+            content_is_cal = has_cal and n_cal_points >= 3 and n_distinct_conc >= 2
+            if not name_is_cal and not content_is_cal:
+                continue
+
+            n_khp = seq.n_khp
+            n_inj = seq.n_inj_master
+            method = seq.method or ("BP" if "BP" in seq.seq_name.upper() else "COLUMN")
+            date = seq.seq_date or ""
 
             status = "\u2713" if has_cal else ("\u25d0" if has_manifest else "\u25cb")
 
@@ -528,7 +538,73 @@ class GlobalCalibrationPanel(QWidget):
             self._on_worker_finished(self._result_cache[seq_path], from_cache=True)
             return
 
+        # Si la seq JA està processada pel circuit normal, construir la vista des
+        # del calibration_result.json desat (SENSE re-importar). Així la calibració
+        # es fa sobre EXACTAMENT els mateixos punts KHP que ha integrat el pipeline,
+        # i una seq normal amb escala KHP també serveix per calibrar (trenca el binari).
+        if not self._force_reimport:
+            result = self._build_result_from_processed(seq_path)
+            if result is not None:
+                logger.info(f"  Carregat des de processada (sense re-import): {seq_name}")
+                self._on_worker_finished(result, from_cache=False)
+                return
+
         self._start_cal_worker(seq_path)
+
+    def _build_result_from_processed(self, seq_path):
+        """Construeix el 'result' (mateixa forma que CalSeqWorker) des del
+        calibration_result.json ja desat, SENSE re-importar ni re-calibrar.
+
+        El circuit normal (Import→Verificar) ja ha integrat els punts KHP i els ha
+        desat; aquí només es llegeixen i es passen a detect_seq_cal_data.
+
+        Retorna None si la seq no està calibrada o no és SEQ_CAL (ni per nom ni per
+        contingut ≥3 KHP/≥2 conc) → el cridador cau al camí de re-import.
+        """
+        import json as _json
+        from hpsec_calibrate import detect_seq_cal_data
+
+        cal_json = os.path.join(seq_path, "CHECK", "data", "calibration_result.json")
+        if not os.path.exists(cal_json):
+            return None
+        try:
+            with open(cal_json, "r", encoding="utf-8") as f:
+                calib_result = _json.load(f)
+        except Exception as e:
+            logger.warning(f"  No s'ha pogut llegir calibration_result.json: {e}")
+            return None
+
+        method, uib_sensitivity = self._read_method_sensitivity(seq_path)
+        seq_cal_data = detect_seq_cal_data(
+            calib_result, seq_path, method=method, uib_sensitivity=uib_sensitivity,
+        )
+        if not seq_cal_data:
+            return None
+
+        return {
+            "success": True,
+            "seq_name": os.path.basename(seq_path),
+            "seq_path": seq_path,
+            # imported_data=None: l'alineació visual queda informativa; la regressió i
+            # l'aplicació operen sobre els punts KHP del JSON, no sobre els senyals crus.
+            "imported_data": None,
+            "calib_result": calib_result,
+            "seq_cal_data": seq_cal_data,
+        }
+
+    def _read_method_sensitivity(self, seq_path):
+        """method i uib_sensitivity des de l'import_manifest.json (si hi és).
+        Si no, (None, None) i detect_seq_cal_data els auto-detecta."""
+        import json as _json
+        manifest = os.path.join(seq_path, "CHECK", "data", "import_manifest.json")
+        if not os.path.exists(manifest):
+            return None, None
+        try:
+            with open(manifest, "r", encoding="utf-8") as f:
+                m = _json.load(f)
+            return m.get("method"), m.get("uib_sensitivity")
+        except Exception:
+            return None, None
 
     def _start_cal_worker(self, seq_path):
         """Llança CalSeqWorker per importar i calibrar una SEQ_CAL."""

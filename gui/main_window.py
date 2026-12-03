@@ -377,37 +377,19 @@ class HPSECSuiteWindow(QMainWindow):
         try:
             self.set_status(f"Carregant {seq_name}...")
 
-            # SEQ_CAL → directament al tab Calibració Global (tab 4)
-            if "_CAL" in seq_name.upper():
-                self._load_seq_cal(seq_path)
-            else:
-                # Flux normal: wizard de 4 passos
-                self.load_sequence(seq_path, siblings=siblings)
-                self._show_wizard()
+            # TOTES les seqs passen pel circuit normal (wizard), incloses les _CAL.
+            # Binari trencat: una seq de calibració també s'importa/verifica/analitza
+            # (els seus patrons no-KHP ja no es perden). La recta es construeix i
+            # s'aplica DESPRÉS des de la pestanya de Calibració Global, agafant els
+            # punts KHP de la seq JA PROCESSADA
+            # (global_calibration_panel._build_result_from_processed).
+            self.load_sequence(seq_path, siblings=siblings)
+            self._show_wizard()
 
             self.set_status(f"{seq_name} carregat", 3000)
         finally:
             # Sempre restaurar cursor i overlay, fins i tot si hi ha error
             self.dashboard_panel.hide_loading_overlay()
-
-    def _load_seq_cal(self, seq_path):
-        """Carrega una SEQ_CAL directament al tab Calibració Global (tab 4)."""
-        import os
-        seq_name = os.path.basename(seq_path)
-
-        # Actualitzar estat i títol
-        self.seq_path = seq_path
-        self.setWindowTitle(f"HPSEC Suite - {seq_name}")
-
-        # Assegurar que el panell Calibració Global existeix (lazy loading)
-        self._ensure_panel(4)
-
-        # Navegar al tab 4
-        self.tab_widget.setCurrentIndex(4)
-
-        # Carregar la SEQ_CAL al panell
-        if self.global_cal_panel:
-            self.global_cal_panel.load_seq_cal(seq_path)
 
     def _on_wizard_sequence_loaded(self, seq_path):
         """Callback quan el wizard carrega una seqüència."""
