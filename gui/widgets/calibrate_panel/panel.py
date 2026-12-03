@@ -1053,7 +1053,7 @@ class CalibratePanel(QWidget):
                 card.setStyleSheet(style)
 
         # Copiar rf_mass_direct/uib (mateixa lògica que _on_finished)
-        for signal_key, data_key in [("direct", "khp_data_direct"), ("uib", "khp_data_uib")]:
+        for signal_key, data_key in [("direct", "khp_data_direct")]:
             khp_data = result.get(data_key)
             if khp_data:
                 replicas = khp_data.get("replicas", [khp_data])
@@ -1116,7 +1116,7 @@ class CalibratePanel(QWidget):
             self.worker.wait()
 
         # Copiar rf_mass_direct i rf_mass_uib a nivell superior
-        for signal_key, data_key in [("direct", "khp_data_direct"), ("uib", "khp_data_uib")]:
+        for signal_key, data_key in [("direct", "khp_data_direct")]:
             khp_data = result.get(data_key)
             if khp_data:
                 replicas = khp_data.get("replicas", [khp_data])
@@ -2207,16 +2207,6 @@ class CalibratePanel(QWidget):
         if not current_volume:
             current_volume = 400 if method == "COLUMN" else 100
 
-        # Sensibilitat UIB (per filtrar històric)
-        current_uib_sensitivity = None
-        khp_data_uib = result.get("khp_data_uib")
-        if khp_data_uib:
-            current_uib_sensitivity = khp_data_uib.get('uib_sensitivity')
-            if not current_uib_sensitivity:
-                uib_reps = khp_data_uib.get('replicas') or khp_data_uib.get('all_khp_data') or []
-                if uib_reps and isinstance(uib_reps, list):
-                    current_uib_sensitivity = uib_reps[0].get('uib_sensitivity')
-
         # Inicialitzar
         self._history_data = []
         self._selected_history_idx = -1
@@ -2252,12 +2242,6 @@ class CalibratePanel(QWidget):
                     continue
                 if cal_vol and current_volume and cal_vol != current_volume:
                     continue
-                # Filtrar per sensibilitat UIB (700/1000 ppb)
-                if current_uib_sensitivity:
-                    cal_sens = cal.get('uib_sensitivity')
-                    if cal_sens and cal_sens != current_uib_sensitivity:
-                        continue
-
                 filtered_history.append(cal)
 
             # Deduplicar
@@ -2277,9 +2261,8 @@ class CalibratePanel(QWidget):
                 return
 
             outlier_text = " (amb outliers)" if include_outliers else ""
-            sens_text = f" \u00b7 UIB {int(current_uib_sensitivity)}ppb" if current_uib_sensitivity else ""
             self.history_filters_label.setText(
-                f"{method} \u00b7 KHP{khp_conc:g}ppm \u00b7 {int(current_volume)}\u00b5L{sens_text}{outlier_text} ({len(filtered_history)})"
+                f"{method} \u00b7 KHP{khp_conc:g}ppm \u00b7 {int(current_volume)}\u00b5L{outlier_text} ({len(filtered_history)})"
             )
 
             self._history_data = filtered_history
