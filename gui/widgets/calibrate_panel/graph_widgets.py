@@ -79,13 +79,12 @@ class KHPReplicaGraphWidget(QWidget):
                         dlg.exec()
                     break
 
-    def plot_replicas(self, replicas_direct, replicas_uib=None):
+    def plot_replicas(self, replicas_direct):
         """
-        Grafica rèpliques: 1 fila × N cols, cada subplot amb DOC+UIB+254nm superposats.
+        Grafica rèpliques: 1 fila × N cols, cada subplot amb DOC Direct + 254nm.
 
         Args:
             replicas_direct: Lista de dicts amb dades Direct per cada rèplica
-            replicas_uib: Lista de dicts amb dades UIB per cada rèplica (opcional)
         """
         self.figure.clear()
         self._replicas_data = list(replicas_direct) if replicas_direct else []
@@ -101,19 +100,17 @@ class KHPReplicaGraphWidget(QWidget):
             return
 
         n_replicas = len(replicas_direct)
-        has_uib = replicas_uib and len(replicas_uib) > 0
 
         # 1 row × N cols: all signals unified per subplot
         for i, rep_direct in enumerate(replicas_direct):
             ax = self.figure.add_subplot(1, n_replicas, i + 1)
-            rep_uib = replicas_uib[i] if has_uib and i < len(replicas_uib) else None
-            self._plot_unified(ax, rep_direct, rep_uib, i + 1)
+            self._plot_unified(ax, rep_direct, i + 1)
 
         self.figure.tight_layout()
         self.canvas.draw_idle()
 
-    def _plot_unified(self, ax, rep_direct, rep_uib, replica_num):
-        """Plot unified subplot: Direct (blau) + UIB (verd) + 254nm (taronja, eix dret).
+    def _plot_unified(self, ax, rep_direct, replica_num):
+        """Plot unified subplot: Direct (blau) + 254nm (taronja, eix dret).
         Inclou zoom inset de la zona del pic."""
         t_doc = rep_direct.get('t_doc')
         y_doc = rep_direct.get('y_doc')
@@ -130,13 +127,11 @@ class KHPReplicaGraphWidget(QWidget):
         # perquè el pic quedi sobre el 254 (mateixa correcció que aplica l'anàlisi
         # normal a les dades). El 254 és la referència i no es mou.
         shift_d = float(rep_direct.get('shift_min', 0) or 0)
-        shift_u = 0.0  # s'omple si hi ha UIB
         if abs(shift_d) > 1e-6:
             t_doc = t_doc + shift_d
 
         # Colors canònics de senyal (font única: gui/styles/charts)
         color_direct = SIGNAL_COLORS["DOC"]   # blau #2563EB
-        color_uib = SIGNAL_COLORS["UIB"]      # verd fosc #2E7D32
         color_254 = SIGNAL_COLORS["254"]      # taronja #E67E22
 
         # --- Direct DOC curve ---
@@ -174,32 +169,6 @@ class KHPReplicaGraphWidget(QWidget):
         # (fit bigaussià omès en aquesta vista: aportava soroll visual i el seu mu
         #  no sempre coincideix amb el pic real)
 
-        # --- UIB DOC curve (overlaid) ---
-        area_uib = 0
-        has_uib_curve = False
-        t_uib_arr = None
-        y_uib_arr = None
-        li_u = 0
-        ri_u = 0
-        if rep_uib is not None:
-            t_uib = rep_uib.get('t_doc')
-            y_uib = rep_uib.get('y_doc')
-            area_uib = rep_uib.get('area', 0)
-            if t_uib is not None and y_uib is not None:
-                has_uib_curve = True
-                t_uib_arr = np.asarray(t_uib)
-                y_uib_arr = np.asarray(y_uib)
-                # Alinear UIB pel seu propi shift vs 254 (normalment ~0)
-                shift_u = float(rep_uib.get('shift_min', 0) or 0)
-                if abs(shift_u) > 1e-6:
-                    t_uib_arr = t_uib_arr + shift_u
-                ax.plot(t_uib_arr, y_uib_arr, color=color_uib, linewidth=1.2, label='UIB')
-                li_u = rep_uib.get('peak_left_idx', 0)
-                ri_u = rep_uib.get('peak_right_idx', len(t_uib_arr) - 1)
-                if 0 <= li_u < ri_u < len(t_uib_arr):
-                    ax.fill_between(t_uib_arr[li_u:ri_u+1], 0, y_uib_arr[li_u:ri_u+1],
-                                   alpha=0.10, color=color_uib)
-
         # --- 254nm (secondary Y axis) ---
         a254_area = rep_direct.get('a254_area', 0)
         t_dad = rep_direct.get('t_dad')
@@ -236,8 +205,6 @@ class KHPReplicaGraphWidget(QWidget):
 
         # Títol amb les àrees (a sobre del gràfic: no solapa mai amb les corbes)
         title = f"R{replica_num}  ·  Direct A={area:.0f}"
-        if has_uib_curve:
-            title += f"   UIB A={area_uib:.0f}"
         if has_254:
             title += f"   254 A={a254_area:.1f}"
         ax.set_title(title, fontsize=7.5, fontweight='bold')
@@ -247,8 +214,6 @@ class KHPReplicaGraphWidget(QWidget):
         # que es fa; si el MasterFile tingués els temps malament, es veuria aquí.
         if has_254:
             note = f"alineat a 254nm:  Direct {shift_d:+.2f} min"
-            if has_uib_curve:
-                note += f"   UIB {shift_u:+.2f} min"
             ax.text(0.015, 0.97, note, transform=ax.transAxes, fontsize=6,
                     va='top', ha='left', color='#555',
                     bbox=dict(boxstyle='round,pad=0.25', facecolor='#FFFDE7',
@@ -267,59 +232,6 @@ class KHPReplicaGraphWidget(QWidget):
         half = 3.0 if is_bp else 8.0
         t_lo, t_hi = float(np.min(t_doc)), float(np.max(t_doc))
         ax.set_xlim(max(t_lo, center - half), min(t_hi, center + half))
-
-    def _add_peak_zoom_inset(self, ax, t_doc, y_doc, li, ri, color_direct,
-                             t_uib, y_uib, li_u, ri_u, color_uib, has_uib):
-        """Afegeix un inset amb zoom de la zona del pic."""
-        if not (0 <= li < ri < len(t_doc)):
-            return
-
-        # Determine zoom window: peak ± 1 min margin
-        t_left = t_doc[li]
-        t_right = t_doc[ri]
-        peak_width = t_right - t_left
-        margin = max(peak_width * 0.5, 0.3)
-        zoom_t_min = t_left - margin
-        zoom_t_max = t_right + margin
-
-        # Y range within zoom window
-        mask = (t_doc >= zoom_t_min) & (t_doc <= zoom_t_max)
-        if mask.sum() < 3:
-            return
-        y_in_window = y_doc[mask]
-        zoom_y_max = float(np.max(y_in_window)) * 1.15
-        zoom_y_min = max(0, float(np.min(y_in_window)) - zoom_y_max * 0.05)
-
-        # Create inset axes (lower-right corner)
-        try:
-            axins = ax.inset_axes([0.55, 0.15, 0.43, 0.45])  # [x, y, width, height]
-        except AttributeError:
-            return  # matplotlib < 3.0
-
-        # Plot Direct in inset
-        axins.plot(t_doc, y_doc, color=color_direct, linewidth=1.0)
-        axins.fill_between(t_doc[li:ri+1], 0, y_doc[li:ri+1],
-                          alpha=0.20, color=color_direct)
-        axins.axvline(t_doc[li], color=color_direct, linestyle=':', linewidth=0.6, alpha=0.6)
-        axins.axvline(t_doc[ri], color=color_direct, linestyle=':', linewidth=0.6, alpha=0.6)
-
-        # Plot UIB in inset
-        if has_uib and t_uib is not None and y_uib is not None:
-            axins.plot(t_uib, y_uib, color=color_uib, linewidth=1.0)
-            if 0 <= li_u < ri_u < len(t_uib):
-                axins.fill_between(t_uib[li_u:ri_u+1], 0, y_uib[li_u:ri_u+1],
-                                  alpha=0.12, color=color_uib)
-
-        axins.set_xlim(zoom_t_min, zoom_t_max)
-        axins.set_ylim(zoom_y_min, zoom_y_max)
-        axins.tick_params(axis='both', labelsize=4)
-        axins.grid(True, alpha=0.2)
-
-        # Draw rectangle indicator on main axes
-        try:
-            ax.indicate_inset_zoom(axins, edgecolor='#666', linewidth=0.5, alpha=0.5)
-        except AttributeError:
-            pass
 
     def _plot_doc_fallback(self, ax, rep, replica_num):
         """Fallback when no raw DOC signal available."""
@@ -451,8 +363,8 @@ class CalibrationLineWidget(QWidget):
         self.setMinimumHeight(200)
         self.setMaximumHeight(300)
 
-    def plot_stored_regression(self, cal_direct, cal_uib=None,
-                               current_direct=None, current_uib=None,
+    def plot_stored_regression(self, cal_direct,
+                               current_direct=None,
                                current_mode='column', current_seq_name='',
                                warning_pct=5.0, fail_pct=10.0):
         """
@@ -460,9 +372,7 @@ class CalibrationLineWidget(QWidget):
 
         Args:
             cal_direct: dict calibració activa Direct (amb regression_data)
-            cal_uib: dict calibració activa UIB (opcional)
             current_direct: dict {'ug_doc': float, 'area': float} punt actual Direct
-            current_uib: dict {'ug_doc': float, 'area': float} punt actual UIB
             current_mode: 'column' o 'bp'
             current_seq_name: Nom curt de la SEQ actual (ex: "291")
             warning_pct: % tolerància warning
@@ -470,8 +380,7 @@ class CalibrationLineWidget(QWidget):
         """
         self.figure.clear()
 
-        has_uib = cal_uib is not None and cal_uib.get('regression_data')
-        n_cols = 2 if has_uib else 1
+        n_cols = 1
 
         mode_key = current_mode.lower()
         if mode_key not in ('column', 'bp'):
@@ -484,15 +393,6 @@ class CalibrationLineWidget(QWidget):
             current_seq_name, warning_pct, fail_pct,
             signal_label='Direct', color_line='#1565C0', color_point='#1565C0'
         )
-
-        # --- UIB subplot ---
-        if has_uib:
-            ax_u = self.figure.add_subplot(1, n_cols, 2)
-            self._plot_regression_subplot(
-                ax_u, cal_uib, current_uib, mode_key,
-                current_seq_name, warning_pct, fail_pct,
-                signal_label='UIB', color_line='#2E7D32', color_point='#2E7D32'
-            )
 
         self.figure.tight_layout()
         self.canvas.draw_idle()
