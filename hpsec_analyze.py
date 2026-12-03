@@ -2115,6 +2115,17 @@ def _asample_estimate_direct_from_uib(sig, sample_data, config, result):
     if not is_uib_only:
         return
 
+    # El KHP és el patró que DEFINEIX l'equivalència Direct/UIB (direct_uib_factor).
+    # Reconstruir-lo des de l'UIB amb un factor assumit seria circular: un KHP sense
+    # Direct real és un patró fallit, no una mostra a recuperar. Queda no-recuperat.
+    _name = str(sample_data.get("name", ""))
+    _is_khp = (str(sample_data.get("sample_type", "")).upper() == "KHP"
+               or _name.upper().startswith("KHP"))
+    if _is_khp:
+        logger.info("is_uib_only %s és KHP: NO es recupera des d'UIB (patró de referència)",
+                    _name or "?")
+        return
+
     # NO assumir 700 en silenci: el factor d'estimació és sens/1000, així que un
     # valor erroni escala malament tot el Direct recuperat. Comprovar None
     # explícitament (no 'or', que també capturaria 0) i marcar si falta.
