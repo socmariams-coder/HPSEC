@@ -9,9 +9,9 @@ determina el time shift necessari i mostra mètriques i històric.
 Redisseny v2:
 - Compact header (1 línia) en lloc de summary_group (3 grids)
 - Taula mètriques amb anomaly sub-rows i checkbox outlier
-- Cromatogrames unificats (DOC+UIB+254nm en 1 gràfic)
+- Cromatogrames unificats (DOC Direct + 254nm en 1 gràfic)
 - Recta calibració: només mode actiu + etiquetes SEQ
-- Històric amb UIB
+- Històric QA/QC (Direct + DOC/254)
 - Eliminats: replica_selection_group, validation_group visual
 """
 
@@ -110,10 +110,6 @@ class CalibratePanel(QWidget):
             self.replica_graphs.clear()
         if hasattr(self, 'history_graph'):
             self.history_graph.clear()
-        if hasattr(self, 'history_uib_graph'):
-            self.history_uib_graph.clear()
-        if hasattr(self, 'history_uib254_graph'):
-            self.history_uib254_graph.clear()
         if hasattr(self, 'calibration_line_graph'):
             self.calibration_line_graph.clear()
         if hasattr(self, 'cal_line_group'):
@@ -340,47 +336,6 @@ class CalibratePanel(QWidget):
             if 'peak_right_idx' not in rep and peak_right > 0:
                 rep['peak_right_idx'] = peak_right
 
-    def _build_uib_replicas_from_import(self, cal_enriched):
-        """Construeix replicas UIB des de imported_data per als gràfics."""
-        imported_data = getattr(self.main_window, 'imported_data', None)
-        if not imported_data or not imported_data.get('success'):
-            return None
-
-        samples = imported_data.get('samples', {})
-        khp_names = imported_data.get('khp_samples', [])
-        if not khp_names:
-            return None
-
-        uib_replicas = []
-        for khp_name in khp_names:
-            sample = samples.get(khp_name, {})
-            sample_reps = sample.get('replicas', {})
-
-            for rep_num, rep_data in sample_reps.items():
-                uib = rep_data.get('uib') or {}
-                if uib.get('t') is None or uib.get('y_net') is None:
-                    continue
-
-                uib_rep = {
-                    'filename': f"{khp_name}_R{rep_num}",
-                    'replica_num': int(rep_num),
-                    't_doc': uib['t'],
-                    'y_doc': uib['y_net'],
-                    'area': cal_enriched.get('area_u', 0),
-                    'snr': cal_enriched.get('snr_u', 0),
-                    'doc_source': 'uib',
-                    'bigaussian_doc': cal_enriched.get('bigaussian_uib'),
-                }
-                uib_replicas.append(uib_rep)
-
-        if not uib_replicas:
-            return None
-
-        return {
-            'replicas': uib_replicas,
-            'doc_source': 'uib',
-        }
-
     def _load_existing_calibration(self, cal):
         """Carrega una calibració existent de l'històric."""
         area = cal.get('area', 0)
@@ -451,9 +406,6 @@ class CalibratePanel(QWidget):
                 rep_u['doc_source'] = 'uib'
                 uib_replicas.append(rep_u)
             khp_data_uib = {'replicas': uib_replicas, 'doc_source': 'uib'}
-        elif rf_uib > 0 or cal.get('area_u', 0) > 0:
-            # Fallback: intentar des de imported_data
-            khp_data_uib = self._build_uib_replicas_from_import(cal_enriched)
 
         result = {
             "success": True,
@@ -724,22 +676,21 @@ class CalibratePanel(QWidget):
         metrics_layout.addLayout(metrics_actions)
 
         self.metrics_table = QTableWidget()
-        self.metrics_table.setColumnCount(13)
+        self.metrics_table.setColumnCount(11)
         self.metrics_table.setHorizontalHeaderLabels([
-            "Rep", "Senyal", "\u00c0rea", "Comp.", "A254",
+            "Rep", "\u00c0rea", "A254",
             "RF", "t_max", "FWHM", "SNR", "Shift", "R\u00b2bg",
             "Estat", "Outlier"
         ])
-        self.metrics_table.horizontalHeaderItem(2).setToolTip("\u00c0rea DOC integrada (senyal actual)")
-        self.metrics_table.horizontalHeaderItem(3).setToolTip("\u00c0rea DOC companion (UIB si Direct, Direct si UIB)")
-        self.metrics_table.horizontalHeaderItem(4).setToolTip("\u00c0rea 254nm (DAD)")
-        self.metrics_table.horizontalHeaderItem(5).setToolTip("RF_MASS = \u00c0rea\u00d71000/(ppm\u00d7\u00b5L)")
-        self.metrics_table.horizontalHeaderItem(6).setToolTip("Temps del pic m\u00e0xim (min)")
-        self.metrics_table.horizontalHeaderItem(7).setToolTip("FWHM (min) - Amplada a mitja al\u00e7ada\nNormal: 0.9-1.5 min")
-        self.metrics_table.horizontalHeaderItem(9).setToolTip("Shift vs 254nm (segons)")
-        self.metrics_table.horizontalHeaderItem(10).setToolTip("R\u00b2 del fit bigaussi\u00e0\n\u22650.95 VALID, \u22650.80 CHECK")
-        self.metrics_table.horizontalHeaderItem(11).setToolTip("Estat: \u2714 OK, \u26a0 Warning, \u2718 Blocker")
-        self.metrics_table.horizontalHeaderItem(12).setToolTip("Marcar com a outlier (no s'usa per calibrar)")
+        self.metrics_table.horizontalHeaderItem(1).setToolTip("\u00c0rea DOC integrada (senyal actual)")
+        self.metrics_table.horizontalHeaderItem(2).setToolTip("\u00c0rea 254nm (DAD)")
+        self.metrics_table.horizontalHeaderItem(3).setToolTip("RF_MASS = \u00c0rea\u00d71000/(ppm\u00d7\u00b5L)")
+        self.metrics_table.horizontalHeaderItem(4).setToolTip("Temps del pic m\u00e0xim (min)")
+        self.metrics_table.horizontalHeaderItem(5).setToolTip("FWHM (min) - Amplada a mitja al\u00e7ada\nNormal: 0.9-1.5 min")
+        self.metrics_table.horizontalHeaderItem(7).setToolTip("Shift vs 254nm (segons)")
+        self.metrics_table.horizontalHeaderItem(8).setToolTip("R\u00b2 del fit bigaussi\u00e0\n\u22650.95 VALID, \u22650.80 CHECK")
+        self.metrics_table.horizontalHeaderItem(9).setToolTip("Estat: \u2714 OK, \u26a0 Warning, \u2718 Blocker")
+        self.metrics_table.horizontalHeaderItem(10).setToolTip("Marcar com a outlier (no s'usa per calibrar)")
         self.metrics_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.metrics_table.setAlternatingRowColors(True)
         self.metrics_table.setMinimumHeight(150)
@@ -797,24 +748,16 @@ class CalibratePanel(QWidget):
         history_header.addWidget(self.history_info_btn)
         history_layout.addLayout(history_header)
 
-        # Gràfics: Direct + UIB + DOC/254
+        # Gràfics: Direct + DOC/254
         history_content = QHBoxLayout()
 
         self.history_graph = HistoryBarWidget(ylabel="\u00c0rea Direct", value_key="area")
         self.history_graph.bar_selected.connect(self._on_history_bar_selected)
         history_content.addWidget(self.history_graph)
 
-        self.history_uib_graph = HistoryBarWidget(ylabel="\u00c0rea UIB", value_key="area_u")
-        self.history_uib_graph.bar_selected.connect(self._on_history_bar_selected)
-        history_content.addWidget(self.history_uib_graph)
-
         self.history_doc254_graph = HistoryBarWidget(ylabel="DOC/254", value_key="a254_doc_ratio")
         self.history_doc254_graph.bar_selected.connect(self._on_history_bar_selected)
         history_content.addWidget(self.history_doc254_graph)
-
-        self.history_uib254_graph = HistoryBarWidget(ylabel="UIB/254", value_key="d254_u")
-        self.history_uib254_graph.bar_selected.connect(self._on_history_bar_selected)
-        history_content.addWidget(self.history_uib254_graph)
 
         history_layout.addLayout(history_content)
 
@@ -1001,9 +944,7 @@ class CalibratePanel(QWidget):
 
             # Extreure mètriques clau
             khp_direct = result.get("khp_data_direct", {})
-            khp_uib = result.get("khp_data_uib", {})
             shift_d = result.get("shift_direct", 0)
-            shift_u = result.get("shift_uib", 0)
 
             # RF
             rf_parts = []
@@ -1012,18 +953,11 @@ class CalibratePanel(QWidget):
                 rf_vals = [r.get("rf_mass_doc", 0) for r in reps if r.get("rf_mass_doc", 0) > 0]
                 if rf_vals:
                     rf_parts.append(f"RF_D={np.mean(rf_vals):.0f}")
-            if khp_uib:
-                reps = khp_uib.get("replicas", [khp_uib])
-                rf_vals = [r.get("rf_mass_doc", 0) for r in reps if r.get("rf_mass_doc", 0) > 0]
-                if rf_vals:
-                    rf_parts.append(f"RF_U={np.mean(rf_vals):.0f}")
 
             # Shift
             shift_parts = []
             if shift_d != 0:
                 shift_parts.append(f"D:{shift_d*60:+.1f}s")
-            if shift_u != 0:
-                shift_parts.append(f"U:{shift_u*60:+.1f}s")
 
             # Anomalies
             anomalies = result.get("warnings_structured", [])
@@ -1133,8 +1067,8 @@ class CalibratePanel(QWidget):
         self.calibration_data = result
         self.main_window.calibration_data = result
         # Temporalment canviar seq_path + imported_data al sibling actiu.
-        # Els gràfics (_update_graphs → _try_load_signals_for_replicas /
-        # _build_uib_replicas_from_import) llegeixen main_window.imported_data;
+        # Els gràfics (_update_graphs → _try_load_signals_for_replicas)
+        # llegeixen main_window.imported_data;
         # sense aquest swap, en mode germans el detall d'un germà no-primari
         # dibuixaria dades d'una altra seq (o cap). ensure_data_loaded s'auto-
         # protegeix si ja estan carregades.
@@ -1339,7 +1273,6 @@ class CalibratePanel(QWidget):
         layout.addWidget(radio_zero)
 
         historic_shift_d = 0.0
-        historic_shift_u = 0.0
         has_historic = False
         try:
             seq_path = self.main_window.seq_path
@@ -1350,7 +1283,6 @@ class CalibratePanel(QWidget):
                         shift_sec = cal.get('shift_sec', 0)
                         if shift_sec != 0:
                             historic_shift_d = shift_sec / 60.0
-                            historic_shift_u = cal.get('shift_uib_sec', shift_sec) / 60.0
                             has_historic = True
                             break
         except Exception:
@@ -1368,18 +1300,12 @@ class CalibratePanel(QWidget):
 
         manual_layout = QHBoxLayout()
         manual_layout.addSpacing(24)
-        manual_layout.addWidget(QLabel("Direct:"))
+        manual_layout.addWidget(QLabel("Shift:"))
         spin_direct = QDoubleSpinBox()
         spin_direct.setRange(-120, 120)
         spin_direct.setSuffix(" s")
         spin_direct.setDecimals(1)
         manual_layout.addWidget(spin_direct)
-        manual_layout.addWidget(QLabel("UIB:"))
-        spin_uib = QDoubleSpinBox()
-        spin_uib.setRange(-120, 120)
-        spin_uib.setSuffix(" s")
-        spin_uib.setDecimals(1)
-        manual_layout.addWidget(spin_uib)
         manual_layout.addStretch()
         layout.addLayout(manual_layout)
 
@@ -1390,9 +1316,10 @@ class CalibratePanel(QWidget):
 
         if dialog.exec():
             if radio_historic.isChecked() and has_historic:
-                return historic_shift_d, historic_shift_u, "HISTORY"
+                return historic_shift_d, historic_shift_d, "HISTORY"
             elif radio_manual.isChecked():
-                return spin_direct.value() / 60.0, spin_uib.value() / 60.0, "MANUAL"
+                _sd = spin_direct.value() / 60.0
+                return _sd, _sd, "MANUAL"
             else:
                 return 0.0, 0.0, "ZERO (sense KHP)"
         else:
@@ -1507,16 +1434,6 @@ class CalibratePanel(QWidget):
             cal_badge = '<span style="color:#1A56DB;font-weight:bold;">[CAL]</span> '
 
         # UIB sensitivity
-        uib_sens_html = ""
-        khp_data_uib_info = result.get("khp_data_uib")
-        if khp_data_uib_info:
-            uib_sens = khp_data_uib_info.get('uib_sensitivity')
-            if not uib_sens:
-                uib_reps = khp_data_uib_info.get('replicas') or khp_data_uib_info.get('all_khp_data') or []
-                if uib_reps and isinstance(uib_reps, list):
-                    uib_sens = uib_reps[0].get('uib_sensitivity')
-            if uib_sens:
-                uib_sens_html = f" \u00b7 UIB {int(uib_sens)}ppb"
 
         # KHP source
         khp_source = result.get("khp_source", "")
@@ -1532,7 +1449,7 @@ class CalibratePanel(QWidget):
         # Assemble
         html = (
             f'{cal_badge}<b>{seq_name}</b> \u00b7 {mode} \u00b7 {conc_text} \u00b7 {vol_text} \u00b7 '
-            f'{rep_text}{rf_html}{shift_html}{uib_sens_html}{source_html}'
+            f'{rep_text}{rf_html}{shift_html}{source_html}'
         )
 
         self.compact_header.setText(html)
@@ -1570,12 +1487,10 @@ class CalibratePanel(QWidget):
         return []
 
     def _update_graphs(self, result):
-        """Actualiza los gráficos de KHP per rèplica (unificats DOC+UIB+254nm)."""
+        """Actualiza los gráficos de KHP per rèplica (DOC Direct + 254nm)."""
         khp_data_direct = result.get("khp_data_direct")
-        khp_data_uib = result.get("khp_data_uib")
 
         direct_list = self._extract_all_replicas(khp_data_direct)
-        uib_list = self._extract_all_replicas(khp_data_uib)
 
         has_graphs = len(direct_list) > 0
 
@@ -1584,18 +1499,16 @@ class CalibratePanel(QWidget):
             import os as _os
             _sib = _os.path.basename(self._active_sibling_path) if getattr(self, '_active_sibling_path', None) else '-'
             logger.info(
-                "DIAG _update_graphs: direct_reps=%d uib_reps=%d has_graphs=%s sibling=%s "
-                "khp_direct=%s khp_uib=%s",
-                len(direct_list), len(uib_list), has_graphs, _sib,
+                "DIAG _update_graphs: direct_reps=%d has_graphs=%s sibling=%s khp_direct=%s",
+                len(direct_list), has_graphs, _sib,
                 'present' if khp_data_direct else 'None',
-                'present' if khp_data_uib else 'None',
             )
         except Exception:
             pass
 
         if has_graphs:
             self.graphs_group.setVisible(True)
-            self.replica_graphs.plot_replicas(direct_list, uib_list if uib_list else None)
+            self.replica_graphs.plot_replicas(direct_list, None)
         else:
             self.graphs_group.setVisible(False)
 
@@ -1700,14 +1613,8 @@ class CalibratePanel(QWidget):
         self.metrics_table.setRowCount(0)
 
         khp_data_direct = result.get("khp_data_direct")
-        khp_data_uib = result.get("khp_data_uib")
 
         all_data = []
-
-        # Recopilar timeouts de Direct per propagar a UIB
-        direct_timeouts = {}
-
-        import re as _re
 
         # Direct replicas — TOTES les concentracions (de calibrations_direct),
         # no només la primària. Fallback al primari si no hi ha llista per condició.
@@ -1717,41 +1624,7 @@ class CalibratePanel(QWidget):
             d_copy = d.copy()
             d_copy['_signal'] = 'Direct'
             all_data.append(d_copy)
-            if d.get('has_timeout'):
-                fname = d.get('filename', '')
-                match = _re.search(r'R(\d+)', fname)
-                rep_num = match.group(1) if match else '1'
-                direct_timeouts[(d.get('conc_ppm'), rep_num)] = d.get('timeout_info', {})
 
-        # UIB replicas (propagant timeouts) — també totes les concentracions
-        uib_list = (self._all_cal_replicas(result.get("calibrations_uib"))
-                    or self._extract_all_replicas(khp_data_uib))
-        for d in uib_list:
-            d_copy = d.copy()
-            d_copy['_signal'] = 'UIB'
-            fname = d.get('filename', '')
-            match = _re.search(r'R(\d+)', fname)
-            rep_num = match.group(1) if match else '1'
-            _tkey = (d.get('conc_ppm'), rep_num)
-            if not d_copy.get('has_timeout') and _tkey in direct_timeouts:
-                d_copy['has_timeout'] = True
-                d_copy['timeout_info'] = direct_timeouts[_tkey]
-                d_copy['_timeout_propagated'] = True
-            all_data.append(d_copy)
-
-        # Lookup àrees companion: Direct→UIB, UIB→Direct
-        uib_area_by_rep = {}
-        direct_area_by_rep = {}
-        for d in uib_list:
-            fname = d.get('filename', '')
-            match = _re.search(r'R(\d+)', fname)
-            rn = match.group(1) if match else '1'
-            uib_area_by_rep[(d.get('conc_ppm'), rn)] = d.get('area', 0)
-        for d in direct_list:
-            fname = d.get('filename', '')
-            match = _re.search(r'R(\d+)', fname)
-            rn = match.group(1) if match else '1'
-            direct_area_by_rep[(d.get('conc_ppm'), rn)] = d.get('area', 0)
 
         if not all_data:
             self.metrics_group.setVisible(False)
@@ -1784,59 +1657,43 @@ class CalibratePanel(QWidget):
             item_rep.setData(Qt.UserRole, khp)
             self.metrics_table.setItem(row, 0, item_rep)
 
-            # Col 1: Senyal
-            self.metrics_table.setItem(row, 1, QTableWidgetItem(signal))
-
             # Col 2: Àrea
             area = khp.get('area', 0)
-            self.metrics_table.setItem(row, 2, QTableWidgetItem(f"{area:.0f}"))
+            self.metrics_table.setItem(row, 1, QTableWidgetItem(f"{area:.0f}"))
 
-            # Col 3: Comp. (companion area)
-            match = _re.search(r'R(\d+)', filename)
-            rep_key = match.group(1) if match else '1'
-            _ckey = (khp.get('conc_ppm'), rep_key)
-            if signal == 'Direct':
-                a_uib = uib_area_by_rep.get(_ckey, 0)
-                self.metrics_table.setItem(row, 3, QTableWidgetItem(f"{a_uib:.0f}" if a_uib > 0 else "-"))
-            else:
-                a_direct = direct_area_by_rep.get(_ckey, 0)
-                item_ad = QTableWidgetItem(f"{a_direct:.0f}" if a_direct > 0 else "-")
-                item_ad.setToolTip("\u00c0rea Direct companion")
-                self.metrics_table.setItem(row, 3, item_ad)
-
-            # Col 4: A254 (àrea 254nm)
+            # Col 2: A254 (àrea 254nm)
             a254 = khp.get('a254_area', 0)
-            self.metrics_table.setItem(row, 4, QTableWidgetItem(f"{a254:.1f}" if a254 > 0 else "-"))
+            self.metrics_table.setItem(row, 2, QTableWidgetItem(f"{a254:.1f}" if a254 > 0 else "-"))
 
-            # Col 5: RF_MASS
+            # Col 3: RF_MASS
             rf_mass = khp.get('rf_mass_doc', 0) or khp.get('rf_mass', 0)
-            self.metrics_table.setItem(row, 5, QTableWidgetItem(f"{rf_mass:.1f}" if rf_mass > 0 else "-"))
+            self.metrics_table.setItem(row, 3, QTableWidgetItem(f"{rf_mass:.1f}" if rf_mass > 0 else "-"))
 
-            # Col 6: t_max
+            # Col 4: t_max
             peak_info = khp.get('peak_info') or {}
             t_max = khp.get('t_retention', 0) or peak_info.get('t_max', 0) or khp.get('t_doc_max', 0)
-            self.metrics_table.setItem(row, 6, QTableWidgetItem(f"{t_max:.2f}" if t_max > 0 else "-"))
+            self.metrics_table.setItem(row, 4, QTableWidgetItem(f"{t_max:.2f}" if t_max > 0 else "-"))
 
-            # Col 7: FWHM
+            # Col 5: FWHM
             fwhm = khp.get('fwhm_doc', 0)
             item_fwhm = QTableWidgetItem(f"{fwhm:.2f}" if fwhm > 0 else "-")
             if fwhm > FWHM_THRESHOLD:
                 item_fwhm.setBackground(QColor(COLOR_WARNING_LIGHT))
                 item_fwhm.setToolTip(f"FWHM elevat (>{FWHM_THRESHOLD} min)")
-            self.metrics_table.setItem(row, 7, item_fwhm)
+            self.metrics_table.setItem(row, 5, item_fwhm)
 
-            # Col 8: SNR
+            # Col 6: SNR
             snr = khp.get('snr', 0)
             item_snr = QTableWidgetItem(f"{snr:.0f}" if snr > 0 else "-")
             if 0 < snr < 10:
                 item_snr.setBackground(QColor(COLOR_WARNING_LIGHT))
-            self.metrics_table.setItem(row, 8, item_snr)
+            self.metrics_table.setItem(row, 6, item_snr)
 
-            # Col 9: Shift (segons)
+            # Col 7: Shift (segons)
             shift_sec = khp.get('shift_sec', khp.get('shift_min', 0) * 60)
-            self.metrics_table.setItem(row, 9, QTableWidgetItem(f"{shift_sec:+.1f}s" if shift_sec != 0 else "-"))
+            self.metrics_table.setItem(row, 7, QTableWidgetItem(f"{shift_sec:+.1f}s" if shift_sec != 0 else "-"))
 
-            # Col 10: R² bigaussian
+            # Col 8: R² bigaussian
             bigauss = khp.get('bigaussian_doc')
             if bigauss and isinstance(bigauss, dict):
                 r2 = bigauss.get('r2', 0)
@@ -1856,7 +1713,7 @@ class CalibratePanel(QWidget):
                 item_r2.setToolTip(tip)
             else:
                 item_r2 = QTableWidgetItem("-")
-            self.metrics_table.setItem(row, 10, item_r2)
+            self.metrics_table.setItem(row, 8, item_r2)
 
             # Col 9: Estat badge
             raw_anomalies = khp.get('calibration_anomalies', [])
@@ -1915,13 +1772,13 @@ class CalibratePanel(QWidget):
                         tooltip_lines.append(line)
                 if tooltip_lines:
                     item_status.setToolTip("\n".join(tooltip_lines))
-            self.metrics_table.setItem(row, 11, item_status)
+            self.metrics_table.setItem(row, 9, item_status)
 
             # Marcar la fila com "amb avisos" per al filtre (Estat ⚠ o ✘)
             _row_flagged = item_status.text() in ("⚠", "✘")
             item_rep.setData(Qt.UserRole + 7, _row_flagged)
 
-            # Col 12: Checkbox outlier
+            # Col 10: Checkbox outlier
             is_outlier = khp.get('is_outlier', False)
             cb = QCheckBox()
             cb.setChecked(is_outlier)
@@ -1941,11 +1798,11 @@ class CalibratePanel(QWidget):
                     self._on_metrics_outlier_toggled(rn, st, state, cc)
             )
 
-            self.metrics_table.setCellWidget(row, 12, cb_widget)
+            self.metrics_table.setCellWidget(row, 10, cb_widget)
 
             # Apply grey if outlier
             if is_outlier:
-                for col in range(12):
+                for col in range(10):
                     item = self.metrics_table.item(row, col)
                     if item:
                         item.setBackground(QColor(230, 230, 230))
@@ -1981,12 +1838,12 @@ class CalibratePanel(QWidget):
                     item_text.setBackground(QColor(248, 249, 250))
                     self.metrics_table.setItem(sub_row, 1, item_text)
                     # Fill remaining cells with grey background
-                    for c in range(2, 13):
+                    for c in range(2, 11):
                         filler = QTableWidgetItem("")
                         filler.setBackground(QColor(248, 249, 250))
                         self.metrics_table.setItem(sub_row, c, filler)
                     # Span col 1 across visible area
-                    self.metrics_table.setSpan(sub_row, 1, 1, 11)
+                    self.metrics_table.setSpan(sub_row, 1, 1, 10)
 
         self._apply_issue_filter()
 
@@ -2319,7 +2176,7 @@ class CalibratePanel(QWidget):
     # =========================================================================
 
     def _update_history(self, result):
-        """Actualitza l'històric amb gràfics Direct + UIB + DOC/254."""
+        """Actualitza l'històric amb gràfics Direct + DOC/254."""
         import os
         import re
 
@@ -2369,9 +2226,7 @@ class CalibratePanel(QWidget):
             history = load_khp_history(seq_path)
             if not history:
                 self.history_graph.clear()
-                self.history_uib_graph.clear()
                 self.history_doc254_graph.clear()
-                self.history_uib254_graph.clear()
                 self.calibration_line_graph.clear()
                 self.cal_line_group.setVisible(False)
                 self.history_group.setVisible(False)
@@ -2414,9 +2269,7 @@ class CalibratePanel(QWidget):
 
             if not filtered_history:
                 self.history_graph.clear()
-                self.history_uib_graph.clear()
                 self.history_doc254_graph.clear()
-                self.history_uib254_graph.clear()
                 self.calibration_line_graph.clear()
                 self.cal_line_group.setVisible(False)
                 self.history_group.setVisible(False)
@@ -2449,25 +2302,9 @@ class CalibratePanel(QWidget):
                 if is_valid and not is_current:
                     valid_indices.add(idx)
 
-            # Gràfics de barres: Direct + UIB + DOC/254
+            # Gràfics de barres: Direct + DOC/254
             self.history_graph.plot_history(filtered_history, current_seq, valid_indices)
             self.history_doc254_graph.plot_history(filtered_history, current_seq, valid_indices)
-
-            # UIB graphs: mostrar només si hi ha dades UIB
-            has_uib_data = any(cal.get('area_u', 0) > 0 for cal in filtered_history)
-            if has_uib_data:
-                self.history_uib_graph.setVisible(True)
-                self.history_uib_graph.plot_history(filtered_history, current_seq, valid_indices)
-                # UIB/254 graph
-                has_uib254 = any(cal.get('d254_u', 0) > 0 for cal in filtered_history)
-                if has_uib254:
-                    self.history_uib254_graph.setVisible(True)
-                    self.history_uib254_graph.plot_history(filtered_history, current_seq, valid_indices)
-                else:
-                    self.history_uib254_graph.setVisible(False)
-            else:
-                self.history_uib_graph.setVisible(False)
-                self.history_uib254_graph.setVisible(False)
 
             # Recta de calibració — regressió guardada a Calibration_Reference.json
             try:
@@ -2562,9 +2399,7 @@ class CalibratePanel(QWidget):
             logger.warning(f"Error carregant hist\u00f2ric: {e}")
             traceback.print_exc()
             self.history_graph.clear()
-            self.history_uib_graph.clear()
             self.history_doc254_graph.clear()
-            self.history_uib254_graph.clear()
             self.calibration_line_graph.clear()
             self.cal_line_group.setVisible(False)
             self.history_group.setVisible(False)
