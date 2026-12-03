@@ -2102,9 +2102,13 @@ def _asample_estimate_direct_from_uib(sig, sample_data, config, result):
     """Fase 10 — REPESCA: mostres sense DOC Direct recuperades des de l'UIB.
 
     Una mostra is_uib_only no té senyal DOC Direct. Si hi ha UIB, se'n recupera
-    una estimació del Direct (factor sens/1000, guany instrumental: UIB amplifica
-    per 1000/sens) i es MARCA com a recuperada (ANA_RECOVERED_FROM_UIB, warning no
-    invalidant): dada utilitzable però distingible d'una mesura Direct real.
+    una estimació del Direct i es MARCA com a recuperada (ANA_RECOVERED_FROM_UIB,
+    warning no invalidant): dada utilitzable però distingible d'una mesura real.
+
+    NOTA: el factor aplicat AQUÍ és el NOMINAL `sens/1000` (provisional) — el factor
+    de seq no existeix encara. `apply_repesca_equivalence()`, al final de la seq,
+    el substitueix pel factor MESURAT de la pròpia seq (KHP/duals) i re-quantifica;
+    el nominal només queda com a últim recurs si no hi ha referència a la seq.
 
     Les mostres que SÍ tenen una rèplica Direct real no s'han de servir d'aquí: la
     selecció de rèplica prefereix la rèplica Direct real sobre la recuperada.
@@ -2297,55 +2301,104 @@ def measure_seq_uib_reference(samples_grouped, seq_path=None, mode=None):
             "r2": None, "n_reference": (n_prod if k_prod is not None else 0)}
 
 
-def apply_repesca_equivalence_guard(samples_grouped, seq_path=None, mode=None):
-    """Guardià: VALIDA (no corregeix) el factor nominal de la repesca comparant-lo
-    amb l'equivalència Direct↔UIB mesurada a la seq (KHP, o mostres duals si no hi
-    ha KHP). El valor recuperat NO es toca mai.
+def apply_repesca_equivalence(samples_grouped, seq_path=None, mode=None):
+    """APLICA l'equivalència Direct↔UIB MESURADA a la pròpia seq a les mostres
+    recuperades (repesca), substituint el factor nominal provisional `sens/1000`.
 
-    Afegeix prov['repesca_equivalence'] = {nominal_factor, k_reference,
-    reference_source, r2, n_reference, divergence_pct, validated}. Si el nominal
-    difereix de la referència (>MAX_DIVERGENCE) o no hi ha referència a la seq,
-    afegeix ANA_REPESCA_FACTOR_UNVALIDATED (warning, no invalida).
+    La repesca per-mostra (_asample_estimate_direct_from_uib) recupera provisionalment
+    amb el nominal `sens/1000` perquè el factor de seq no existeix fins que la seq
+    sencera està analitzada. Aquí, amb totes les mostres, es mesura l'equivalència
+    de la seq i s'APLICA al valor recuperat:
+
+      Jerarquia de recuperació (sempre MATEIXA seq, mai travessant règim):
+        1. KHP de la seq (patró)            -> k mesurat
+        2. mostres duals de producció (n+R²) -> k mesurat
+        3. cap referència a la seq           -> `sens/1000` (ÚLTIM RECURS, marcat)
+
+    Reescala àrees DOC + senyal Direct estimat pel factor mesurat i RE-QUANTIFICA la
+    mostra. Validació: si el factor mesurat divergeix molt del nominal (règim trencat,
+    p.ex. ×8) o no hi ha referència a la seq -> ANA_REPESCA_FACTOR_UNVALIDATED
+    (warning, no invalida). Desa prov['repesca_equivalence'].
     """
-    recovered = []
+    affected = []
     for name, sg in (samples_grouped or {}).items():
-        for rk, rv in (sg.get("replicas") or {}).items():
-            if rv.get("recovered_from_uib"):
-                recovered.append((name, rk, rv))
-    if not recovered:
-        return
+        reps = sg.get("replicas") or {}
+        rec = {rk: rv for rk, rv in reps.items() if rv.get("recovered_from_uib")}
+        if rec:
+            affected.append((name, sg, rec))
+    if not affected:
+        return []
+    rescaled_samples = []  # mostres amb àrees reescalades → cal re-quantificar
     ref = measure_seq_uib_reference(samples_grouped, seq_path=seq_path, mode=mode)
     k_ref = ref.get("k_reference")
     src = ref.get("reference_source")
     r2 = ref.get("r2")
     n = ref.get("n_reference", 0)
-    for _name, _rk, rv in recovered:
-        nominal = rv.get("direct_estimation_factor")
-        div = (abs(k_ref - nominal) / nominal) if (k_ref is not None and nominal) else None
-        validated = bool(k_ref is not None and div is not None
-                         and div <= REPESCA_EQUIV_MAX_DIVERGENCE)
-        info = {
-            "nominal_factor": nominal,
-            "k_reference": k_ref,
-            "reference_source": src,
-            "r2": r2,
-            "n_reference": n,
-            "divergence_pct": (div * 100.0) if div is not None else None,
-            "validated": validated,
-        }
-        prov = rv.setdefault("provenance", {})
-        prov["repesca_equivalence"] = info
-        if not validated:
-            if k_ref is None:
-                reason = "sense referència Direct↔UIB a la seq (ni KHP ni mostra dual)"
+    # Per RECUPERAR només s'accepta referència de la MATEIXA seq (KHP o duals).
+    # prev_seq o cap -> nominal com a últim recurs (decisió usuària: sens/1000 últim recurs).
+    same_seq = bool(k_ref is not None and src in ("khp", "dual_samples"))
+
+    for name, sg, rec in affected:
+        requant = False
+        for _rk, rv in rec.items():
+            nominal = rv.get("direct_estimation_factor")  # = sens/1000 provisional
+            if same_seq:
+                used, used_src = k_ref, src
             else:
-                _src_lbl = "KHP" if src == "khp" else "mostres duals"
-                reason = (f"factor nominal {nominal:.3f} vs {_src_lbl} {k_ref:.3f} "
-                          f"(divergència {div * 100:.1f}%)")
-            rv.setdefault("anomalies", []).append(
-                create_anomaly("ANA_REPESCA_FACTOR_UNVALIDATED",
-                               details=info,
-                               override_label=f"Factor repesca no validat — {reason}"))
+                used, used_src = nominal, "nominal_fallback"
+
+            # Aplicar el factor mesurat: reescalar àrees + senyal (l'àrea és lineal
+            # amb el senyal; el ppm NO ho és per l'intercept -> es re-quantifica).
+            if used and nominal and nominal > 0 and abs(used - nominal) > 1e-9:
+                scale = used / nominal
+                doc = (rv.get("areas") or {}).get("DOC")
+                if isinstance(doc, dict):
+                    for kk, vv in list(doc.items()):
+                        if isinstance(vv, (int, float)) and not isinstance(vv, bool):
+                            doc[kk] = vv * scale
+                y = rv.get("y_doc_direct_net")
+                if y is not None:
+                    try:
+                        rv["y_doc_direct_net"] = np.asarray(y, dtype=float) * scale
+                    except Exception:
+                        pass
+                rv["direct_estimation_factor"] = used
+                requant = True
+
+            div = (abs(k_ref - nominal) / nominal) if (k_ref is not None and nominal) else None
+            validated = bool(same_seq and div is not None
+                             and div <= REPESCA_EQUIV_MAX_DIVERGENCE)
+            info = {
+                "used_factor": used,
+                "used_source": used_src,
+                "nominal_factor": nominal,
+                "k_reference": k_ref,
+                "reference_source": src,
+                "r2": r2,
+                "n_reference": n,
+                "divergence_pct": (div * 100.0) if div is not None else None,
+                "validated": validated,
+            }
+            rv.setdefault("provenance", {})["repesca_equivalence"] = info
+            if not validated:
+                if not same_seq:
+                    reason = ("sense referència Direct↔UIB a la seq (ni KHP ni mostra "
+                              "dual) — factor nominal sens/1000 com a últim recurs")
+                else:
+                    _src_lbl = "KHP" if src == "khp" else "mostres duals"
+                    reason = (f"factor mesurat ({_src_lbl}) {k_ref:.3f} vs nominal "
+                              f"{nominal:.3f} (divergència {div * 100:.1f}%)")
+                rv.setdefault("anomalies", []).append(
+                    create_anomaly("ANA_REPESCA_FACTOR_UNVALIDATED",
+                                   details=info,
+                                   override_label=f"Factor repesca no validat — {reason}"))
+
+        # Les àrees han canviat → el cridador (analyze_sequence, que té el resolutor
+        # de calibració per volum) ha de re-quantificar aquesta mostra. El lliurament
+        # (quantify_sequence) ja re-quantifica sol des de les àrees reescalades.
+        if requant:
+            rescaled_samples.append(name)
+    return rescaled_samples
 
 
 # =============================================================================
@@ -3311,17 +3364,29 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
         result["samples_grouped"][sample_name] = sample_group
 
     # =========================================================================
-    # GUARDIÀ D'EQUIVALÈNCIA DIRECT↔UIB (validació de la repesca per seq)
+    # EQUIVALÈNCIA DIRECT↔UIB — APLICAR el factor MESURAT a la repesca (per seq)
     # =========================================================================
     # Un cop totes les mostres hi són, mesura l'equivalència Direct↔UIB dins la
-    # seq i valida el factor nominal usat per la repesca (k + R² a la provinença).
+    # seq (KHP o duals) i l'APLICA a les mostres recuperades, substituint el factor
+    # nominal provisional sens/1000 (últim recurs si no hi ha referència a la seq).
     try:
-        apply_repesca_equivalence_guard(
+        _rescaled = apply_repesca_equivalence(
             result["samples_grouped"],
             seq_path=result.get("seq_path"),
-            mode=result.get("method") or result.get("data_mode"))
+            mode=result.get("method") or result.get("data_mode")) or []
+        # Re-quantificar la vista Analitzar amb el factor mesurat aplicat (el
+        # lliurament via quantify_sequence ja re-quantifica des de les àrees).
+        for _nm in _rescaled:
+            _sg = result["samples_grouped"].get(_nm) or {}
+            if not _sg.get("quantification"):
+                continue
+            _sel = (_sg.get("selected") or {}).get("doc")
+            _rv = (_sg.get("replicas") or {}).get(_sel)
+            if _rv is not None and _rv.get("recovered_from_uib"):
+                _sg["quantification"] = quantify_sample(
+                    _rv, get_sample_calibration(_rv), mode=mode)
     except Exception as e:
-        logger.warning("Guardià equivalència repesca ha fallat: %s", e)
+        logger.warning("Aplicació equivalència repesca ha fallat: %s", e)
 
     # =========================================================================
     # ESTIMAR TIMEOUTS UIB (post-processat de seqüència)
