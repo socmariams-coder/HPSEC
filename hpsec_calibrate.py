@@ -4053,17 +4053,6 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
 
     # --- UIB ---
     area_u = khp_data.get('area_uib', 0)
-    area_total_u = khp_data.get('area_total_uib', 0)
-    rf_u = khp_data.get('rf_uib', 0)
-    if rf_u == 0 and area_u > 0 and conc > 0:
-        rf_u = area_u / conc
-    rf_mass_u = khp_data.get('rf_mass_uib', rf_u * 1000 / volume if rf_u > 0 and volume > 0 else 0)  # rf_mass = area*1000/(conc*vol)
-    t_retention_u = khp_data.get('t_retention_uib', khp_data.get('t_doc_max_uib', 0))
-    fwhm_u = khp_data.get('fwhm_uib', 0)
-    snr_u = khp_data.get('snr_uib', 0)
-    symmetry_u = khp_data.get('symmetry_uib', 1.0)
-    ar_u = khp_data.get('area_ratio_uib', khp_data.get('concentration_ratio_uib', 1.0))
-    n_peaks_u = khp_data.get('n_peaks_uib', khp_data.get('all_peaks_count_uib', 1))
     shift_sec_u = khp_data.get('shift_sec_uib', khp_data.get('shift_min_uib', 0) * 60)
     shift_min_u = khp_data.get('shift_min_uib', 0)
     d254_u = khp_data.get('a254_doc_ratio_uib', 0)
@@ -4171,15 +4160,6 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
         # PARÀMETRES UIB (U) - Senyal alternatiu
         # =====================================================================
         "area_u": area_u,                  # Àrea pic principal UIB
-        "area_total_u": area_total_u,      # Àrea total UIB
-        "rf_u": rf_u,                      # Response Factor UIB
-        "rf_mass_u": rf_mass_u,            # RF UIB normalitzat per massa (àrea/µg DOC)
-        "t_retention_u": t_retention_u,    # Temps pic màxim UIB
-        "fwhm_u": fwhm_u,                  # FWHM UIB
-        "snr_u": snr_u,                    # SNR UIB
-        "symmetry_u": symmetry_u,          # Simetria UIB
-        "area_ratio_u": ar_u,              # Àrea pic / Àrea total UIB
-        "n_peaks_u": n_peaks_u,            # Nombre de pics UIB
         "shift_sec_u": shift_sec_u,        # Shift temporal UIB (segons)
         "shift_min_u": shift_min_u,        # Shift temporal UIB (minuts)
         "d254_u": d254_u,                  # Ratio DOC/254 amb UIB
@@ -4251,7 +4231,6 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
 
         # Compatibilitat amb codi antic (DEPRECAT - usar els nous noms)
         "rf_doc": rf_d,
-        "rf_uib": rf_u,
         "a254_area": area_254,
         "a254_doc_ratio": d254_d,
         "area_main_peak": khp_data.get('area_main_peak', area),
@@ -5638,8 +5617,6 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
             result["khp_data_uib"] = primary  # Compatibilitat
             result["khp_area_uib"] = primary['area']
             result["shift_uib"] = primary['shift_min']
-            result["rf_uib"] = primary.get('rf', 0)
-            result["rf_mass_uib"] = primary.get('rf_mass', 0)
 
     report_progress(80, "Verificant KHP vs calibració global...")
 
@@ -5647,14 +5624,6 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
     if calibrations_direct:
         primary = calibrations_direct[0]
         result["calibrations"] = calibrations_direct  # Llista principal
-        result["khp_data"] = primary
-        result["khp_area"] = primary['area']
-        result["khp_conc"] = primary['conc_ppm']
-        result["rf"] = primary.get('rf', 0)
-        result["rf_mass"] = primary.get('rf_mass', 0)
-    elif calibrations_uib:
-        primary = calibrations_uib[0]
-        result["calibrations"] = calibrations_uib  # Llista principal
         result["khp_data"] = primary
         result["khp_area"] = primary['area']
         result["khp_conc"] = primary['conc_ppm']
@@ -5821,22 +5790,6 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
 
         # Afegir info QC al resultat
         result["qc_direct"] = qc
-
-        # Registrar a QC_History
-        if qc.get("status") != "UNKNOWN":
-            seq_name = os.path.basename(seq_path) if seq_path else "UNKNOWN"
-            register_qc_result(seq_name, seq_date, qc, khp_data)
-
-    # QC per DOC UIB
-    if result.get("khp_data_uib"):
-        khp_data = result["khp_data_uib"]
-        qc = validate_khp_qc(khp_data, seq_date=seq_date, signal='uib', mode=method.lower(),
-                              sensitivity=uib_sensitivity)
-        qc['signal'] = 'uib'
-        qc_results.append(qc)
-
-        # Afegir info QC al resultat
-        result["qc_uib"] = qc
 
         # Registrar a QC_History
         if qc.get("status") != "UNKNOWN":
