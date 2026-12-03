@@ -350,87 +350,94 @@ class SamplesDBPanel(QWidget):
         seq_filter = self._inv_seq_filter.currentData()
 
         visible_count = 0
-        for name in sorted(self._inventory.keys()):
-            entry = self._inventory[name]
+        try:
+            for name in sorted(self._inventory.keys()):
+                try:
+                    entry = self._inventory[name]
 
-            # Search filter
-            if search and search not in name.lower():
-                continue
+                    # Search filter
+                    if search and search not in name.lower():
+                        continue
 
-            # SEQ filter
-            if seq_filter:
-                col_path = entry.get("col_path")
-                bp_path = entry.get("bp_path")
-                if col_path != seq_filter and bp_path != seq_filter:
+                    # SEQ filter
+                    if seq_filter:
+                        col_path = entry.get("col_path")
+                        bp_path = entry.get("bp_path")
+                        if col_path != seq_filter and bp_path != seq_filter:
+                            continue
+
+                    row = table.rowCount()
+                    table.insertRow(row)
+                    visible_count += 1
+
+                    # Col 0: Mostra
+                    item = QTableWidgetItem(name)
+                    item.setData(Qt.UserRole, name)
+                    table.setItem(row, 0, item)
+
+                    # Col 1-2: SEQ COL / BP
+                    table.setItem(row, 1,
+                                  QTableWidgetItem(entry.get("col_seq", "\u2014")))
+                    table.setItem(row, 2,
+                                  QTableWidgetItem(entry.get("bp_seq", "\u2014")))
+
+                    # Extract metrics
+                    col_m = (_extract_sample_metrics(entry["col_data"])
+                             if entry.get("col_data") else {})
+                    bp_m = (_extract_sample_metrics(entry["bp_data"])
+                            if entry.get("bp_data") else {})
+
+                    ppm_col = col_m.get("ppm")
+                    ppm_bp = bp_m.get("ppm")
+
+                    # Col 3-4: ppm COL / BP
+                    item = QTableWidgetItem(_format_ppm(ppm_col))
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    table.setItem(row, 3, item)
+                    item = QTableWidgetItem(_format_ppm(ppm_bp))
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    table.setItem(row, 4, item)
+
+                    # Col 5: Ratio ppm
+                    if ppm_col and ppm_bp and ppm_col > 0:
+                        ratio = ppm_bp / ppm_col
+                        ratio_item = QTableWidgetItem(f"{ratio:.3f}")
+                        if abs(ratio - 1.0) > 0.15:
+                            ratio_item.setForeground(
+                                QBrush(QColor(COLOR_WARNING)))
+                        ratio_item.setTextAlignment(
+                            Qt.AlignRight | Qt.AlignVCenter)
+                    else:
+                        ratio_item = QTableWidgetItem("\u2014")
+                        ratio_item.setTextAlignment(Qt.AlignCenter)
+                    table.setItem(row, 5, ratio_item)
+
+                    # Col 6-7: A254 COL / BP
+                    a254_col = col_m.get("a254")
+                    a254_bp = bp_m.get("a254")
+                    item = QTableWidgetItem(_format_area(a254_col))
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    table.setItem(row, 6, item)
+                    item = QTableWidgetItem(_format_area(a254_bp))
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    table.setItem(row, 7, item)
+
+                    # Col 8: Ratio A254
+                    if a254_col and a254_bp and a254_col > 0:
+                        r = a254_bp / a254_col
+                        ri = QTableWidgetItem(f"{r:.3f}")
+                        ri.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    else:
+                        ri = QTableWidgetItem("\u2014")
+                        ri.setTextAlignment(Qt.AlignCenter)
+                    table.setItem(row, 8, ri)
+
+                except Exception:
+                    logger.exception(
+                        "Error omplint la fila d'inventari per '%s'; es salta", name)
                     continue
-
-            row = table.rowCount()
-            table.insertRow(row)
-            visible_count += 1
-
-            # Col 0: Mostra
-            item = QTableWidgetItem(name)
-            item.setData(Qt.UserRole, name)
-            table.setItem(row, 0, item)
-
-            # Col 1-2: SEQ COL / BP
-            table.setItem(row, 1,
-                          QTableWidgetItem(entry.get("col_seq", "\u2014")))
-            table.setItem(row, 2,
-                          QTableWidgetItem(entry.get("bp_seq", "\u2014")))
-
-            # Extract metrics
-            col_m = (_extract_sample_metrics(entry["col_data"])
-                     if entry.get("col_data") else {})
-            bp_m = (_extract_sample_metrics(entry["bp_data"])
-                    if entry.get("bp_data") else {})
-
-            ppm_col = col_m.get("ppm")
-            ppm_bp = bp_m.get("ppm")
-
-            # Col 3-4: ppm COL / BP
-            item = QTableWidgetItem(_format_ppm(ppm_col))
-            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            table.setItem(row, 3, item)
-            item = QTableWidgetItem(_format_ppm(ppm_bp))
-            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            table.setItem(row, 4, item)
-
-            # Col 5: Ratio ppm
-            if ppm_col and ppm_bp and ppm_col > 0:
-                ratio = ppm_bp / ppm_col
-                ratio_item = QTableWidgetItem(f"{ratio:.3f}")
-                if abs(ratio - 1.0) > 0.15:
-                    ratio_item.setForeground(
-                        QBrush(QColor(COLOR_WARNING)))
-                ratio_item.setTextAlignment(
-                    Qt.AlignRight | Qt.AlignVCenter)
-            else:
-                ratio_item = QTableWidgetItem("\u2014")
-                ratio_item.setTextAlignment(Qt.AlignCenter)
-            table.setItem(row, 5, ratio_item)
-
-            # Col 6-7: A254 COL / BP
-            a254_col = col_m.get("a254")
-            a254_bp = bp_m.get("a254")
-            item = QTableWidgetItem(_format_area(a254_col))
-            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            table.setItem(row, 6, item)
-            item = QTableWidgetItem(_format_area(a254_bp))
-            item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            table.setItem(row, 7, item)
-
-            # Col 8: Ratio A254
-            if a254_col and a254_bp and a254_col > 0:
-                r = a254_bp / a254_col
-                ri = QTableWidgetItem(f"{r:.3f}")
-                ri.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            else:
-                ri = QTableWidgetItem("\u2014")
-                ri.setTextAlignment(Qt.AlignCenter)
-            table.setItem(row, 8, ri)
-
-        table.setSortingEnabled(True)
+        finally:
+            table.setSortingEnabled(True)
         self._inv_count_label.setText(f"{visible_count} mostres")
 
     def _filter_inventory_table(self):

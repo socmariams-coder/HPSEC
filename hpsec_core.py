@@ -1930,13 +1930,14 @@ def check_timeout_composability(ti_r1, ti_r2, run_duration_min=None):
 
 # Composition methods
 COMPOSE_METHODS = {
-    "nearest": "Selecció per distància (sense blend)",
-    "hard": "Tall net (sense transició)",
-    "cosine": "Blend cosinus (suau)",
-    "linear": "Blend lineal",
-    "spline": "Spline cúbica (zones netes)",
+    "cosine": "Segments + blend cosinus (suau)",
+    "hard": "Segments + tall net (sense transició)",
+    "linear": "Segments + blend lineal",
+    "spline": "Segments + spline cúbica (zones netes)",
+    "nearest": "Automàtic per timeout (IGNORA els segments)",
 }
-COMPOSE_METHOD_DEFAULT = "nearest"
+# Per defecte honora els segments manuals; "nearest" és automàtic i els ignora.
+COMPOSE_METHOD_DEFAULT = "cosine"
 
 
 def compose_replicas(t1, y1, t2, y2, segments, blend_width_min=0.2,
@@ -1965,27 +1966,33 @@ def compose_replicas(t1, y1, t2, y2, segments, blend_width_min=0.2,
     t2 = np.asarray(t2, dtype=float)
     y2 = np.asarray(y2, dtype=float)
 
-    # Interpolar R2 sobre el time base de R1 si diferent
-    if len(t1) != len(t2) or not np.allclose(t1, t2, atol=0.001):
-        y2_interp = np.interp(t1, t2, y2)
+    # Graella de sortida: si R1 i R2 ja comparteixen la mateixa, la mantenim.
+    # Si no (p.ex. una rèplica té un gap de timeout amb menys punts), s'usa la
+    # UNIÓ de les dues graelles, perquè una rèplica pugui OMPLIR el forat de
+    # l'altra. (Amb t_out=t1 no hi havia punts al gap de R1 → R2 no el podia
+    # omplir i el resultat quedava buit/sense línia en aquell tram.)
+    if len(t1) == len(t2) and np.allclose(t1, t2, atol=0.001):
+        t_out = t1.copy()
+        y1g = y1
+        y2g = y2.copy()
     else:
-        y2_interp = y2.copy()
-
-    t_out = t1.copy()
+        t_out = np.union1d(t1, t2)
+        y1g = np.interp(t_out, t1, y1)
+        y2g = np.interp(t_out, t2, y2)
 
     if method == "nearest":
-        y_out = _compose_nearest(t_out, y1, y2_interp, segments,
+        y_out = _compose_nearest(t_out, y1g, y2g, segments,
                                  timeout_info_1, timeout_info_2)
     elif method == "hard":
-        y_out = _compose_hard(t_out, y1, y2_interp, segments)
+        y_out = _compose_hard(t_out, y1g, y2g, segments)
     elif method == "spline":
-        y_out = _compose_spline(t_out, y1, y2_interp, segments,
+        y_out = _compose_spline(t_out, y1g, y2g, segments,
                                 timeout_info_1, timeout_info_2)
     elif method == "linear":
-        y_out = _compose_blended(t_out, y1, y2_interp, segments,
+        y_out = _compose_blended(t_out, y1g, y2g, segments,
                                  blend_width_min, use_cosine=False)
     else:  # cosine (default antic)
-        y_out = _compose_blended(t_out, y1, y2_interp, segments,
+        y_out = _compose_blended(t_out, y1g, y2g, segments,
                                  blend_width_min, use_cosine=True)
 
     metadata = {
@@ -1997,6 +2004,108 @@ def compose_replicas(t1, y1, t2, y2, segments, blend_width_min=0.2,
     }
 
     return t_out, y_out, metadata
+
+
+def auto_segments_by_difference(t1, y1, t2, y2, ti1=None, ti2=None,
+                                rel_thresh=0.12, min_width_min=0.4):
+    """Genera segments només on hi ha un PROBLEMA real: un gap de timeout.
+
+    Filosofia: l'eina serveix per reparar timeouts. Si no hi ha cap timeout,
+    no hi ha res a decidir i NO es marca cap tram (encara que R1 i R2 difereixin
+    una mica: això és variació natural, no un problema). Timeout d'UNA rèplica
+    → s'usa l'ALTRA; totes dues en timeout alhora → mitjana.
+
+    Retorna llista de {t_start, t_end, source, diverge}.
+    """
+    t1 = np.asarray(t1, float)
+    if len(t1) < 2:
+        a0 = float(t1[0]) if len(t1) else 0.0
+        return [{"t_start": round(a0, 2), "t_end": round(a0 + 1.0, 2),
+                 "source": "interp", "diverge": False}]
+    t0f, tnf = float(t1[0]), float(t1[-1])
+
+    def _intervals(ti):
+        # Gap REAL del timeout (on falten dades), NO la finestra "afectada" (que
+        # porta ±3 min de marge i inflava solapaments i zones de mitjana).
+        out = []
+        if ti:
+            for to in ti.get("timeouts", []):
+                a = to.get("t_start_min", to.get("affected_start_min", 0))
+                b = to.get("t_end_min", to.get("affected_end_min", 0))
+                a, b = max(t0f, float(a)), min(tnf, float(b))
+                if b > a:
+                    out.append((a, b))
+        return out
+    iv1, iv2 = _intervals(ti1), _intervals(ti2)
+
+    # Sense cap timeout -> cap problema a resoldre -> un sol tram (mitjana),
+    # SENSE marcar res. Només surt tram on una rèplica té un forat real.
+    if not iv1 and not iv2:
+        return [{"t_start": round(t0f, 2), "t_end": round(tnf, 2),
+                 "source": "interp", "diverge": False}]
+
+    bounds = {t0f, tnf}
+    for a_, b_ in iv1 + iv2:
+        bounds.add(a_); bounds.add(b_)
+    bnd = sorted(bounds)
+
+    def _in(iv, a, b):
+        m = (a + b) / 2.0
+        return any(s <= m <= e for s, e in iv)
+
+    # Timeout d'UNA rèplica -> l'ALTRA (la bona); totes dues -> mitjana (cap
+    # fiable); sense timeout -> acord, NO marcat.
+    segs = []
+    for a, b in zip(bnd[:-1], bnd[1:]):
+        if b - a < 1e-6:
+            continue
+        to1, to2 = _in(iv1, a, b), _in(iv2, a, b)
+        if to1 and not to2:
+            src, dv = "2", True
+        elif to2 and not to1:
+            src, dv = "1", True
+        elif to1 and to2:
+            src, dv = "interp", True
+        else:
+            src, dv = "interp", False
+        segs.append({"t_start": round(a, 2), "t_end": round(b, 2),
+                     "source": src, "diverge": dv})
+
+    def _merge_same(ss):
+        o = [ss[0]] if ss else []
+        for s in ss[1:]:
+            if s["source"] == o[-1]["source"] and s["diverge"] == o[-1]["diverge"]:
+                o[-1]["t_end"] = s["t_end"]
+            else:
+                o.append(s)
+        return o
+
+    merged = _merge_same(segs)
+    # fusiona trams massa estrets (<0.3 min) amb el veí més ample
+    MINW = 0.3
+    changed = True
+    while changed and len(merged) > 1:
+        changed = False
+        for k in range(len(merged)):
+            if merged[k]["t_end"] - merged[k]["t_start"] < MINW:
+                if k == 0:
+                    tgt = 1
+                elif k == len(merged) - 1:
+                    tgt = k - 1
+                else:
+                    wl = merged[k - 1]["t_end"] - merged[k - 1]["t_start"]
+                    wr = merged[k + 1]["t_end"] - merged[k + 1]["t_start"]
+                    tgt = k - 1 if wl >= wr else k + 1
+                if tgt < k:
+                    merged[tgt]["t_end"] = merged[k]["t_end"]
+                else:
+                    merged[tgt]["t_start"] = merged[k]["t_start"]
+                merged.pop(k)
+                changed = True
+                break
+    merged = _merge_same(merged)
+    return merged or [{"t_start": round(t0f, 2), "t_end": round(tnf, 2),
+                       "source": "interp", "diverge": False}]
 
 
 def _get_timeout_positions(timeout_info):

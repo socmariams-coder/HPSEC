@@ -1798,6 +1798,10 @@ def _asample_flag_timeout_in_peak(sig, config, result, timeout_info,
                 for to in uib_to_details
             )
             if timeout_in_uib_peak:
+                # El timeout és un buit d'adquisició del detector DOC: el mateix
+                # esdeveniment afecta Direct i UIB (mateix pic, mateixa elució),
+                # per tant invalida la mesura Direct igual que un timeout al pic
+                # Direct. NO és un problema només-UIB.
                 result["anomalies"].append(create_anomaly("TIMEOUT_IN_PEAK", details={
                     "timeout_info": uib_timeout, "signal": "uib"
                 }))
@@ -3206,7 +3210,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                         if code in _irr_codes:
                             if isinstance(a, dict):
                                 a = dict(a)
-                                a["severity"] = "INFO"
+                                a["severity"] = "info"  # minúscula: el gate de
+                                # severitat (hpsec_warnings) només accepta
+                                # minúscules; "INFO" queia al catàleg = blocker.
                                 a["false_positive"] = True
                                 a["label"] = (a.get("label", "") or code) + " (FP)"
                             new_anomalies.append(a)
@@ -3227,18 +3233,11 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                     _score_replica_doc(k, replicas[k])[2] for k in replica_keys)
                 sample_group["sample_valid"] = any_valid
 
-            # Quantificació (saltar si mostra no vàlida, exclosa o do_quantify=False)
+            # Quantificació: NO es bloqueja per validesa (Analitzar decideix el
+            # senyal acceptat; invàlida = només avís). Només se salta si no es
+            # quantifica (do_quantify=False) o és patró de referència (skip_quant).
             if not do_quantify:
                 sample_group["quantification"] = None
-            elif sample_group["sample_valid"] is False:
-                sample_group["quantification"] = {
-                    "concentration_ppm": None,
-                    "concentration_ppm_direct": None,
-                    "concentration_ppm_uib": None,
-                    "area_total": None,
-                    "valid": False,
-                    "reason": doc_rec.get("reason", "Mostra no vàlida")
-                }
             elif skip_quant:
                 sample_group["quantification"] = {
                     "concentration_ppm": None,
@@ -3260,7 +3259,17 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             # Només una rèplica
             r1 = replicas.get(replica_keys[0])
             sample_group["selected"] = {"doc": replica_keys[0], "dad": replica_keys[0]}
-            sample_group["sample_valid"] = True
+            # Validesa HONESTA segons les anomalies de la rèplica (abans era True
+            # forçat → mostres d'1 rèplica amb NO_PEAK/timeout sortien "vàlides"
+            # i s'exportaven amb ppm brossa). Mateix criteri que N rèpliques.
+            if r1:
+                try:
+                    sample_group["sample_valid"] = bool(
+                        _score_replica_doc(replica_keys[0], r1)[2])
+                except Exception:
+                    sample_group["sample_valid"] = True
+            else:
+                sample_group["sample_valid"] = True
             sample_group["repairable"] = False
             sample_group["repairable_replicas"] = []
             sample_group["repaired"] = False
@@ -3486,21 +3495,13 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
         if sample_group.get("skip_quantification") or sample_group.get("exclude_from_quantification"):
             skip_quant = True
 
-        # Mostra no vàlida?
+        # Model: Analitzar decideix (senyal acceptat o "Cap"); Quantificar NO
+        # bloqueja per validesa. Si s'ha donat un senyal per bo, s'aplica la
+        # recta. La invalidesa és només un AVÍS al resultat, no una barrera.
         sample_valid = sample_group.get("sample_valid", True)
+        was_invalid = sample_valid is False
         replicas = sample_group.get("replicas", {})
         selected_doc = (sample_group.get("selected") or {}).get("doc")
-
-        if sample_valid is False:
-            sample_group["quantification"] = {
-                "concentration_ppm": None,
-                "concentration_ppm_direct": None,
-                "concentration_ppm_uib": None,
-                "area_total": None,
-                "valid": False,
-                "reason": "Mostra no vàlida"
-            }
-            continue
 
         if skip_quant:
             sample_group["quantification"] = {
@@ -3562,8 +3563,8 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
                 continue
             anoms = rd.get("anomalies") or []
             has_invalidating = any(
-                _is_invalidating(a.get("code")) if isinstance(a, dict)
-                else False
+                isinstance(a, dict) and _is_invalidating(a.get("code"))
+                and not (a.get("repaired") or a.get("dismissed"))
                 for a in anoms
             )
             if has_invalidating:
@@ -3620,6 +3621,9 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
         quantification["per_replica"] = per_replica
         quantification["statistics"] = statistics_block
         quantification["selected_replica"] = str(selected_doc) if selected_doc else None
+        # Avís (no barrera): la mostra estava marcada invàlida però s'ha
+        # quantificat el senyal acceptat. La UI ho pot mostrar amb ⚠.
+        quantification["flagged_invalid"] = was_invalid
         sample_group["quantification"] = quantification
 
     analysis_result["quantification_pending"] = False

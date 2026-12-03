@@ -151,7 +151,7 @@ class SampleDetailDialog(QDialog):
         h.addWidget(mode_lbl)
 
         # ppm
-        quant = self.sample_data.get("quantification", {})
+        quant = self.sample_data.get("quantification") or {}
         ppm_d = quant.get("concentration_ppm_direct") or quant.get("concentration_ppm")
         if ppm_d:
             h.addWidget(QLabel(f"<b style='color:#1565C0'>{ppm_d:.3f} ppm</b>"))
@@ -185,7 +185,7 @@ class SampleDetailDialog(QDialog):
 
         r1 = replicas.get(rep_keys[0], {})
         r2 = replicas.get(rep_keys[1], {}) if len(rep_keys) > 1 else None
-        comparison = self.sample_data.get("comparison", {})
+        comparison = self.sample_data.get("comparison") or {}
         selected = self.sample_data.get("selected", {})
         doc_sel = selected.get("doc", rep_keys[0])
         dad_sel = selected.get("dad", rep_keys[0])
@@ -203,7 +203,7 @@ class SampleDetailDialog(QDialog):
         t2 = _as_array(r2.get("t_doc")) if r2 else None
         y2 = _as_array(r2.get("y_doc_net")) if r2 else None
 
-        doc_comp = comparison.get("doc", {})
+        doc_comp = (comparison.get("doc") or {})
         pearson_doc = doc_comp.get("pearson", 0)
 
         doc_block = self._build_signal_block(
@@ -225,7 +225,7 @@ class SampleDetailDialog(QDialog):
         # --- DAD A254 ---
         df_dad1 = r1.get("df_dad")
         df_dad2 = r2.get("df_dad") if r2 else None
-        dad_comp = comparison.get("dad", {})
+        dad_comp = (comparison.get("dad") or {})
         pearson_per_wl = dad_comp.get("pearson_per_wavelength", {})
 
         if df_dad1 is not None and hasattr(df_dad1, 'columns'):
@@ -493,11 +493,13 @@ class SampleDetailDialog(QDialog):
         """Anomalies R1 | R2 cara a cara."""
         replicas = self.sample_data.get("replicas", {})
         rep_keys = sorted(replicas.keys())
+        if not rep_keys:
+            return None
         if len(rep_keys) < 2:
             # Single replica — simple list
             r1 = replicas.get(rep_keys[0], {})
             anoms = r1.get("anomalies", [])
-            comparison = self.sample_data.get("comparison", {})
+            comparison = self.sample_data.get("comparison") or {}
             for domain in ("doc", "dad"):
                 for w in (comparison.get(domain) or {}).get("warnings", []):
                     anoms.append(w)
@@ -511,7 +513,7 @@ class SampleDetailDialog(QDialog):
         anoms_r2 = list(r2.get("anomalies", []))
 
         # Add comparison warnings
-        comparison = self.sample_data.get("comparison", {})
+        comparison = self.sample_data.get("comparison") or {}
         comp_anoms = []
         for domain in ("doc", "dad"):
             for w in (comparison.get(domain) or {}).get("warnings", []):
@@ -648,7 +650,7 @@ class SampleDetailDialog(QDialog):
         selected = self.sample_data.get("selected", {})
         doc_sel = selected.get("doc", "1")
         doc_rep = replicas.get(doc_sel, {})
-        comparison = self.sample_data.get("comparison", {})
+        comparison = self.sample_data.get("comparison") or {}
         quant = self.sample_data.get("quantification", {})
 
         parts = []
@@ -669,13 +671,13 @@ class SampleDetailDialog(QDialog):
             parts.append(f"LOQ: {loq_ppm:.3f} ppm")
 
         # R² DOC
-        r2_doc = comparison.get("doc", {}).get("pearson", 0) if comparison else 0
+        r2_doc = (comparison.get("doc") or {}).get("pearson", 0) if comparison else 0
         if r2_doc > 0:
             c = "#27AE60" if r2_doc >= 0.99 else ("#F39C12" if r2_doc >= 0.95 else "#E74C3C")
             parts.append(f"<span style='color:{c}'>R²_DOC: {r2_doc:.4f}</span>")
 
         # R² DAD
-        dad_comp = comparison.get("dad", {}) if comparison else {}
+        dad_comp = (comparison.get("dad") or {}) if comparison else {}
         r2_dad = dad_comp.get("pearson_min", 0)
         if r2_dad > 0:
             c = "#27AE60" if r2_dad >= 0.99 else ("#F39C12" if r2_dad >= 0.95 else "#E74C3C")

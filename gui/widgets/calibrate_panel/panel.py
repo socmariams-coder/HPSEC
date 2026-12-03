@@ -1132,9 +1132,23 @@ class CalibratePanel(QWidget):
         # Actualitzar calibration_data i main_window per al sibling seleccionat
         self.calibration_data = result
         self.main_window.calibration_data = result
-        # Temporalment canviar seq_path per al delay diagnostic
+        # Temporalment canviar seq_path + imported_data al sibling actiu.
+        # Els gràfics (_update_graphs → _try_load_signals_for_replicas /
+        # _build_uib_replicas_from_import) llegeixen main_window.imported_data;
+        # sense aquest swap, en mode germans el detall d'un germà no-primari
+        # dibuixaria dades d'una altra seq (o cap). ensure_data_loaded s'auto-
+        # protegeix si ja estan carregades.
         orig_seq_path = self.main_window.seq_path
+        orig_imported = getattr(self.main_window, 'imported_data', None)
         self.main_window.seq_path = path
+        sib_imported = (getattr(self.main_window, 'sibling_imported', {}) or {}).get(path)
+        if sib_imported and sib_imported.get('success'):
+            try:
+                from hpsec_import import ensure_data_loaded
+                ensure_data_loaded(sib_imported)
+            except Exception as e:
+                logger.warning(f"ensure_data_loaded (sibling KHP) ha fallat: {e}")
+            self.main_window.imported_data = sib_imported
 
         # Actualitzar tots els widgets amb el resultat del sibling
         for fn in [self._update_compact_header, self._update_delay_diagnostic,
@@ -1145,8 +1159,9 @@ class CalibratePanel(QWidget):
             except Exception as e:
                 logger.warning(f"Error a {fn.__name__} per sibling {name}: {e}")
 
-        # Restaurar seq_path
+        # Restaurar seq_path + imported_data
         self.main_window.seq_path = orig_seq_path
+        self.main_window.imported_data = orig_imported
 
         # Afegir nom sibling al header
         if self.compact_header.isVisible():
@@ -1563,6 +1578,20 @@ class CalibratePanel(QWidget):
         uib_list = self._extract_all_replicas(khp_data_uib)
 
         has_graphs = len(direct_list) > 0
+
+        # DIAG KHP display: deixa rastre al log de què rep el gràfic (invisible al GUI)
+        try:
+            import os as _os
+            _sib = _os.path.basename(self._active_sibling_path) if getattr(self, '_active_sibling_path', None) else '-'
+            logger.info(
+                "DIAG _update_graphs: direct_reps=%d uib_reps=%d has_graphs=%s sibling=%s "
+                "khp_direct=%s khp_uib=%s",
+                len(direct_list), len(uib_list), has_graphs, _sib,
+                'present' if khp_data_direct else 'None',
+                'present' if khp_data_uib else 'None',
+            )
+        except Exception:
+            pass
 
         if has_graphs:
             self.graphs_group.setVisible(True)

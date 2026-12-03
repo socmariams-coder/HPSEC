@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import json
+import logging
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
@@ -770,268 +771,275 @@ class DashboardPanel(QWidget):
             pass
         self._update_regime_legend()
 
-        for seq in self.filtered_sequences:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-
-            # Seqüència de calibratge: es mostra marcada (abans se saltava amb
-            # 'continue' i passava desapercebuda). El dashboard és el punt
-            # d'ancoratge, també per les calibracions.
-            is_cal = getattr(seq, "is_cal", False)
-            cal_bg = QColor(COLOR_CAL_BG) if is_cal else None
-
-            # Règim instrumental de la SEQ (per la franja de color a l'esquerra).
-            regime = self._seq_regime(seq)
-            regime_bg = self._regime_color.get(regime["regime_id"]) if regime else None
-
-            # Col CHECK: checkbox + franja de color del règim (si n'hi ha).
-            item_check = QTableWidgetItem()
-            item_check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            item_check.setCheckState(Qt.Unchecked)
-            if regime_bg:
-                item_check.setBackground(regime_bg)
-            elif cal_bg:
-                item_check.setBackground(cal_bg)
-            self.table.setItem(row, COL_CHECK, item_check)
-
-            # Col NAME: Nom (marca CAL + indicador de siblings)
-            display_name = f"🔧 {seq.seq_name}" if is_cal else seq.seq_name
-            if seq.siblings:
-                display_name = f"{display_name} [+{len(seq.siblings)}]"
-            item_name = SortableTableItem(display_name)
-            # UserRole = número SEQ per ordenació numèrica descendent
-            seq_num_match = re.match(r'(\d+)', seq.seq_name)
-            item_name.setData(Qt.UserRole, int(seq_num_match.group(1)) if seq_num_match else 0)
-            item_name.setData(Qt.UserRole + 1, seq.seq_path)
-            item_name.setFlags(item_name.flags() & ~Qt.ItemIsEditable)
-            if is_cal:
-                item_name.setForeground(QColor(COLOR_CAL_TEXT))
-                font = item_name.font()
-                font.setBold(True)
-                item_name.setFont(font)
-                item_name.setBackground(cal_bg)
-            # Tooltip enriquit: Tipus + Mode + siblings (+ règim si n'hi ha)
-            tip = self._build_name_tooltip(seq)
-            if regime:
-                end = regime.get("end_date") or "obert"
-                tip += (f"\nRègim: {regime['regime_id']} "
-                        f"({regime.get('start_date')} → {end})")
-            item_name.setToolTip(tip)
-            self.table.setItem(row, COL_NAME, item_name)
-
-            # Col DATE: Data (amb valor ordenable)
-            date_display = seq.seq_date if seq.seq_date else "-"
-            item_date = SortableTableItem(date_display)
-            item_date.setTextAlignment(Qt.AlignCenter)
-            item_date.setForeground(QColor("#666"))
-            item_date.setFlags(item_date.flags() & ~Qt.ItemIsEditable)
-            if cal_bg:
-                item_date.setBackground(cal_bg)
-            # Guardar data en format ordenable (YYYYMMDD) — sempre DD/MM/YY normalitzat
-            if seq.seq_date and seq.seq_date != "-":
+        try:
+            for seq in self.filtered_sequences:
                 try:
-                    d, m, y = seq.seq_date.split('/')
-                    y = int(y)
-                    y = 2000 + y if y < 100 else y
-                    item_date.setData(Qt.UserRole, y * 10000 + int(m) * 100 + int(d))
+                    row = self.table.rowCount()
+                    self.table.insertRow(row)
+
+                    # Seqüència de calibratge: es mostra marcada (abans se saltava amb
+                    # 'continue' i passava desapercebuda). El dashboard és el punt
+                    # d'ancoratge, també per les calibracions.
+                    is_cal = getattr(seq, "is_cal", False)
+                    cal_bg = QColor(COLOR_CAL_BG) if is_cal else None
+
+                    # Règim instrumental de la SEQ (per la franja de color a l'esquerra).
+                    regime = self._seq_regime(seq)
+                    regime_bg = self._regime_color.get(regime["regime_id"]) if regime else None
+
+                    # Col CHECK: checkbox + franja de color del règim (si n'hi ha).
+                    item_check = QTableWidgetItem()
+                    item_check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                    item_check.setCheckState(Qt.Unchecked)
+                    if regime_bg:
+                        item_check.setBackground(regime_bg)
+                    elif cal_bg:
+                        item_check.setBackground(cal_bg)
+                    self.table.setItem(row, COL_CHECK, item_check)
+
+                    # Col NAME: Nom (marca CAL + indicador de siblings)
+                    display_name = f"🔧 {seq.seq_name}" if is_cal else seq.seq_name
+                    if seq.siblings:
+                        display_name = f"{display_name} [+{len(seq.siblings)}]"
+                    item_name = SortableTableItem(display_name)
+                    # UserRole = número SEQ per ordenació numèrica descendent
+                    seq_num_match = re.match(r'(\d+)', seq.seq_name)
+                    item_name.setData(Qt.UserRole, int(seq_num_match.group(1)) if seq_num_match else 0)
+                    item_name.setData(Qt.UserRole + 1, seq.seq_path)
+                    item_name.setFlags(item_name.flags() & ~Qt.ItemIsEditable)
+                    if is_cal:
+                        item_name.setForeground(QColor(COLOR_CAL_TEXT))
+                        font = item_name.font()
+                        font.setBold(True)
+                        item_name.setFont(font)
+                        item_name.setBackground(cal_bg)
+                    # Tooltip enriquit: Tipus + Mode + siblings (+ règim si n'hi ha)
+                    tip = self._build_name_tooltip(seq)
+                    if regime:
+                        end = regime.get("end_date") or "obert"
+                        tip += (f"\nRègim: {regime['regime_id']} "
+                                f"({regime.get('start_date')} → {end})")
+                    item_name.setToolTip(tip)
+                    self.table.setItem(row, COL_NAME, item_name)
+
+                    # Col DATE: Data (amb valor ordenable)
+                    date_display = seq.seq_date if seq.seq_date else "-"
+                    item_date = SortableTableItem(date_display)
+                    item_date.setTextAlignment(Qt.AlignCenter)
+                    item_date.setForeground(QColor("#666"))
+                    item_date.setFlags(item_date.flags() & ~Qt.ItemIsEditable)
+                    if cal_bg:
+                        item_date.setBackground(cal_bg)
+                    # Guardar data en format ordenable (YYYYMMDD) — sempre DD/MM/YY normalitzat
+                    if seq.seq_date and seq.seq_date != "-":
+                        try:
+                            d, m, y = seq.seq_date.split('/')
+                            y = int(y)
+                            y = 2000 + y if y < 100 else y
+                            item_date.setData(Qt.UserRole, y * 10000 + int(m) * 100 + int(d))
+                        except Exception:
+                            item_date.setData(Qt.UserRole, 0)
+                    else:
+                        item_date.setData(Qt.UserRole, 0)
+                    self.table.setItem(row, COL_DATE, item_date)
+
+                    # Col MOSTRES: nombre de mostres
+                    n_samples = seq.n_samples or 0
+                    n_imp = seq.n_inj_imported
+                    n_mst = seq.n_inj_master
+                    incomplete = n_mst > 0 and n_imp < n_mst and seq.import_status.completed
+
+                    if seq.import_status.completed:
+                        mostres_text = str(n_samples) if n_samples else "-"
+                        mostres_tooltip = f"{n_samples} mostres"
+                        if incomplete:
+                            mostres_tooltip += f"\nIMPORTACIÓ INCOMPLETA: {n_imp}/{n_mst}"
+                    else:
+                        mostres_text = "-"
+                        mostres_tooltip = "Pendent d'importar"
+
+                    item_mostres = SortableTableItem(mostres_text)
+                    item_mostres.setData(Qt.UserRole, n_samples)
+                    item_mostres.setTextAlignment(Qt.AlignCenter)
+                    item_mostres.setForeground(QColor(COLOR_ERROR) if incomplete else QColor("#666"))
+                    item_mostres.setFlags(item_mostres.flags() & ~Qt.ItemIsEditable)
+                    item_mostres.setToolTip(mostres_tooltip)
+                    if cal_bg:
+                        item_mostres.setBackground(cal_bg)
+                    self.table.setItem(row, COL_MOSTRES, item_mostres)
+
+                    # Col REF: patrons de referència (KHP, PR)
+                    n_khp = seq.n_khp or 0
+                    n_pr = seq.n_pr or 0
+                    n_ref = n_khp + n_pr
+
+                    if seq.import_status.completed:
+                        ref_text = str(n_ref) if n_ref else "-"
+                        ref_parts = []
+                        if n_khp:
+                            ref_parts.append(f"{n_khp} KHP")
+                        if n_pr:
+                            ref_parts.append(f"{n_pr} PR")
+                        ref_tooltip = " · ".join(ref_parts) if ref_parts else "Cap patró"
+                    else:
+                        ref_text = "-"
+                        ref_tooltip = "Pendent d'importar"
+
+                    item_ref = SortableTableItem(ref_text)
+                    item_ref.setData(Qt.UserRole, n_ref)
+                    item_ref.setTextAlignment(Qt.AlignCenter)
+                    item_ref.setForeground(QColor("#666"))
+                    item_ref.setFlags(item_ref.flags() & ~Qt.ItemIsEditable)
+                    item_ref.setToolTip(ref_tooltip)
+                    if cal_bg:
+                        item_ref.setBackground(cal_bg)
+                    self.table.setItem(row, COL_REF, item_ref)
+
+                    # Col CTRL: blancs i controls (MQ, NaOH, etc.)
+                    n_blank = seq.n_blank or 0
+                    n_control = seq.n_control or 0
+                    n_ctrl = n_blank + n_control
+
+                    if seq.import_status.completed:
+                        ctrl_text = str(n_ctrl) if n_ctrl else "-"
+                        ctrl_parts = []
+                        if n_blank:
+                            ctrl_parts.append(f"{n_blank} Blanc")
+                        if n_control:
+                            ctrl_parts.append(f"{n_control} Control")
+                        ctrl_tooltip = " · ".join(ctrl_parts) if ctrl_parts else "Cap blanc/control"
+                    else:
+                        ctrl_text = "-"
+                        ctrl_tooltip = "Pendent d'importar"
+
+                    item_ctrl = SortableTableItem(ctrl_text)
+                    item_ctrl.setData(Qt.UserRole, n_ctrl)
+                    item_ctrl.setTextAlignment(Qt.AlignCenter)
+                    item_ctrl.setForeground(QColor("#666"))
+                    item_ctrl.setFlags(item_ctrl.flags() & ~Qt.ItemIsEditable)
+                    item_ctrl.setToolTip(ctrl_tooltip)
+                    if cal_bg:
+                        item_ctrl.setBackground(cal_bg)
+                    self.table.setItem(row, COL_CTRL, item_ctrl)
+
+                    # Fases (Importar, Verificar, Analitzar, Quantificar, Exportar)
+                    # Quantificar: estat reflectit segons quantify_status (cau a Exportar/Review en v2.2.0)
+                    phases_data = [
+                        (seq.import_status, seq.import_state, "Importar", seq.import_warnings),
+                        (seq.calibrate_status, seq.calibrate_state, "Verificar", seq.calibrate_warnings),
+                        (seq.analyze_status, seq.analyze_state, "Analitzar", seq.analyze_warnings),
+                        (seq.quantify_status, getattr(seq, 'quantify_state', 'pending'),
+                         "Quantificar", getattr(seq, 'quantify_warnings', [])),
+                        (seq.review_status, seq.review_state, "Exportar", seq.review_warnings),
+                    ]
+
+                    current_phase_idx = None
+                    for i, (status, _, _, _) in enumerate(phases_data):
+                        if not status.completed:
+                            current_phase_idx = i
+                            break
+
+                    phase_cols = [COL_IMPORT, COL_CAL, COL_ANA, COL_QUANT, COL_REVIEW]
+                    for col_offset, (status, state, phase_name, phase_warnings) in enumerate(phases_data):
+                        col = phase_cols[col_offset]
+                        item = QTableWidgetItem()
+                        item.setTextAlignment(Qt.AlignCenter)
+                        item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+
+                        font = item.font()
+                        font.setPointSize(11)
+                        item.setFont(font)
+
+                        if is_cal and col_offset > 0:
+                            item.setText("—")
+                            item.setForeground(QColor(COLOR_PENDING))
+                            item.setToolTip("Flux calibració (sense wizard)")
+                            if cal_bg:
+                                item.setBackground(cal_bg)
+                        elif state == 'ok':
+                            item.setText("✔")
+                            item.setForeground(QColor(COLOR_SUCCESS))
+                            timestamp = status.timestamp[:16] if status.timestamp else ""
+                            tooltip = f"{phase_name}: Completat"
+                            if timestamp:
+                                tooltip += f"\n{timestamp}"
+                            item.setToolTip(tooltip)
+                            if cal_bg:
+                                item.setBackground(cal_bg)
+                        elif state == 'warning':
+                            item.setText("⚠")
+                            item.setForeground(QColor(COLOR_WARNING))
+                            tooltip_parts = []
+                            if phase_name == "Importar" and seq.import_incomplete:
+                                tooltip_parts.append(f"{seq.n_inj_imported}/{seq.n_inj_master} injeccions importades")
+                            if phase_warnings:
+                                tooltip_parts.extend(phase_warnings[:5])
+                            elif phase_name == "Verificar":
+                                tooltip_parts.append(f"KHP sibling ({seq.khp_source})")
+                            if tooltip_parts:
+                                tooltip = f"{phase_name}:\n" + "\n".join(tooltip_parts)
+                            else:
+                                tooltip = f"{phase_name}: Avisos"
+                            item.setToolTip(tooltip)
+                            if cal_bg:
+                                item.setBackground(cal_bg)
+                        elif state == 'error':
+                            item.setText("×")
+                            item.setForeground(QColor(COLOR_ERROR))
+                            if phase_name == "Importar":
+                                tooltip = f"{phase_name}: Error MasterFile"
+                            elif phase_name == "Verificar" and not seq.has_khp:
+                                tooltip = f"{phase_name}: Només històric!"
+                            elif status.errors:
+                                tooltip = f"{phase_name}: Error\n" + "\n".join(status.errors)
+                            else:
+                                tooltip = f"{phase_name}: Error"
+                            item.setToolTip(tooltip)
+                            if cal_bg:
+                                item.setBackground(cal_bg)
+                        else:  # pending
+                            item.setText("○")
+                            if current_phase_idx == col_offset:
+                                item.setForeground(QColor(COLOR_CURRENT))
+                                tooltip = f"{phase_name}: Pendent (següent)"
+                            else:
+                                item.setForeground(QColor(COLOR_PENDING))
+                                tooltip = f"{phase_name}: Pendent"
+                            item.setToolTip(tooltip)
+                            if cal_bg:
+                                item.setBackground(cal_bg)
+
+                        self.table.setItem(row, col, item)
+
+                    # Col WARNINGS: avisos de processament (recompte + tooltip)
+                    warn_preview, warn_tooltip, warn_color = self._format_warnings_cell(seq)
+                    item_warn = QTableWidgetItem(warn_preview)
+                    item_warn.setToolTip(warn_tooltip)
+                    item_warn.setForeground(warn_color)
+                    item_warn.setFlags(item_warn.flags() & ~Qt.ItemIsEditable)
+                    if cal_bg:
+                        item_warn.setBackground(cal_bg)
+                    self.table.setItem(row, COL_WARNINGS, item_warn)
+
+                    # Col NOTES: notes manuals (doble-clic per editar)
+                    note_preview, note_tooltip, note_color = self._format_notes_only_cell(seq)
+                    item_notes = QTableWidgetItem(note_preview)
+                    item_notes.setToolTip(note_tooltip)
+                    item_notes.setForeground(note_color)
+                    item_notes.setFlags(item_notes.flags() & ~Qt.ItemIsEditable)
+                    if cal_bg:
+                        item_notes.setBackground(cal_bg)
+                    self.table.setItem(row, COL_NOTES, item_notes)
+
                 except Exception:
-                    item_date.setData(Qt.UserRole, 0)
-            else:
-                item_date.setData(Qt.UserRole, 0)
-            self.table.setItem(row, COL_DATE, item_date)
-
-            # Col MOSTRES: nombre de mostres
-            n_samples = seq.n_samples or 0
-            n_imp = seq.n_inj_imported
-            n_mst = seq.n_inj_master
-            incomplete = n_mst > 0 and n_imp < n_mst and seq.import_status.completed
-
-            if seq.import_status.completed:
-                mostres_text = str(n_samples) if n_samples else "-"
-                mostres_tooltip = f"{n_samples} mostres"
-                if incomplete:
-                    mostres_tooltip += f"\nIMPORTACIÓ INCOMPLETA: {n_imp}/{n_mst}"
-            else:
-                mostres_text = "-"
-                mostres_tooltip = "Pendent d'importar"
-
-            item_mostres = SortableTableItem(mostres_text)
-            item_mostres.setData(Qt.UserRole, n_samples)
-            item_mostres.setTextAlignment(Qt.AlignCenter)
-            item_mostres.setForeground(QColor(COLOR_ERROR) if incomplete else QColor("#666"))
-            item_mostres.setFlags(item_mostres.flags() & ~Qt.ItemIsEditable)
-            item_mostres.setToolTip(mostres_tooltip)
-            if cal_bg:
-                item_mostres.setBackground(cal_bg)
-            self.table.setItem(row, COL_MOSTRES, item_mostres)
-
-            # Col REF: patrons de referència (KHP, PR)
-            n_khp = seq.n_khp or 0
-            n_pr = seq.n_pr or 0
-            n_ref = n_khp + n_pr
-
-            if seq.import_status.completed:
-                ref_text = str(n_ref) if n_ref else "-"
-                ref_parts = []
-                if n_khp:
-                    ref_parts.append(f"{n_khp} KHP")
-                if n_pr:
-                    ref_parts.append(f"{n_pr} PR")
-                ref_tooltip = " · ".join(ref_parts) if ref_parts else "Cap patró"
-            else:
-                ref_text = "-"
-                ref_tooltip = "Pendent d'importar"
-
-            item_ref = SortableTableItem(ref_text)
-            item_ref.setData(Qt.UserRole, n_ref)
-            item_ref.setTextAlignment(Qt.AlignCenter)
-            item_ref.setForeground(QColor("#666"))
-            item_ref.setFlags(item_ref.flags() & ~Qt.ItemIsEditable)
-            item_ref.setToolTip(ref_tooltip)
-            if cal_bg:
-                item_ref.setBackground(cal_bg)
-            self.table.setItem(row, COL_REF, item_ref)
-
-            # Col CTRL: blancs i controls (MQ, NaOH, etc.)
-            n_blank = seq.n_blank or 0
-            n_control = seq.n_control or 0
-            n_ctrl = n_blank + n_control
-
-            if seq.import_status.completed:
-                ctrl_text = str(n_ctrl) if n_ctrl else "-"
-                ctrl_parts = []
-                if n_blank:
-                    ctrl_parts.append(f"{n_blank} Blanc")
-                if n_control:
-                    ctrl_parts.append(f"{n_control} Control")
-                ctrl_tooltip = " · ".join(ctrl_parts) if ctrl_parts else "Cap blanc/control"
-            else:
-                ctrl_text = "-"
-                ctrl_tooltip = "Pendent d'importar"
-
-            item_ctrl = SortableTableItem(ctrl_text)
-            item_ctrl.setData(Qt.UserRole, n_ctrl)
-            item_ctrl.setTextAlignment(Qt.AlignCenter)
-            item_ctrl.setForeground(QColor("#666"))
-            item_ctrl.setFlags(item_ctrl.flags() & ~Qt.ItemIsEditable)
-            item_ctrl.setToolTip(ctrl_tooltip)
-            if cal_bg:
-                item_ctrl.setBackground(cal_bg)
-            self.table.setItem(row, COL_CTRL, item_ctrl)
-
-            # Fases (Importar, Verificar, Analitzar, Quantificar, Exportar)
-            # Quantificar: estat reflectit segons quantify_status (cau a Exportar/Review en v2.2.0)
-            phases_data = [
-                (seq.import_status, seq.import_state, "Importar", seq.import_warnings),
-                (seq.calibrate_status, seq.calibrate_state, "Verificar", seq.calibrate_warnings),
-                (seq.analyze_status, seq.analyze_state, "Analitzar", seq.analyze_warnings),
-                (seq.quantify_status, getattr(seq, 'quantify_state', 'pending'),
-                 "Quantificar", getattr(seq, 'quantify_warnings', [])),
-                (seq.review_status, seq.review_state, "Exportar", seq.review_warnings),
-            ]
-
-            current_phase_idx = None
-            for i, (status, _, _, _) in enumerate(phases_data):
-                if not status.completed:
-                    current_phase_idx = i
-                    break
-
-            phase_cols = [COL_IMPORT, COL_CAL, COL_ANA, COL_QUANT, COL_REVIEW]
-            for col_offset, (status, state, phase_name, phase_warnings) in enumerate(phases_data):
-                col = phase_cols[col_offset]
-                item = QTableWidgetItem()
-                item.setTextAlignment(Qt.AlignCenter)
-                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-
-                font = item.font()
-                font.setPointSize(11)
-                item.setFont(font)
-
-                if is_cal and col_offset > 0:
-                    item.setText("—")
-                    item.setForeground(QColor(COLOR_PENDING))
-                    item.setToolTip("Flux calibració (sense wizard)")
-                    if cal_bg:
-                        item.setBackground(cal_bg)
-                elif state == 'ok':
-                    item.setText("✔")
-                    item.setForeground(QColor(COLOR_SUCCESS))
-                    timestamp = status.timestamp[:16] if status.timestamp else ""
-                    tooltip = f"{phase_name}: Completat"
-                    if timestamp:
-                        tooltip += f"\n{timestamp}"
-                    item.setToolTip(tooltip)
-                    if cal_bg:
-                        item.setBackground(cal_bg)
-                elif state == 'warning':
-                    item.setText("⚠")
-                    item.setForeground(QColor(COLOR_WARNING))
-                    tooltip_parts = []
-                    if phase_name == "Importar" and seq.import_incomplete:
-                        tooltip_parts.append(f"{seq.n_inj_imported}/{seq.n_inj_master} injeccions importades")
-                    if phase_warnings:
-                        tooltip_parts.extend(phase_warnings[:5])
-                    elif phase_name == "Verificar":
-                        tooltip_parts.append(f"KHP sibling ({seq.khp_source})")
-                    if tooltip_parts:
-                        tooltip = f"{phase_name}:\n" + "\n".join(tooltip_parts)
-                    else:
-                        tooltip = f"{phase_name}: Avisos"
-                    item.setToolTip(tooltip)
-                    if cal_bg:
-                        item.setBackground(cal_bg)
-                elif state == 'error':
-                    item.setText("×")
-                    item.setForeground(QColor(COLOR_ERROR))
-                    if phase_name == "Importar":
-                        tooltip = f"{phase_name}: Error MasterFile"
-                    elif phase_name == "Verificar" and not seq.has_khp:
-                        tooltip = f"{phase_name}: Només històric!"
-                    elif status.errors:
-                        tooltip = f"{phase_name}: Error\n" + "\n".join(status.errors)
-                    else:
-                        tooltip = f"{phase_name}: Error"
-                    item.setToolTip(tooltip)
-                    if cal_bg:
-                        item.setBackground(cal_bg)
-                else:  # pending
-                    item.setText("○")
-                    if current_phase_idx == col_offset:
-                        item.setForeground(QColor(COLOR_CURRENT))
-                        tooltip = f"{phase_name}: Pendent (següent)"
-                    else:
-                        item.setForeground(QColor(COLOR_PENDING))
-                        tooltip = f"{phase_name}: Pendent"
-                    item.setToolTip(tooltip)
-                    if cal_bg:
-                        item.setBackground(cal_bg)
-
-                self.table.setItem(row, col, item)
-
-            # Col WARNINGS: avisos de processament (recompte + tooltip)
-            warn_preview, warn_tooltip, warn_color = self._format_warnings_cell(seq)
-            item_warn = QTableWidgetItem(warn_preview)
-            item_warn.setToolTip(warn_tooltip)
-            item_warn.setForeground(warn_color)
-            item_warn.setFlags(item_warn.flags() & ~Qt.ItemIsEditable)
-            if cal_bg:
-                item_warn.setBackground(cal_bg)
-            self.table.setItem(row, COL_WARNINGS, item_warn)
-
-            # Col NOTES: notes manuals (doble-clic per editar)
-            note_preview, note_tooltip, note_color = self._format_notes_only_cell(seq)
-            item_notes = QTableWidgetItem(note_preview)
-            item_notes.setToolTip(note_tooltip)
-            item_notes.setForeground(note_color)
-            item_notes.setFlags(item_notes.flags() & ~Qt.ItemIsEditable)
-            if cal_bg:
-                item_notes.setBackground(cal_bg)
-            self.table.setItem(row, COL_NOTES, item_notes)
-
-        # Reactivar sorting i signals
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(COL_NAME, Qt.DescendingOrder)
-        self.table.blockSignals(False)
+                    logging.getLogger(__name__).exception(
+                        "Error renderitzant la SEQ al dashboard; es salta la fila")
+                    continue
+        finally:
+            # Reactivar sorting i signals
+            self.table.setSortingEnabled(True)
+            self.table.sortByColumn(COL_NAME, Qt.DescendingOrder)
+            self.table.blockSignals(False)
 
         # Aplicar mínims de capçalera
         self._apply_min_widths()

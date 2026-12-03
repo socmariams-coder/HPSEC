@@ -1380,32 +1380,39 @@ class AnalyzePanel(QWidget):
         sep_bg = QColor("#EAECEE")
 
         # --- Regular samples ---
+        # Cada mostra aïllada: una de dolenta NO pot avortar la resta de la
+        # taula ni el comptador (abans una excepció matava tot el que venia
+        # després + els blancs/controls + les estadístiques).
         for name in sample_names:
-            sample_data = self.samples_grouped[name]
-            row = table.rowCount()
-            table.insertRow(row)
-            self._sample_row_map[name] = row
-            self._row_sample_map[row] = name
+            try:
+                sample_data = self.samples_grouped[name]
+                row = table.rowCount()
+                table.insertRow(row)
+                self._sample_row_map[name] = row
+                self._row_sample_map[row] = name
 
-            # Classify for stats
-            _, doc_rep = resolve_doc_replica(sample_data)
-            selected = sample_data.get("selected", {}) or {}
-            dad_sel = selected.get("dad", selected.get("doc", "1"))
-            dad_rep = (sample_data.get("replicas", {}) or {}).get(dad_sel, {})
-            comparison = sample_data.get("comparison", {})
-            (sc, _, _, _, _, _) = classify_sample_status(
-                doc_rep, dad_rep, comparison, sample_data=sample_data)
-            if sc == COLOR_ERROR:
-                n_error += 1
-                self._flagged_rows.add(name)
-            elif sc == COLOR_WARNING:
-                n_warning += 1
-                self._flagged_rows.add(name)
-            else:
-                n_ok += 1
+                # Classify for stats
+                _, doc_rep = resolve_doc_replica(sample_data)
+                selected = sample_data.get("selected", {}) or {}
+                dad_sel = selected.get("dad", selected.get("doc", "1"))
+                dad_rep = (sample_data.get("replicas", {}) or {}).get(dad_sel, {})
+                comparison = sample_data.get("comparison") or {}
+                (sc, _, _, _, _, _) = classify_sample_status(
+                    doc_rep, dad_rep, comparison, sample_data=sample_data)
+                if sc == COLOR_ERROR:
+                    n_error += 1
+                    self._flagged_rows.add(name)
+                elif sc == COLOR_WARNING:
+                    n_warning += 1
+                    self._flagged_rows.add(name)
+                else:
+                    n_ok += 1
 
-            self._fill_sample_row(table, row, name, sample_data,
-                                  doc_rep, dad_rep, comparison, status_color=sc)
+                self._fill_sample_row(table, row, name, sample_data,
+                                      doc_rep, dad_rep, comparison, status_color=sc)
+            except Exception as _e:
+                logger.error("Error pintant fila de %s (saltada): %s", name, _e)
+                continue
 
         # --- Blancs separator + rows ---
         if blank_names and show_blank:
@@ -1486,7 +1493,7 @@ class AnalyzePanel(QWidget):
                 ksel = sample_data.get("selected", {}) or {}
                 kdad = (sample_data.get("replicas", {}) or {}).get(
                     ksel.get("dad", ksel.get("doc", "1")), {})
-                kcomp = sample_data.get("comparison", {})
+                kcomp = sample_data.get("comparison") or {}
                 (ksc, _, _, _, _, _) = classify_sample_status(
                     kdoc, kdad, kcomp, sample_data=sample_data)
                 if ksc in (COLOR_ERROR, COLOR_WARNING):
@@ -1498,13 +1505,17 @@ class AnalyzePanel(QWidget):
         total = n_ok + n_warning + n_error
         n_blank = len(blank_names)
         n_control = len(control_names)
+        n_khp = len(khp_names)
+        grand = total + n_blank + n_control + n_khp
 
         parts = [f"<b>{total}</b> mostres"]
         if n_blank > 0:
             parts.append(f"{n_blank} blancs")
         if n_control > 0:
             parts.append(f"{n_control} neteja")
-        counts = " \u00b7 ".join(parts)
+        if n_khp > 0:
+            parts.append(f"{n_khp} KHP")
+        counts = " \u00b7 ".join(parts) + f" &nbsp;(<b>{grand}</b> files)"
 
         status_parts = []
         status_parts.append(f"<span style='color:#27AE60'>\u2713</span>&nbsp;{n_ok}")
@@ -1586,6 +1597,12 @@ class AnalyzePanel(QWidget):
             idx = rd.get("injection_index")
             if idx is not None:
                 parts.append(f"inj {idx}")
+            # marcadors d'estat del senyal DOC (només per a 'doc')
+            if signal == "doc":
+                if bool(rd.get("timeout_composition")):
+                    parts.append("· compost")
+                if rd.get("recovered_from_uib") or rd.get("direct_estimated_from_uib"):
+                    parts.append("· des d'UIB")
             is_rec = (recommended is not None
                       and str(recommended) == str(rk))
             options.append((str(rk), " ".join(parts), is_rec))
@@ -1659,6 +1676,11 @@ class AnalyzePanel(QWidget):
         revisió a la dreta; aquí es mostra el semàfor d'estat perquè es vegi la
         qualitat d'un cop d'ull sense haver de clicar cada mostra.
         """
+        # Seguretat: mostres d'UNA sola rèplica no tenen comparació R1↔R2, així
+        # que `comparison` pot ser None (no un dict). doc_rep/dad_rep també.
+        comparison = comparison or {}
+        doc_rep = doc_rep or {}
+        dad_rep = dad_rep or {}
         selected = sample_data.get("selected", {}) or {}
         replicas_dict = sample_data.get("replicas", {}) or {}
 
@@ -2228,13 +2250,13 @@ class AnalyzePanel(QWidget):
                             ax.axvline(s_ini, color=parent_color,
                                        ls=':', lw=0.4, alpha=0.45, zorder=2)
 
-            # Timeout zones
+            # Timeout zones — gap REAL (on falten dades), no la finestra amb ±marge
             timeout_info = rd.get("timeout_info", {})
             if timeout_info.get("n_timeouts", 0) > 0:
                 for to in timeout_info.get("timeouts", []):
-                    aff_start = to.get("affected_start_min", 0)
-                    aff_end = to.get("affected_end_min", 0)
-                    ax.axvspan(aff_start, aff_end, alpha=0.12,
+                    g_start = to.get("t_start_min", to.get("affected_start_min", 0))
+                    g_end = to.get("t_end_min", to.get("affected_end_min", 0))
+                    ax.axvspan(g_start, g_end, alpha=0.18,
                                color=colors[i % len(colors)])
 
         # Draw composed signal if exists
@@ -2410,7 +2432,7 @@ class AnalyzePanel(QWidget):
             _, doc_rep = resolve_doc_replica(sample_data)
             dad_sel = (sample_data.get("selected") or {}).get("dad", "1")
             dad_rep = (sample_data.get("replicas") or {}).get(dad_sel, {})
-            comparison = sample_data.get("comparison", {})
+            comparison = sample_data.get("comparison") or {}
             self._fill_sample_row(
                 self._samples_table, row, self._review_sample,
                 sample_data, doc_rep, dad_rep, comparison)
@@ -2435,7 +2457,7 @@ class AnalyzePanel(QWidget):
             _, doc_rep = resolve_doc_replica(sample_data)
             dad_sel = (sample_data.get("selected") or {}).get("dad", "1")
             dad_rep = (sample_data.get("replicas") or {}).get(dad_sel, {})
-            comparison = sample_data.get("comparison", {})
+            comparison = sample_data.get("comparison") or {}
             self._fill_sample_row(
                 self._samples_table, row, self._review_sample,
                 sample_data, doc_rep, dad_rep, comparison)
@@ -2569,7 +2591,8 @@ class AnalyzePanel(QWidget):
                 }
                 return
 
-            selected_doc = sample_data["selected"]["doc"]
+            # (línia morta eliminada: sample_data["selected"] pot ser None i
+            #  petava després de reparar/composar; selected_doc no s'usava)
             _, selected_replica = resolve_doc_replica(sample_data)
 
             if selected_replica:

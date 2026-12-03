@@ -300,9 +300,8 @@ def draw_timeout_zones_on_ax(ax, timeout_info_r1, timeout_info_r2=None,
         for to in timeouts_list:
             t_start = to.get('t_start_min', 0)
             t_end = to.get('t_end_min', 0)
-            aff_start = to.get('affected_start_min', t_start - 0.5)
-            aff_end = to.get('affected_end_min', t_end + 1.0)
-            ax.axvspan(aff_start, aff_end, alpha=0.15, color=color, zorder=0)
+            # gap REAL (on falten dades), no la finestra afectada amb ±marge
+            ax.axvspan(t_start, t_end, alpha=0.20, color=color, zorder=0)
             ax.axvline(t_start, color=color, ls='--', lw=0.8, alpha=0.6)
             # Label (una sola per rèplica)
             key = f"{label_prefix}_{t_start:.1f}"
@@ -486,8 +485,8 @@ def classify_sample_status(doc_rep_data, dad_rep_data, comparison,
                     "Usuari ha seleccionat 'Cap' \u2014 No es quantificara ni exportara",
                     repair_color, repair_text, repair_tooltip)
         if sample_data.get("sample_valid") is False and not sample_data.get("repaired"):
-            reason = (sample_data.get("recommendation", {})
-                      .get("doc", {}).get("reason", "Ambdues repliques amb anomalies critiques"))
+            reason = ((sample_data.get("recommendation") or {})
+                      .get("doc") or {}).get("reason", "Ambdues repliques amb anomalies critiques")
             return (COLOR_ERROR, "\u2718",
                     f"Mostra no valida \u2014 {reason}\nSeleccionar 'Cap' o generar noves dades",
                     repair_color, repair_text, repair_tooltip)

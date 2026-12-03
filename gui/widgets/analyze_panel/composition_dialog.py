@@ -78,10 +78,32 @@ class TimeoutCompositionDialog(QDialog):
 
         self.r1 = replicas[self.rep_keys[0]]
         self.r2 = replicas[self.rep_keys[1]]
-        self.t1 = np.asarray(self.r1.get("t_doc", []), dtype=float)
-        self.y1 = np.asarray(self.r1.get("y_doc_net", []), dtype=float)
-        self.t2 = np.asarray(self.r2.get("t_doc", []), dtype=float)
-        self.y2 = np.asarray(self.r2.get("y_doc_net", []), dtype=float)
+
+        # Si ja hi ha una composició aplicada, partim del senyal ORIGINAL
+        # (pre_composition) per no acumular composicions en reobrir el diàleg.
+        # Robust: la clau pot existir amb valor None o malformat → fallback.
+        def _arr(v):
+            try:
+                return np.ravel(np.asarray(v, dtype=float))
+            except Exception:
+                return np.array([], dtype=float)
+        def _orig(rep):
+            y_cur = _arr(rep.get("y_doc_net"))
+            t_cur = _arr(rep.get("t_doc"))
+            y_pre = _arr(rep.get("y_doc_net_pre_composition"))
+            t_pre = _arr(rep.get("t_doc_pre_composition"))
+            # usa l'original només si és un array 1D coherent
+            if y_pre.size > 1:
+                y = y_pre
+                t = t_pre if t_pre.size == y.size else t_cur
+            else:
+                y, t = y_cur, t_cur
+            # seguretat: t i y han de quadrar; si no, torna a l'actual
+            if t.size != y.size or y.size < 2:
+                t, y = t_cur, y_cur
+            return t, y
+        self.t1, self.y1 = _orig(self.r1)
+        self.t2, self.y2 = _orig(self.r2)
         self.ti1 = self.r1.get("timeout_info", {})
         self.ti2 = self.r2.get("timeout_info", {})
 
@@ -93,7 +115,14 @@ class TimeoutCompositionDialog(QDialog):
         run_dur = 12.0 if is_bp else 70.0
         self.comp_result = check_timeout_composability(
             self.ti1, self.ti2, run_duration_min=run_dur)
-        self.segments = [s.copy() for s in self.comp_result.get("segments", [])]
+        # Segments automàtics per DIFERÈNCIA entre rèpliques (on divergeixen =
+        # on cal decidir). Fallback als segments per timeout si falla.
+        try:
+            from hpsec_core import auto_segments_by_difference
+            self.segments = auto_segments_by_difference(
+                self.t1, self.y1, self.t2, self.y2, self.ti1, self.ti2)
+        except Exception:
+            self.segments = [s.copy() for s in self.comp_result.get("segments", [])]
 
         self._composed_y = None
         self._composed_t = None
@@ -136,18 +165,11 @@ class TimeoutCompositionDialog(QDialog):
 
         top_row.addWidget(QLabel("<span style='color:#ccc'>|</span>"))
 
-        # Method
-        top_row.addWidget(QLabel("<b style='font-size:10px'>Metode:</b>"))
-        from hpsec_core import COMPOSE_METHODS, COMPOSE_METHOD_DEFAULT
-        self._method_combo = QComboBox()
-        self._method_combo.setStyleSheet("font-size: 10px; padding: 1px 4px;")
-        self._method_combo.setMaximumWidth(200)
-        for key, label in COMPOSE_METHODS.items():
-            self._method_combo.addItem(label, key)
-            if key == COMPOSE_METHOD_DEFAULT:
-                self._method_combo.setCurrentIndex(self._method_combo.count() - 1)
-        self._method_combo.currentIndexChanged.connect(self._update_preview)
-        top_row.addWidget(self._method_combo)
+        # Mètode fix: els segments manen sempre, amb unió suau als límits.
+        # (S'ha tret el selector de mètodes per simplificar.)
+        top_row.addWidget(QLabel(
+            "<span style='font-size:10px;color:#888'>Resultat = segments, "
+            "unió suau</span>"))
 
         # Status + name
         comp = self.comp_result
@@ -293,7 +315,8 @@ class TimeoutCompositionDialog(QDialog):
             # Segment card
             card = QFrame()
             src = seg.get("source", seg.get("chosen", "1"))
-            card_color = _SRC_COLORS.get(src, '#ccc')
+            # Trams on R1 i R2 divergeixen = vermell (cal decidir).
+            card_color = '#c0392b' if seg.get('diverge') else _SRC_COLORS.get(src, '#ccc')
             card.setStyleSheet(
                 f"QFrame {{ background: white; border: 2px solid {card_color}; "
                 f"border-radius: 4px; }}")
@@ -304,7 +327,7 @@ class TimeoutCompositionDialog(QDialog):
             # Row 1: segment number + source combo
             top_row = QHBoxLayout()
             top_row.setSpacing(4)
-            num_lbl = QLabel(f"<b>#{i+1}</b>")
+            num_lbl = QLabel(f"<b>#{i+1}</b>" + (" ⚠" if seg.get('diverge') else ""))
             num_lbl.setStyleSheet("border: none; font-size: 10px; color: #666;")
             top_row.addWidget(num_lbl)
 
@@ -314,7 +337,7 @@ class TimeoutCompositionDialog(QDialog):
                 "padding: 2px 4px; font-size: 11px; font-weight: bold; }")
             combo.addItem(f"R{r1k}", "1")
             combo.addItem(f"R{r2k}", "2")
-            combo.addItem("Interp", "interp")
+            combo.addItem("Mitjana", "interp")
             # Set current
             if src == "1":
                 combo.setCurrentIndex(0)
@@ -392,7 +415,8 @@ class TimeoutCompositionDialog(QDialog):
         # Update card border color
         card = combo.parentWidget()
         if card:
-            color = _SRC_COLORS.get(new_src, '#ccc')
+            seg = self.segments[seg_idx]
+            color = '#c0392b' if seg.get('diverge') else _SRC_COLORS.get(new_src, '#ccc')
             card.setStyleSheet(
                 f"QFrame {{ background: white; border: 2px solid {color}; "
                 f"border-radius: 4px; }}")
@@ -425,11 +449,9 @@ class TimeoutCompositionDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _reset_segments(self):
-        from hpsec_core import check_timeout_composability
-        run_dur = 12.0 if self.is_bp else 70.0
-        comp = check_timeout_composability(
-            self.ti1, self.ti2, run_duration_min=run_dur)
-        self.segments = [s.copy() for s in comp.get("segments", [])]
+        from hpsec_core import auto_segments_by_difference
+        self.segments = auto_segments_by_difference(
+            self.t1, self.y1, self.t2, self.y2, self.ti1, self.ti2)
         self._rebuild_segment_widgets()
         self._update_preview()
 
@@ -487,51 +509,37 @@ class TimeoutCompositionDialog(QDialog):
                 eff_segments.append(seg)
 
         # Get selected method
-        method = "nearest"
+        method = "cosine"
         if hasattr(self, '_method_combo'):
-            method = self._method_combo.currentData() or "nearest"
+            method = self._method_combo.currentData() or "cosine"
+        if hasattr(self, '_method_warn'):
+            self._method_warn.setText(
+                "⚠ ignora els segments de dalt" if method == "nearest" else "")
 
-        t_out, y_out, meta = compose_replicas(
-            self.t1, self.y1, self.t2, self.y2, eff_segments,
-            method=method,
-            timeout_info_1=self.ti1, timeout_info_2=self.ti2)
+        try:
+            t_out, y_out, meta = compose_replicas(
+                self.t1, self.y1, self.t2, self.y2, eff_segments,
+                method=method,
+                timeout_info_1=self.ti1, timeout_info_2=self.ti2)
+        except Exception as e:
+            logger.error("compose_replicas ha fallat — preview NO actualitzat: %s",
+                         e, exc_info=True)
+            return
 
-        # Apply interpolation for "interp" segments
-        # Use the ORIGINAL segment sources (not compose output) for boundary values
-        for si, seg in enumerate(self.segments):
-            if seg.get("source") != "interp":
-                continue
-            t_s, t_e = seg["t_start"], seg["t_end"]
-            mask = (t_out >= t_s) & (t_out <= t_e)
-            if not np.any(mask):
-                continue
-            idx = np.where(mask)[0]
-            if len(idx) < 2:
-                continue
-
-            # Get boundary values from adjacent segments' ORIGINAL sources
-            # Left boundary: last point of previous segment
-            if si > 0:
-                prev_src = self.segments[si - 1].get("source", "1")
-                src_left = self.y1 if prev_src == "1" else (
-                    np.interp(self.t1, self.t2, self.y2) if len(self.t1) != len(self.t2)
-                    or not np.allclose(self.t1, self.t2, atol=0.001) else self.y2)
-                y_start = float(src_left[max(0, idx[0] - 1)])
-            else:
-                y_start = float(y_out[max(0, idx[0] - 1)])
-
-            # Right boundary: first point of next segment
-            if si < len(self.segments) - 1:
-                next_src = self.segments[si + 1].get("source", "1")
-                src_right = self.y1 if next_src == "1" else (
-                    np.interp(self.t1, self.t2, self.y2) if len(self.t1) != len(self.t2)
-                    or not np.allclose(self.t1, self.t2, atol=0.001) else self.y2)
-                y_end = float(src_right[min(len(src_right) - 1, idx[-1] + 1)])
-            else:
-                y_end = float(y_out[min(len(y_out) - 1, idx[-1] + 1)])
-
-            # Linear interpolation strictly within the segment
-            y_out[idx] = np.linspace(y_start, y_end, len(idx))
+        # Segments "Mitjana": mitjana punt a punt de les dues rèpliques.
+        # (Abans era una recta entre límits que no s'assemblava a cap rèplica;
+        # la mitjana preserva la forma i s'assembla a totes dues.)
+        if any(seg.get("source") == "interp" for seg in self.segments):
+            # interpolar les dues rèpliques sobre la graella de sortida (t_out
+            # pot ser la unió de t1 i t2, més densa que cadascuna).
+            y1_on = np.interp(t_out, self.t1, self.y1)
+            y2_on = np.interp(t_out, self.t2, self.y2)
+            for seg in self.segments:
+                if seg.get("source") != "interp":
+                    continue
+                mask = (t_out >= seg["t_start"]) & (t_out <= seg["t_end"])
+                if np.any(mask):
+                    y_out[mask] = 0.5 * (y1_on[mask] + y2_on[mask])
 
         self._composed_y = y_out
         self._composed_t = t_out
@@ -554,22 +562,39 @@ class TimeoutCompositionDialog(QDialog):
         x_max = 12 if self.is_bp else 70
         r1k, r2k = self.rep_keys
 
-        # --- Segment background fills ---
+        # --- Fons de cada segment: tint segons la font (interp = ratllat gris) ---
         for seg in self.segments:
             src = seg.get("source", seg.get("chosen", "1"))
-            color = _SRC_COLORS.get(src, '#ccc')
-            ax.axvspan(seg["t_start"], seg["t_end"],
-                       alpha=0.08, color=color, zorder=0)
+            if src == "interp":
+                ax.axvspan(seg["t_start"], seg["t_end"], color='#9aa3b2',
+                           alpha=0.14, hatch='////', edgecolor='#9aa3b2',
+                           lw=0, zorder=0)
+            else:
+                ax.axvspan(seg["t_start"], seg["t_end"], alpha=0.10,
+                           color=_SRC_COLORS.get(src, '#ccc'), zorder=0)
+            # Marca vermella a dalt on R1 i R2 divergeixen (= cal decidir)
+            if seg.get("diverge"):
+                ax.axvspan(seg["t_start"], seg["t_end"], ymin=0.955, ymax=1.0,
+                           color='#c0392b', alpha=0.55, zorder=7)
 
-        # --- R1 and R2 prominent ---
-        ax.plot(self.t1, self.y1, color=_SRC_COLORS["1"], lw=1.2, alpha=0.8,
+        # --- R1 i R2: fonts, fines, per comparar sota el resultat ---
+        ax.plot(self.t1, self.y1, color=_SRC_COLORS["1"], lw=1.0, alpha=0.45,
                 label=f'R{r1k}', zorder=3)
-        ax.plot(self.t2, self.y2, color=_SRC_COLORS["2"], lw=1.2, alpha=0.8,
+        ax.plot(self.t2, self.y2, color=_SRC_COLORS["2"], lw=1.0, alpha=0.45,
                 label=f'R{r2k}', zorder=3)
 
-        # --- Composed line (thin dashed) ---
-        ax.plot(t_out, y_out, color=_COMPOSED_COLOR, lw=1.2, ls='--',
-                alpha=0.8, label='Compost', zorder=4)
+        # --- RESULTAT: línia gruixuda, COLOR = font del tram (veus el canvi) ---
+        import matplotlib.patheffects as _pe
+        halo = [_pe.Stroke(linewidth=4.2, foreground='white', alpha=0.85),
+                _pe.Normal()]
+        for seg in self.segments:
+            m = (t_out >= seg["t_start"]) & (t_out <= seg["t_end"])
+            if not np.any(m):
+                continue
+            col = _SRC_COLORS.get(seg.get("source", "1"), _COMPOSED_COLOR)
+            ax.plot(t_out[m], y_out[m], color=col, lw=2.8,
+                    solid_capstyle='round', zorder=6, path_effects=halo)
+        ax.plot([], [], color='#333', lw=2.8, label='Resultat (gruixut)')
 
         # --- Timeout markers on x-axis ---
         self._draw_timeout_markers(ax)
@@ -585,7 +610,7 @@ class TimeoutCompositionDialog(QDialog):
             t_mid = (seg["t_start"] + seg["t_end"]) / 2
             src = seg.get("source", seg.get("chosen", "1"))
             if src == "interp":
-                src_label = "Interp"
+                src_label = "Mitjana"
             else:
                 src_idx = int(src) - 1 if src in ("1", "2") else 0
                 src_label = f"R{self.rep_keys[src_idx]}"
@@ -615,9 +640,10 @@ class TimeoutCompositionDialog(QDialog):
         self._has_drawn_once = True
 
         ax.set_xlabel("Temps (min)", fontsize=9)
-        ax.set_ylabel("DOC (ppb)", fontsize=9)
+        ax.set_ylabel("DOC (a.u.)", fontsize=9)
         ax.tick_params(labelsize=8)
         ax.grid(True, alpha=0.12, lw=0.3)
+        ax.legend(fontsize=8, loc='upper right', framealpha=0.9, ncol=3)
 
         try:
             self._fig.tight_layout(pad=0.8)
@@ -635,19 +661,16 @@ class TimeoutCompositionDialog(QDialog):
                              to.get('t_start_min', 0) - 0.5)
                 t_e = to.get('affected_end_min',
                              to.get('t_end_min', 0) + 1.0)
-                t_mid = (t_s + t_e) / 2
-                ax.annotate('', xy=(t_s, 0), xycoords=('data', 'axes fraction'),
-                            xytext=(t_e, 0), textcoords=('data', 'axes fraction'),
-                            arrowprops=dict(arrowstyle='|-|,widthA=0.4,widthB=0.4',
-                                            color=color, lw=1.5))
-                ax.plot(t_mid, 0, marker='^', color=color, markersize=7,
+                # subratllat gruixut JUST sobre l'eix x (ancorat al temps del tram)
+                ax.plot([t_s, t_e], [0, 0], color=color, lw=5,
+                        solid_capstyle='butt',
                         transform=ax.get_xaxis_transform(), clip_on=False,
                         zorder=15)
-                ax.annotate(f'TO {label}', xy=(t_mid, 0),
+                ax.annotate(f'TO {label}', xy=((t_s + t_e) / 2, 0),
                             xycoords=('data', 'axes fraction'),
-                            xytext=(0, -14), textcoords='offset points',
-                            fontsize=7, color=color, ha='center', va='top',
-                            fontweight='bold', clip_on=False)
+                            xytext=(0, 4), textcoords='offset points',
+                            fontsize=7, color=color, ha='center', va='bottom',
+                            fontweight='bold', clip_on=False, zorder=16)
 
         _draw_to(self.ti1, _TIMEOUT_COLORS["r1"], f'R{self.rep_keys[0]}')
         _draw_to(self.ti2, _TIMEOUT_COLORS["r2"], f'R{self.rep_keys[1]}')
@@ -819,13 +842,25 @@ class TimeoutCompositionDialog(QDialog):
             sel_rep = self.sample_data["replicas"][self.rep_keys[0]]
             sel_key = self.rep_keys[0]
 
+        # Backup de l'ORIGINAL només el primer cop (si re-apliquem, NO el
+        # sobreescrivim amb el senyal ja compost → evita acumular composicions).
         y_current = sel_rep.get("y_doc_net")
-        if y_current is not None:
-            sel_rep["y_doc_net_pre_composition"] = (
-                np.asarray(y_current).copy()
-            )
+        if y_current is not None and "y_doc_net_pre_composition" not in sel_rep:
+            sel_rep["y_doc_net_pre_composition"] = np.asarray(y_current).copy()
 
-        sel_rep["y_doc_net"] = self._composed_y.copy()
+        # IMPORTANT: NO canviem la llargada de t_doc. La rèplica té altres arrays
+        # alineats amb t_doc (y_doc_uib_net, y_doc_direct_net); si t_doc canviés
+        # de mida, quedarien descuadrats i trencaria l'export/informe. El compost
+        # es calcula en graella unió per al dibuix, però es GUARDA remostrejat
+        # sobre la graella ORIGINAL de t_doc (mida intacta).
+        orig_t = np.asarray(sel_rep.get("t_doc", []), dtype=float)
+        ct = np.asarray(self._composed_t, dtype=float) if self._composed_t is not None else None
+        cy = np.asarray(self._composed_y, dtype=float)
+        if ct is not None and ct.size == cy.size and orig_t.size > 1:
+            y_store = np.interp(orig_t, ct, cy)
+        else:
+            y_store = cy
+        sel_rep["y_doc_net"] = y_store
         sel_rep["timeout_composition"] = {
             "segments": self.segments,
             "source_replicas": list(self.rep_keys),
@@ -835,14 +870,36 @@ class TimeoutCompositionDialog(QDialog):
 
         try:
             from hpsec_analyze import calcular_fraccions_temps
-            new_areas = calcular_fraccions_temps(
-                np.asarray(sel_rep.get("t_doc", []), dtype=float),
-                self._composed_y
-            )
+            new_areas = calcular_fraccions_temps(orig_t, y_store)
             if new_areas:
                 sel_rep["areas"] = new_areas
         except Exception as e:
             logger.warning(f"Error recalculant àrees: {e}")
+
+        # Revaloració de validesa: la composició REPARA el timeout del pic de la
+        # rèplica composta. Marquem les seves anomalies invalidants com a
+        # reparades i, si la rèplica seleccionada queda neta, la mostra passa a
+        # VÀLIDA (quantificable). És l'opció 1 demanada: revalorar en reparar.
+        try:
+            from hpsec_warnings import ANOMALY_CATALOG
+            def _inval(a):
+                return (isinstance(a, dict)
+                        and ANOMALY_CATALOG.get(a.get("code", ""), {}).get("invalidates"))
+            for a in (sel_rep.get("anomalies") or []):
+                if _inval(a):
+                    a["repaired"] = True
+            sel_rep["timeout_in_peak"] = False
+            sel_ok = not any(
+                _inval(a) and not (a.get("repaired") or a.get("dismissed"))
+                for a in (sel_rep.get("anomalies") or []))
+            if sel_ok:
+                self.sample_data["sample_valid"] = True
+                rec = self.sample_data.get("recommendation") or {}
+                if rec.get("doc"):
+                    rec["doc"]["valid"] = True
+            self.sample_data["repaired"] = True
+        except Exception as e:
+            logger.warning(f"Error revalorant validesa post-composició: {e}")
 
         logger.info(f"Composició aplicada a {self.sample_name} R{sel_key}")
 
