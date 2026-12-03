@@ -252,7 +252,7 @@ class HistoryPanel(QWidget):
 
         self.content_tabs.addTab(fwhm_widget, "📉 FWHM")
 
-        # === TAB 7: Gràfic UIB Ratio (Àrea Direct / Àrea UIB) ===
+        # === TAB 7: Equivalència D/U (règim) — ràtio Àrea Direct / Àrea UIB ===
         uib_widget = QWidget()
         uib_layout = QVBoxLayout(uib_widget)
         uib_layout.setContentsMargins(0, 8, 0, 0)
@@ -261,7 +261,7 @@ class HistoryPanel(QWidget):
         self.uib_canvas = FigureCanvas(self.uib_figure)
         uib_layout.addWidget(self.uib_canvas)
 
-        self.content_tabs.addTab(uib_widget, "🔬 UIB Ratio")
+        self.content_tabs.addTab(uib_widget, "🔬 Equivalència D/U (règim)")
 
         # === TAB 8: Levey-Jennings (QC) ===
         lj_widget = QWidget()
