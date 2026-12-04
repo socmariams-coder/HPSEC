@@ -101,3 +101,36 @@ Suite completa → **99/99 OK**.
 - `test_291_doc_direct_recovered` i `test_303_analyze_ok` criden `import_sequence` sobre dades
   reals i per tant **reescriuen el 4-TOC_CALC dels seus MasterFiles** cada cop que corre la
   suite. Un test no hauria de modificar dades; no tocat.
+
+---
+
+## 2026-12-04 14:47 — COLUMN: BLOCKER «delay implausible» si |shift DOC−254| > 3 min (punt 3)
+
+**Tasca:** la Suite va veure un desfàs de −17,9 min en columna i va oferir «Corregir delay»;
+acceptar-lo va escriure `Net delay (Suite)=25.7059` al MasterFile i va desplaçar el DOC.
+
+**Fitxers modificats:**
+- `hpsec_warnings.py` — codi nou `CAL_DELAY_IMPLAUSIBLE` (severity BLOCKER) al catàleg.
+- `hpsec_calibrate.py` — `COLUMN_DELAY_PLAUSIBLE_MAX_MIN = 3.0`, `is_delay_implausible`,
+  `delay_implausible_anomaly`; `_generate_calibration_warnings` afegeix el BLOCKER quan
+  mode COLUMN i |`shift_direct`| > 3 (arriba als `warnings_structured` → barra d'avisos).
+- `gui/widgets/calibrate_panel/panel.py` — `_update_delay_diagnostic`: en COLUMN implausible,
+  missatge vermell «BLOCKER — Delay implausible…» i **sense botó** «Corregir delay»;
+  `_delay_apply_and_reimport`: refusa (defensa) si el shift és implausible.
+- `test_robustesa_audit.py` — `test_delay_implausible_column`.
+
+**Què i per què:** en columna el DOC i el 254 nm del KHP no poden estar separats >3 min; un
+valor així és un error d'import/MasterFile i corregir-lo com a delay porta l'error a les dades.
+BP no s'hi veu afectat (allà el shift és el delay sencer).
+
+**Tests:** el test reprodueix l'estat erroni real (ERRONI de la 309, llegit sense escriure:
+shift −18,75) → BLOCKER; 309 correcta (−0,82 / −2,27) → cap; BP amb −18,75 → cap; frontera
+3,0/3,01; la GUI consulta el gate als dos punts. Sense l'arreglo el test falla (ImportError de
+`is_delay_implausible`); amb l'arreglo 7/7. Suite completa → **106/106 OK**.
+
+**Pendent/dubtós:**
+- `CAL_DELAY_IMPLAUSIBLE` NO s'ha afegit a `HARD_BLOCK_CODES` (canviaria el botó Següent, no
+  demanat): és un blocker superable amb nota obligatòria. Decidir si ha de ser dur.
+- La part GUI es comprova per inspecció del codi (no amb el panell instanciat).
+- Llindar 3 min: la 309 correcta dona −2,27 sobre `direct.t` (origen a l'inici de finestra,
+  veure 14:41); el marge fins a 3 és petit si aquest origen canvia.

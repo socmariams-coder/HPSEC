@@ -4548,6 +4548,34 @@ def mark_calibration_as_outlier(seq_path, seq_name, mode="COLUMN", is_outlier=Tr
 # GENERACIÓ D'AVISOS ESTRUCTURATS PER CALIBRACIÓ
 # =============================================================================
 
+COLUMN_DELAY_PLAUSIBLE_MAX_MIN = 3.0   # |shift DOC−254| màxim físic en columna (min)
+
+
+def is_delay_implausible(method, shift_min) -> bool:
+    """True si el shift DOC↔254 del KHP és físicament implausible.
+    Només COLUMN (en BP el shift és el delay sencer i pot ser gran)."""
+    if shift_min is None or str(method or "").upper() != "COLUMN":
+        return False
+    try:
+        return abs(float(shift_min)) > COLUMN_DELAY_PLAUSIBLE_MAX_MIN
+    except (TypeError, ValueError):
+        return False
+
+
+def delay_implausible_anomaly(method, shift_min):
+    """Anomalia BLOCKER CAL_DELAY_IMPLAUSIBLE o None."""
+    if not is_delay_implausible(method, shift_min):
+        return None
+    anom = create_anomaly("CAL_DELAY_IMPLAUSIBLE",
+                          details={"shift_min": float(shift_min),
+                                   "max_min": COLUMN_DELAY_PLAUSIBLE_MAX_MIN})
+    anom["message"] = (
+        f"Delay implausible: desfàs DOC↔254 del KHP = {float(shift_min):+.2f} min "
+        f"(> {COLUMN_DELAY_PLAUSIBLE_MAX_MIN:.0f} min en columna). Error d'import o de "
+        f"MasterFile; no es pot corregir com a delay.")
+    return anom
+
+
 def _generate_calibration_warnings(result: dict, method: str = "COLUMN") -> list:
     """
     Genera avisos estructurats a partir del resultat de calibració.
@@ -4611,6 +4639,13 @@ def _generate_calibration_warnings(result: dict, method: str = "COLUMN") -> list
                     f"(RSD={rsd:.1f}%, llindar=10%)"
                 )
                 warnings.append(anom)
+
+    # 2b. Plausibilitat física del delay (COLUMN): el DOC i el 254 nm del KHP no
+    #     poden estar a >3 min. Un desfàs així és un error d'import/MasterFile,
+    #     no un delay a "corregir".
+    implausible = delay_implausible_anomaly(method, result.get("shift_direct"))
+    if implausible is not None:
+        warnings.append(implausible)
 
     # 3. Sense KHP local — shift no verificable
     if result.get("khp_source") == "SENSE_KHP":

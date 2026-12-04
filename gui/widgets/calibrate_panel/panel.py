@@ -2955,11 +2955,22 @@ class CalibratePanel(QWidget):
                         f"Les injeccions sense DAD poden quedar mal alineades.")
                 show_btn = True
         else:
+            from hpsec_calibrate import is_delay_implausible, COLUMN_DELAY_PLAUSIBLE_MAX_MIN
             self._delay_new_value = current_delay - shift_min
-            color, bg, icon = "#E67E22", "#FEF9E7", "⚠"
-            text = (f"{icon} Shift KHP gran per COLUMN ({shift_sec:.1f}s). "
-                    "Normalment no afecta l'analisi pero pot indicar un problema.")
-            show_btn = shift_abs > 2.0
+            if is_delay_implausible(method, shift_min):
+                # BLOCKER: un desfàs així en columna és un error d'import/MasterFile.
+                # Mai oferir "Corregir delay" (portaria l'error a les dades).
+                color, bg, icon = "#E74C3C", "#FDEDEC", "✘"
+                text = (f"{icon} BLOCKER — Delay implausible: desfàs DOC↔254 del KHP "
+                        f"{shift_min:+.2f} min (> {COLUMN_DELAY_PLAUSIBLE_MAX_MIN:.0f} min "
+                        "en columna). És un error d'import o del MasterFile, no un delay "
+                        "a corregir. Revisa les finestres TOC i el 0-INFO.")
+                show_btn = False
+            else:
+                color, bg, icon = "#E67E22", "#FEF9E7", "⚠"
+                text = (f"{icon} Shift KHP gran per COLUMN ({shift_sec:.1f}s). "
+                        "Normalment no afecta l'analisi pero pot indicar un problema.")
+                show_btn = shift_abs > 2.0
 
         self.delay_quality_frame.setStyleSheet(
             f"QFrame {{ background-color: {bg}; border: 1px solid {color}; "
@@ -2995,6 +3006,12 @@ class CalibratePanel(QWidget):
 
         if mf_path is None:
             QMessageBox.warning(self, "Error", "No s'ha trobat el MasterFile.")
+            return
+
+        # Defensa: mai escriure al MasterFile un delay derivat d'un desfàs implausible.
+        from hpsec_calibrate import is_delay_implausible
+        if not getattr(self, '_delay_is_bp', False) and is_delay_implausible("COLUMN", shift):
+            logger.warning("Corregir delay refusat: shift implausible %.2f min (COLUMN)", shift)
             return
 
         reply = QMessageBox.question(

@@ -174,6 +174,16 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Revisar rèplica marcada",
     },
+    "CAL_DELAY_IMPLAUSIBLE": {
+        "severity": WarningLevel.BLOCKER,
+        "label": "Delay implausible",
+        "icon": "!",
+        "description": "Desfàs DOC↔254 nm del KHP físicament implausible en columna",
+        "stage": "calibrate",
+        "repairable": False,
+        "invalidates": False,
+        "action": "No corregir el delay: revisar import/MasterFile (finestres TOC, 0-INFO)",
+    },
 
     # === Avisos d'anàlisi (nivell seqüència) ===
     "ANA_NO_CALIBRATION": {

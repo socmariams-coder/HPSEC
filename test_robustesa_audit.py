@@ -659,6 +659,54 @@ def test_ref_309_column_khp():
         check("309 ERRONI detectat pel test de referència", len(fe) > 0)
 
 
+def test_delay_implausible_column():
+    """COLUMN: |shift DOC−254| > 3 min → BLOCKER CAL_DELAY_IMPLAUSIBLE i la GUI
+    no ofereix 'Corregir delay'. Reprodueix l'estat erroni real de la 309
+    (MasterFile ERRONI: pic DOC 40,68 vs 254 a 21,93)."""
+    import inspect
+    import textwrap
+    from hpsec_calibrate import (is_delay_implausible, _generate_calibration_warnings)
+    from hpsec_warnings import ANOMALY_CATALOG
+    print("\n[delay implausible] COLUMN |shift| > 3 min")
+
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    err = os.path.join(seq, "309_SEQ_MasterFile_ERRONI.xlsx")
+    e3d = os.path.join(seq, "Export3d")
+    if os.path.isfile(err) and os.path.isdir(e3d):
+        v = _ref_309_values(err, e3d)
+        shift_err = v["t_254"] - v["t_doc"]   # signe del shift KHP (DOC respecte 254)
+        print(f"   estat erroni 309: shift = {shift_err:+.2f} min")
+    else:
+        shift_err = -17.93   # valor que la Suite va mostrar el 04/12
+        print("   (ERRONI no disponible: valor registrat -17,93)")
+
+    def codes(shift, method):
+        res = {"success": True, "shift_direct": shift,
+               "calibrations_direct": [], "calibrations_uib": []}
+        return [w.get("code") for w in _generate_calibration_warnings(res, method)]
+
+    check("catàleg: CAL_DELAY_IMPLAUSIBLE és blocker",
+          str(ANOMALY_CATALOG["CAL_DELAY_IMPLAUSIBLE"]["severity"]).lower().endswith("blocker"))
+    check("estat erroni 309 (COLUMN) -> BLOCKER",
+          "CAL_DELAY_IMPLAUSIBLE" in codes(shift_err, "COLUMN"))
+    check("309 correcte (+0,82 / -2,27) -> cap blocker",
+          "CAL_DELAY_IMPLAUSIBLE" not in codes(-0.82, "COLUMN")
+          and "CAL_DELAY_IMPLAUSIBLE" not in codes(-2.27, "COLUMN"))
+    check("BP amb shift gran -> no aplica (és el delay sencer)",
+          "CAL_DELAY_IMPLAUSIBLE" not in codes(shift_err, "BP"))
+    check("frontera: 3,0 no, 3,01 sí",
+          not is_delay_implausible("COLUMN", 3.0) and is_delay_implausible("COLUMN", -3.01))
+
+    # GUI: el diagnòstic de delay i l'aplicació consulten el gate
+    from gui.widgets.calibrate_panel.panel import CalibratePanel
+    src_diag = textwrap.dedent(inspect.getsource(CalibratePanel._update_delay_diagnostic))
+    src_apply = textwrap.dedent(inspect.getsource(CalibratePanel._delay_apply_and_reimport))
+    check("GUI: diagnòstic amaga 'Corregir delay' si implausible",
+          "is_delay_implausible" in src_diag and "show_btn = False" in src_diag)
+    check("GUI: aplicar refusa un shift implausible",
+          "is_delay_implausible" in src_apply)
+
+
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     for t in (test_atomic_write_and_cache_poisoning,
@@ -681,7 +729,8 @@ if __name__ == "__main__":
               test_wizard_reset_plan,
               test_revisat_confirmacio_explicita,
               test_reclassify_i_signal_cal,
-              test_ref_309_column_khp):
+              test_ref_309_column_khp,
+              test_delay_implausible_column):
         try:
             t()
         except Exception as e:
