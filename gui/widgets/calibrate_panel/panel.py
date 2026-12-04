@@ -2559,6 +2559,7 @@ class CalibratePanel(QWidget):
             'per_injection': inj_list,
             'toc_timeouts': align.get('toc_timeouts', []),
             'delay_blocks': delay_blocks,
+            'delay_sequence': align.get('delay_sequence', align.get('delay_median')),
             'cadence': align.get('cadence', 11.0),
             'mf_path': mf_path,
             'n_matched': n_matched,
@@ -2644,49 +2645,23 @@ class CalibratePanel(QWidget):
         self._toc_align_figure.clear()
         ax = self._toc_align_figure.add_subplot(111)
 
-        # --- TOC per blocs: cada segment desplaçat pel delay del seu bloc ---
-        if len(t_toc) > 0 and delay_blocks:
-            # Construir llista de segments TOC amb el delay del bloc
-            to_times = sorted([to['t_min'] for to in toc_timeouts])
-            # Blocs: definits per timeouts
-            seg_edges = [0.0] + to_times + [t_toc[-1] + 1]
-            block_idx = 0
-
-            for s in range(len(seg_edges) - 1):
-                seg_start = seg_edges[s]
-                seg_end = seg_edges[s + 1]
-
-                # Trobar el delay_block per aquest segment
-                block_delay = self._bp_delay_current or 0  # fallback
-                for db in delay_blocks:
-                    db_start = db['t_start']
-                    db_end = db['t_end'] if db['t_end'] is not None else 1e9
-                    # Si el segment cau dins aquest bloc
-                    seg_mid = (seg_start + seg_end) / 2
-                    if db_start <= seg_mid < db_end:
-                        block_delay = db['delay_median']
-                        break
-
-                total_shift = block_delay + global_offset
-                mask = (t_toc >= seg_start) & (t_toc < seg_end)
-                if not mask.any():
-                    continue
-                t_shifted = t_toc[mask] - total_shift
-                y_seg = y_toc[mask]
-
-                # Filtrar per finestra visible
-                vis = (t_shifted >= win_start) & (t_shifted <= win_end)
-                if vis.any():
-                    ax.plot(t_shifted[vis], y_seg[vis], 'b-', lw=0.5, alpha=0.7)
-
-            ax.set_ylabel('DOC (ppb)', color=_SIG['DOC'])
-        elif len(t_toc) > 0:
-            # Fallback: delay global únic
-            delay = self._bp_delay_current or 0
-            t_shifted = t_toc - delay
-            mask = (t_shifted >= win_start) & (t_shifted <= win_end)
-            if mask.any():
-                ax.plot(t_shifted[mask], y_toc[mask], 'b-', lw=0.5, alpha=0.7)
+        # --- TOC: TOT desplaçat (delay del bloc si n'hi ha de mesurat, si no el
+        #     de la seqüència; mai 0) + offset del slider. Font única: doc_display_shift.
+        from hpsec_import import doc_display_shift
+        _al = {'toc_continuous': {'t': t_toc}, 'toc_timeouts': toc_timeouts,
+               'delay_blocks': delay_blocks, 'delay_sequence': cache.get('delay_sequence')}
+        toc_shift = doc_display_shift(_al, global_offset) if len(t_toc) else np.array([])
+        if len(t_toc) > 0:
+            t_shifted = np.asarray(t_toc, float) - toc_shift
+            y_plot = np.asarray(y_toc, float).copy()
+            # Tall on canvia el desplaçament (frontera de bloc): no unir amb línia
+            brk = np.where(np.diff(toc_shift) != 0)[0] + 1
+            if len(brk):
+                t_shifted = np.insert(t_shifted, brk, np.nan)
+                y_plot = np.insert(y_plot, brk, np.nan)
+            vis = ~np.isfinite(t_shifted) | ((t_shifted >= win_start) & (t_shifted <= win_end))
+            if vis.any():
+                ax.plot(t_shifted[vis], y_plot[vis], 'b-', lw=0.5, alpha=0.7)
             ax.set_ylabel('DOC (ppb)', color=_SIG['DOC'])
 
         # DAD fix (eix HPLC)
@@ -2716,15 +2691,11 @@ class CalibratePanel(QWidget):
 
         # Timeouts: línies verticals vermelles (al temps HPLC equivalent)
         for i_to, to in enumerate(toc_timeouts):
-            # El timeout passa a t_toc = to['t_min']. Quin bloc?
-            block_delay = self._bp_delay_current or 0
-            for db in delay_blocks:
-                db_start = db['t_start']
-                db_end = db['t_end'] if db['t_end'] is not None else 1e9
-                if db_start <= to['t_min'] < db_end:
-                    block_delay = db['delay_median']
-                    break
-            t_to_hplc = to['t_min'] - block_delay - global_offset
+            # Mateix desplaçament que el TOC en aquell punt (doc_display_shift)
+            if len(t_toc) == 0:
+                continue
+            k = int(np.clip(np.searchsorted(t_toc, to['t_min']), 0, len(t_toc) - 1))
+            t_to_hplc = to['t_min'] - toc_shift[k]
             if win_start <= t_to_hplc <= win_end:
                 ax.axvline(t_to_hplc, color='#E74C3C', ls='--', lw=0.8,
                            alpha=0.5, zorder=5)
@@ -2780,7 +2751,8 @@ class CalibratePanel(QWidget):
         else:
             d_range = "?"
         ax.set_title(
-            f'Blau=DOC (alineat per bloc) | Verd=DAD 254 | Morat=UIB (inline) | '
+            f'Blau=DOC (desplaçat: delay seq. {(cache.get("delay_sequence") or 0):.1f} min, '
+            f'o del bloc si mesurat) | Verd=DAD 254 | Morat=UIB (inline) | '
             f'{n_blocks} blocs, delay {d_range} min',
             fontsize=8)
         ax.spines['top'].set_visible(False)

@@ -302,3 +302,49 @@ Sense l'arreglo falla (mètode inexistent). Suite completa → OK. Tests de refe
 - No hi ha cap guarda que impedeixi registrar al KHP_History una entrada amb mode diferent del de
   la SEQ o amb delay implausible (el BLOCKER de les 14:47 actua a Verificar, no al registre).
 - Construir el continu en carregar triga uns segons (fil de la GUI).
+
+---
+
+## 2026-12-04 16:05 — Continu de Verificar: emparellament exacte, buits, DAD1A i DOC desplaçat sencer
+
+**Tasca (revisió externa sobre la 309):** al continu de Verificar el DAD de `MQ_1.CSV` sortia
+també a la injecció 5 (MQ1); la UIB de la PARADA (`MQ1_2`) sortia a la injecció 2 (MQ rèp. 2);
+línies rectes unien trams sense dades; les injeccions 2 i 6 no tenien DAD (tenen `DAD1A`); el
+DOC només es desplaçava als blocs amb KHP (fora, sense desplaçar: MQ_2 a 120 en lloc de 76,
+PARADA a 427 en lloc de 382).
+
+**Causa:** `build_bp_continuous_dad254` emparellava per «el nom està contingut» (`nk in
+fb_alnum`): «mq» ⊂ «mq11dad1a»… El dibuix usava `_bp_delay_current` (= 0) com a reserva per als
+trams sense delay de bloc.
+
+**Fitxers modificats:**
+- `hpsec_import.py`
+  - Helpers nous: `_CONT_FILE_RE`, `_cont_norm`, `_index_continuous_files`, `_read_tab_signal`,
+    `_read_export3d_254`, `_join_segments_with_gaps`, `doc_display_shift`.
+  - `build_bp_continuous_dad254`: emparellament EXACTE (nom sencer normalitzat == nom del fitxer
+    i rèplica = ordre d'aparició del nom; és la numeració dels fitxers Agilent — la PARADA té
+    Inj#=1 però és `MQ1_2`); un fitxer no es reutilitza mai; DAD de l'Export3d o, si no n'hi ha,
+    el `DAD1A` de CSV/ (verificat = 254 nm: pic idèntic 21,93, corr 0,999 a KHP2_1); ja no surt
+    si falta Export3d; buits NaN entre trams (DAD i UIB); nous camps `delay_sequence` (mediana
+    dels delays mesurats o, si no n'hi ha, l'esperat 0-INFO/hores), `delay_expected`,
+    `uib_files`, i `dad_source` per injecció.
+- `gui/widgets/calibrate_panel/panel.py` — `_draw_toc_alignment_chart`: el DOC es desplaça amb
+  `doc_display_shift` (delay del bloc si n'hi ha de mesurat, si no el de la seqüència; mai 0) +
+  offset del slider; talls on canvia el desplaçament; timeouts amb el mateix desplaçament; títol.
+- `test_robustesa_audit.py` — `test_continu_309_emparellament_i_desplacament`.
+
+**Tests / verificació (posicions, no comptes):**
+- 309: DAD per injecció MQ_1.CSV · MQ_2_DAD1A · KHP2_1.CSV · KHP2_2.CSV · MQ1_1_DAD1A ·
+  MQ1_2_DAD1A; UIB cadascuna `{nom}_{rèp}_UIB1B` a la seva injecció; 5 buits / 6 trams; pic DOC
+  MQ_2 **75,56** (76±1), PARADA **381,81** (382±1), KHP2 147,66 / 225,43 sobre el seu DAD;
+  `delay_sequence` 44,46; MasterFile hash intacte. Sense l'arreglo: 4 checks fallen + excepció.
+- BP (286, 287, 289, 292 CAL, 295, 299, 300, 304 CAL), versió vella vs nova, només lectura:
+  **0 delays per injecció canviats** (la mediana idèntica), **0 fitxers reassignats** d'una
+  injecció a una altra; només s'hi afegeix DAD (DAD1A) a injeccions que no en tenien
+  (p. ex. 287: 34 → 42). `reassign_bp_by_dad254` no queda afectat.
+- Suite completa → **127/127 OK** (tests de referència 309 inclosos).
+
+**Pendent/dubtós:**
+- El delay de seqüència de la 309 al continu (44,46, mesurat pel KHP sobre el rellotge) difereix
+  0,8 min del de les hores (43,637): és el desfàs DOC−254 del pic KHP.
+- No verificat a la GUI real: cal reobrir la Suite (la instància oberta porta el codi anterior).

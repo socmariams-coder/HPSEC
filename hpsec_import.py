@@ -3320,6 +3320,120 @@ def _generate_import_warnings(result: dict) -> list:
     return warnings
 
 
+# --- Continu de Verificar: emparejament EXACTE fitxer↔injecció -----------------
+# Noms de fitxer Agilent: {MOSTRA}_{N}.CSV (Export3d) o {MOSTRA}_{N}_{SENYAL}.CSV
+# (CSV/: DAD1A, UIB1B, VWD1A...). N = ordre d'aparició del nom a la seqüència
+# (no la columna Inj#: a la 309 la PARADA 'MQ1' té Inj#=1 però és MQ1_2).
+_CONT_FILE_RE = re.compile(r'^(?P<name>.+)_(?P<rep>\d+)(?:_(?P<sig>[A-Za-z]{2,}\w*))?\.csv$',
+                           re.IGNORECASE)
+
+
+def _cont_norm(name):
+    """Nom normalitzat per comparar (alfanumèric, minúscules). Igualtat EXACTA:
+    'MQ' != 'MQ1'."""
+    return ''.join(c for c in str(name).lower() if c.isalnum())
+
+
+def _index_continuous_files(folder, kind):
+    """{(nom_norm, rep): fitxer} per a kind 'export3d' (sense senyal),
+    'uib' (senyal UIB*) o 'dad1a' (senyal DAD1A). Un fitxer = una clau."""
+    out = {}
+    if not folder or not os.path.isdir(folder):
+        return out
+    for f in sorted(os.listdir(folder)):
+        m = _CONT_FILE_RE.match(f)
+        if not m:
+            continue
+        sig = (m.group('sig') or '').upper()
+        if kind == 'export3d' and sig:
+            continue
+        if kind == 'uib' and not sig.startswith('UIB'):
+            continue
+        if kind == 'dad1a' and sig != 'DAD1A':
+            continue
+        key = (_cont_norm(m.group('name')), int(m.group('rep')))
+        if key in out:
+            logger.warning("Continu: dos fitxers per %s rèplica %d (%s, %s); es fa servir el primer",
+                           key[0], key[1], out[key], f)
+            continue
+        out[key] = f
+    return out
+
+
+def _read_tab_signal(path):
+    """Fitxer CSV Agilent UTF-16 (UIB/DAD1A): col0 temps rel (min), col1 senyal."""
+    tr, yv = [], []
+    with open(path, encoding='utf-16') as fh:
+        for line in fh:
+            parts = line.strip().replace(',', '\t').split('\t')
+            if len(parts) >= 2:
+                try:
+                    tr.append(float(parts[0]))
+                    yv.append(float(parts[1]))
+                except ValueError:
+                    pass
+    return np.array(tr), np.array(yv)
+
+
+def _read_export3d_254(path):
+    """Export3d (UTF-16, comes, capçalera de λ): temps rel i columna 254 nm."""
+    with open(path, encoding='utf-16') as fh:
+        lines = fh.readlines()
+    header = lines[0].strip().split(',')
+    idx254 = next((i for i, h in enumerate(header) if '254' in h), None)
+    if idx254 is None:
+        return np.array([]), np.array([])
+    tr, yv = [], []
+    for line in lines[1:]:
+        fields = line.strip().split(',')
+        if len(fields) > idx254:
+            try:
+                tr.append(float(fields[0]))
+                yv.append(float(fields[idx254]))
+            except ValueError:
+                pass
+    return np.array(tr), np.array(yv)
+
+
+def _join_segments_with_gaps(segments):
+    """Uneix segments (t, y) ordenats per inici amb un punt NaN entre ells perquè
+    el gràfic NO uneixi amb línia els trams sense dades."""
+    segs = sorted((s for s in segments if len(s[0]) > 0), key=lambda s: float(s[0][0]))
+    if not segs:
+        return np.array([]), np.array([])
+    ts, ys = [], []
+    for i, (t, y) in enumerate(segs):
+        if i > 0:
+            ts.append(np.array([float(t[0])]))
+            ys.append(np.array([np.nan]))
+        ts.append(np.asarray(t, float))
+        ys.append(np.asarray(y, float))
+    return np.concatenate(ts), np.concatenate(ys)
+
+
+def doc_display_shift(alignment, global_offset=0.0):
+    """Desplaçament (min) a restar a cada punt del TOC continu per dibuixar-lo a
+    l'eix HPLC. Trams dins un bloc amb delay mesurat → delay del bloc; la resta →
+    delay de la SEQÜÈNCIA (mai 0). Retorna array del mateix llarg que el TOC."""
+    t_toc = np.asarray((alignment.get('toc_continuous') or {}).get('t', []), float)
+    seq_delay = alignment.get('delay_sequence')
+    if seq_delay is None:
+        seq_delay = alignment.get('delay_median', 0.0) or 0.0
+    shift = np.full(len(t_toc), float(seq_delay))
+    to_times = sorted(to['t_min'] for to in alignment.get('toc_timeouts', []))
+    edges = [-np.inf] + to_times + [np.inf]
+    blocks = alignment.get('delay_blocks', [])
+    for s in range(len(edges) - 1):
+        lo, hi = edges[s], edges[s + 1]
+        mid = (max(lo, t_toc[0] if len(t_toc) else 0) + min(hi, t_toc[-1] if len(t_toc) else 0)) / 2
+        for db in blocks:
+            db_end = db['t_end'] if db.get('t_end') is not None else np.inf
+            if db['t_start'] <= mid < db_end:
+                shift[(t_toc >= lo) & (t_toc < hi)] = db['delay_median']
+                break
+    return shift + float(global_offset)
+
+
 def build_bp_continuous_dad254(result):
     """Build continuous DAD 254 signal for BP and compute per-injection delay.
 
@@ -3433,11 +3547,16 @@ def build_bp_continuous_dad254(result):
 
     cadence = np.median(np.diff([i['t_hplc'] for i in injs])) if len(injs) >= 2 else 11.0
 
-    # Find Export3D files
+    # Fitxers per injecció, emparellament EXACTE (nom sencer + ordre d'aparició).
+    # DAD 254: Export3d; si una injecció no en té, el DAD1A de CSV/ (= 254 nm).
     e3d_dir = os.path.join(seq_path, 'Export3d')
-    if not os.path.isdir(e3d_dir):
+    csv_dir = os.path.join(seq_path, 'CSV')
+    e3d_index = _index_continuous_files(e3d_dir, 'export3d')
+    dad1a_index = _index_continuous_files(csv_dir, 'dad1a')
+    uib_index = _index_continuous_files(csv_dir, 'uib')
+    if not (e3d_index or dad1a_index or uib_index):
         return 0
-    e3d_files = sorted(os.listdir(e3d_dir))
+    used_files = set()
 
     # Process each injection
     dad_t_all = []
@@ -3481,19 +3600,20 @@ def build_bp_continuous_dad254(result):
     search_max = min(expected_delay + SEARCH_MARGIN, cadence - 1.0)  # never reach next injection
 
     for j, inj in enumerate(injs):
-        nk = ''.join(c for c in inj['name'].lower() if c.isalnum())
+        nk = _cont_norm(inj['name'])
         name_counter[nk] = name_counter.get(nk, 0) + 1
         rep = name_counter[nk]
+        inj['rep'] = rep
 
-        # Find Export3D file
+        # DAD 254: Export3d exacte, si no DAD1A exacte. Mai reutilitzar un fitxer.
         matched = None
-        for f in e3d_files:
-            fb = f.lower().replace('.csv', '')
-            fb_alnum = ''.join(c for c in fb if c.isalnum())
-            if nk in fb_alnum and (f'_r{rep}' in fb or f'_{rep}' in fb):
-                if 'uib' not in fb:
-                    matched = f
-                    break
+        src = None
+        for idx_map, folder, kind in ((e3d_index, e3d_dir, 'export3d'),
+                                      (dad1a_index, csv_dir, 'dad1a')):
+            f = idx_map.get((nk, rep))
+            if f and os.path.join(folder, f) not in used_files:
+                matched, src = os.path.join(folder, f), kind
+                break
 
         if matched is None:
             per_injection.append({
@@ -3502,37 +3622,21 @@ def build_bp_continuous_dad254(result):
                 'has_dad': False,
             })
             continue
+        used_files.add(matched)
 
-        # Read Export3D 254
         try:
-            fpath = os.path.join(e3d_dir, matched)
-            with open(fpath, encoding='utf-16') as fh:
-                lines = fh.readlines()
-            header = lines[0].strip().split(',')
-            idx254 = next((i for i, h in enumerate(header) if '254' in h), None)
-            if idx254 is None:
+            if src == 'export3d':
+                t_rel, y_254 = _read_export3d_254(matched)
+            else:
+                t_rel, y_254 = _read_tab_signal(matched)
+
+            if len(t_rel) < 5:
                 per_injection.append({
                     'name': inj['name'], 'rep': rep, 'inj_idx': j,
                     't_hplc': inj['t_hplc'], 'is_control': inj['is_control'],
                     'has_dad': False,
                 })
                 continue
-
-            times_rel, vals254 = [], []
-            for line in lines[1:]:
-                fields = line.strip().split(',')
-                if len(fields) > idx254:
-                    try:
-                        times_rel.append(float(fields[0]))
-                        vals254.append(float(fields[idx254]))
-                    except ValueError:
-                        pass
-
-            if len(times_rel) < 5:
-                continue
-
-            t_rel = np.array(times_rel)
-            y_254 = np.array(vals254)
 
             # DAD peak
             pk254 = np.argmax(y_254)
@@ -3574,7 +3678,8 @@ def build_bp_continuous_dad254(result):
                 't_toc_peak': t_toc_peak,
                 'toc_peak_row': toc_peak_row,
                 'delay_real': delay_real,
-                'file': matched,
+                'file': os.path.basename(matched),
+                'dad_source': src,
             })
 
         except Exception as e:
@@ -3585,63 +3690,30 @@ def build_bp_continuous_dad254(result):
                 'has_dad': False,
             })
 
-    # Build continuous DAD
-    if dad_t_all:
-        t_dad_cont = np.concatenate(dad_t_all)
-        y_dad_cont = np.concatenate(dad_y_all)
-        order = np.argsort(t_dad_cont)
-        t_dad_cont = t_dad_cont[order]
-        y_dad_cont = y_dad_cont[order]
-    else:
-        t_dad_cont = np.array([])
-        y_dad_cont = np.array([])
+    # Continu DAD: segments per injecció, amb buit (NaN) entre ells (sense línies
+    # que uneixin trams sense dades).
+    t_dad_cont, y_dad_cont = _join_segments_with_gaps(list(zip(dad_t_all, dad_y_all)))
 
-    # Build continuous UIB — MATEIX patró que el DAD 254 (senyal per injecció
-    # posicionat al temps HPLC absolut), però la font és CSV/{nom}_{rep}_UIB*.CSV
-    # (UTF-16, TAB: col0 = temps rel min, col1 = DOC UIB). Vàlid per BP i COLUMN.
-    uib_t_all, uib_y_all = [], []
-    csv_dir = os.path.join(seq_path, 'CSV')
-    if os.path.isdir(csv_dir):
-        uib_files = sorted(f for f in os.listdir(csv_dir) if 'uib' in f.lower())
-        _nc_uib = {}
-        for inj in injs:
-            nk = ''.join(c for c in inj['name'].lower() if c.isalnum())
-            _nc_uib[nk] = _nc_uib.get(nk, 0) + 1
-            rep = _nc_uib[nk]
-            matched_u = None
-            for f in uib_files:
-                fb = f.lower().replace('.csv', '')
-                fb_alnum = ''.join(c for c in fb if c.isalnum())
-                if nk in fb_alnum and (f'_{rep}_' in fb or f'_r{rep}_' in fb):
-                    matched_u = f
-                    break
-            if matched_u is None:
-                continue
-            try:
-                tr, yv = [], []
-                with open(os.path.join(csv_dir, matched_u), encoding='utf-16') as fh:
-                    for line in fh:
-                        parts = line.strip().split('\t')
-                        if len(parts) >= 2:
-                            try:
-                                tr.append(float(parts[0]))
-                                yv.append(float(parts[1]))
-                            except ValueError:
-                                pass
-                if len(tr) >= 5:
-                    uib_t_all.append(np.array(tr) + inj['t_hplc'])
-                    uib_y_all.append(np.array(yv))
-            except Exception as e:
-                logger.debug("UIB CSV read error %s: %s", matched_u, e)
-    if uib_t_all:
-        t_uib_cont = np.concatenate(uib_t_all)
-        y_uib_cont = np.concatenate(uib_y_all)
-        _ou = np.argsort(t_uib_cont)
-        t_uib_cont = t_uib_cont[_ou]
-        y_uib_cont = y_uib_cont[_ou]
-    else:
-        t_uib_cont = np.array([])
-        y_uib_cont = np.array([])
+    # Continu UIB: mateix patró (senyal per injecció al temps HPLC absolut), font
+    # CSV/{nom}_{rep}_UIB*.CSV, emparellament EXACTE i un fitxer una sola vegada.
+    uib_segments = []
+    uib_files_used = []
+    for inj in injs:
+        f = uib_index.get((_cont_norm(inj['name']), inj['rep']))
+        if not f:
+            continue
+        fpath = os.path.join(csv_dir, f)
+        if fpath in used_files:
+            continue
+        used_files.add(fpath)
+        try:
+            tr, yv = _read_tab_signal(fpath)
+            if len(tr) >= 5:
+                uib_segments.append((tr + inj['t_hplc'], yv))
+                uib_files_used.append({'name': inj['name'], 'rep': inj['rep'], 'file': f})
+        except Exception as e:
+            logger.debug("UIB CSV read error %s: %s", f, e)
+    t_uib_cont, y_uib_cont = _join_segments_with_gaps(uib_segments)
 
     # Delay statistics
     delays = [p['delay_real'] for p in per_injection
@@ -3684,6 +3756,11 @@ def build_bp_continuous_dad254(result):
         'n_with_dad': sum(1 for p in per_injection if p.get('has_dad')),
         'n_matched': len(delays),
         'cadence': float(cadence),
+        'uib_files': uib_files_used,
+        # Delay de la seqüència (per desplaçar TOT el DOC): mediana dels mesurats
+        # (KHP/mostres) o, si no n'hi ha, l'esperat (0-INFO / hores).
+        'delay_sequence': float(np.median(delays)) if delays else float(expected_delay),
+        'delay_expected': float(expected_delay),
     }
 
     if delays:

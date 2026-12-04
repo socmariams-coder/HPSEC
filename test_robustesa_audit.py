@@ -777,6 +777,59 @@ def test_verificar_continu_column_309():
     check("MasterFile intacte (hash)", hashlib.md5(open(mf, "rb").read()).hexdigest() == h0)
 
 
+def test_continu_309_emparellament_i_desplacament():
+    """Continu de Verificar (build_bp_continuous_dad254) amb la 309 real:
+    cada fitxer DAD i UIB una sola vegada i a la seva injecció (emparellament
+    exacte; abans MQ_1.CSV sortia també a MQ1 i la UIB MQ1_2 a MQ rèp. 2);
+    DAD1A quan no hi ha Export3d; buits (NaN) entre trams; TOT el DOC desplaçat:
+    pic MQ_2 a 76±1 min i PARADA a 382±1. Només lectura."""
+    import hashlib
+    import numpy as np
+    import hpsec_import as hi
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
+    if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
+        print("\n[continu 309] (saltat: sense manifest)")
+        return
+    print("\n[continu 309] emparellament exacte + DOC desplaçat sencer")
+    h0 = hashlib.md5(open(mf, "rb").read()).hexdigest()
+    imp = hi.import_from_manifest(seq)
+    imp["data_deferred"] = True
+    imp = hi.ensure_data_loaded(imp)
+    al = imp.get("bp_alignment") or {}
+    P = sorted(al.get("per_injection", []), key=lambda p: p["t_hplc"])
+    dad = [(p["name"], p["rep"], p.get("file")) for p in P]
+    uib = [(u["name"], u["rep"], u["file"]) for u in al.get("uib_files", [])]
+    print("   DAD:", dad)
+    print("   UIB:", uib)
+    esperat_dad = [("MQ", 1, "MQ_1.CSV"), ("MQ", 2, "MQ_2_DAD1A.CSV"),
+                   ("KHP2", 1, "KHP2_1.CSV"), ("KHP2", 2, "KHP2_2.CSV"),
+                   ("MQ1", 1, "MQ1_1_DAD1A.CSV"), ("MQ1", 2, "MQ1_2_DAD1A.CSV")]
+    check("DAD: cada injecció amb el seu fitxer (Export3d o DAD1A)", dad == esperat_dad)
+    fitxers_dad = [f for _, _, f in dad if f]
+    check("DAD: cap fitxer repetit", len(fitxers_dad) == len(set(fitxers_dad)))
+    check("UIB: cada fitxer una vegada i a la seva injecció",
+          sorted(uib) == sorted((n, r, f"{n}_{r}_UIB1B.CSV") for n, r, _ in esperat_dad))
+    n_seg = len(dad)
+    check("DAD: buits entre trams (NaN = trams-1)",
+          int(np.isnan(np.asarray(al["dad254_continuous"]["y"], float)).sum()) == n_seg - 1)
+
+    t = np.asarray(al["toc_continuous"]["t"], float)
+    y = np.asarray(al["toc_continuous"]["y"], float)
+    ts = t - hi.doc_display_shift(al)
+
+    def pic(i):
+        lo = P[i]["t_hplc"]
+        hi_ = P[i + 1]["t_hplc"] if i + 1 < len(P) else lo + 80
+        m = (ts >= lo + 3) & (ts < hi_)
+        return float(ts[m][np.argmax(y[m])]) if m.any() else None
+    p_mq2, p_parada = pic(1), pic(5)
+    print(f"   pic DOC MQ_2 = {p_mq2}, PARADA = {p_parada}")
+    check("DOC: pic MQ_2 a 76±1 min", p_mq2 is not None and abs(p_mq2 - 76) <= 1)
+    check("DOC: pic PARADA a 382±1 min", p_parada is not None and abs(p_parada - 382) <= 1)
+    check("MasterFile intacte (hash)", hashlib.md5(open(mf, "rb").read()).hexdigest() == h0)
+
+
 def test_parada_no_es_mostra():
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
@@ -838,7 +891,8 @@ if __name__ == "__main__":
               test_delay_implausible_column,
               test_parada_no_es_mostra,
               test_verificar_grafics_khp_signatura,
-              test_verificar_continu_column_309):
+              test_verificar_continu_column_309,
+              test_continu_309_emparellament_i_desplacament):
         try:
             t()
         except Exception as e:
