@@ -39,7 +39,11 @@ def read_current_delay(mf_path):
     """
     import openpyxl
 
-    FLUSH_TIME_MIN = 3.637
+    try:
+        from hpsec_config import get_default_flush_min
+        FLUSH_TIME_MIN = get_default_flush_min()
+    except Exception:
+        FLUSH_TIME_MIN = 3.637
 
     try:
         wb = openpyxl.load_workbook(str(mf_path), read_only=True, data_only=True)

@@ -278,6 +278,149 @@ class MaintenancePanel(QWidget):
 
         layout.addWidget(splitter, 1)
 
+        # --- RÈGIMS DE FLUSH FÍSIC (DOC–DAD) ---
+        flush_group = QGroupBox("Règims de flush físic (DOC–DAD)")
+        flush_v = QVBoxLayout(flush_group)
+        flush_help = QLabel(
+            "El flush físic (trànsit DOC–DAD) pot canviar amb una reparació. "
+            "Defineix-lo per període: les seqs amb data d'adquisició dins el rang "
+            "l'usen per calcular el delay. Buit → s'usa el valor per defecte."
+        )
+        flush_help.setWordWrap(True)
+        flush_help.setStyleSheet("color:#888; font-size:10px;")
+        flush_v.addWidget(flush_help)
+        self.flush_default_label = QLabel()
+        flush_v.addWidget(self.flush_default_label)
+        self.flush_table = QTableWidget()
+        self.flush_table.setColumnCount(4)
+        self.flush_table.setHorizontalHeaderLabels(
+            ["Inici", "Fi", "Etiqueta", "Flush (min)"])
+        self.flush_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.flush_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.flush_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.flush_table.verticalHeader().setDefaultSectionSize(24)
+        self.flush_table.setMaximumHeight(160)
+        flush_v.addWidget(self.flush_table)
+        fbtns = QHBoxLayout()
+        _fadd = QPushButton("Afegir…"); _fadd.clicked.connect(self._add_flush_regime)
+        _fedit = QPushButton("Editar…"); _fedit.clicked.connect(self._edit_flush_regime)
+        _fdel = QPushButton("Esborrar"); _fdel.clicked.connect(self._delete_flush_regime)
+        fbtns.addWidget(_fadd); fbtns.addWidget(_fedit)
+        fbtns.addWidget(_fdel); fbtns.addStretch()
+        flush_v.addLayout(fbtns)
+        layout.addWidget(flush_group)
+        self._refresh_flush_table()
+
+    def _refresh_flush_table(self):
+        """Repinta la taula de règims de flush des del config."""
+        from hpsec_config import get_instrument_regimes, get_default_flush_min
+        self.flush_default_label.setText(
+            f"Flush per defecte: {get_default_flush_min():.3f} min")
+        regimes = get_instrument_regimes()
+        self.flush_table.setRowCount(len(regimes))
+        for i, r in enumerate(regimes):
+            self.flush_table.setItem(i, 0, QTableWidgetItem(str(r.get("start_date", ""))))
+            self.flush_table.setItem(i, 1, QTableWidgetItem(str(r.get("end_date") or "—")))
+            self.flush_table.setItem(i, 2, QTableWidgetItem(str(r.get("label", ""))))
+            fm = r.get("flush_min")
+            self.flush_table.setItem(
+                i, 3, QTableWidgetItem(f"{float(fm):.3f}" if fm is not None else ""))
+
+    def _flush_regime_dialog(self, existing=None):
+        """Diàleg per afegir/editar un règim de flush. Retorna dict o None."""
+        import re
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Règim de flush físic")
+        form = QFormLayout(dlg)
+        start = QLineEdit((existing or {}).get("start_date", ""))
+        start.setPlaceholderText("AAAA-MM-DD")
+        end = QLineEdit((existing or {}).get("end_date") or "")
+        end.setPlaceholderText("AAAA-MM-DD (buit = obert)")
+        label = QLineEdit((existing or {}).get("label", ""))
+        _fm = (existing or {}).get("flush_min")
+        flush = QLineEdit("" if _fm is None else str(_fm))
+        flush.setPlaceholderText("min (p.ex. 2.90)")
+        form.addRow("Inici:", start)
+        form.addRow("Fi:", end)
+        form.addRow("Etiqueta:", label)
+        form.addRow("Flush (min):", flush)
+        bb = QHBoxLayout()
+        ok = QPushButton("Desar"); cancel = QPushButton("Cancel·lar")
+        ok.clicked.connect(dlg.accept); cancel.clicked.connect(dlg.reject)
+        bb.addStretch(); bb.addWidget(cancel); bb.addWidget(ok)
+        form.addRow(bb)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        sd = start.text().strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", sd):
+            QMessageBox.warning(self, "Data", "La data d'inici ha de ser AAAA-MM-DD.")
+            return None
+        ed = end.text().strip() or None
+        if ed and not re.match(r"^\d{4}-\d{2}-\d{2}$", ed):
+            QMessageBox.warning(self, "Data", "La data de fi ha de ser AAAA-MM-DD o buida.")
+            return None
+        try:
+            fm = float(flush.text().strip().replace(",", "."))
+        except ValueError:
+            QMessageBox.warning(self, "Flush", "El flush ha de ser un número (min).")
+            return None
+        return {"start_date": sd, "end_date": ed,
+                "label": label.text().strip(), "flush_min": fm}
+
+    def _current_flush_regimes(self):
+        import copy
+        from hpsec_config import get_config
+        return copy.deepcopy(get_config().config.get("instrument_regimes", []) or [])
+
+    def _save_flush_regimes(self, regimes):
+        from hpsec_config import get_config, save_config
+        get_config().config["instrument_regimes"] = regimes
+        save_config()
+        self._refresh_flush_table()
+
+    def _add_flush_regime(self):
+        r = self._flush_regime_dialog()
+        if r is None:
+            return
+        regimes = self._current_flush_regimes()
+        regimes.append(r)
+        self._save_flush_regimes(regimes)
+
+    def _edit_flush_regime(self):
+        from hpsec_config import get_instrument_regimes
+        shown = get_instrument_regimes()
+        row = self.flush_table.currentRow()
+        if row < 0 or row >= len(shown):
+            QMessageBox.information(self, "Editar", "Selecciona un règim de la taula.")
+            return
+        target = shown[row]
+        r = self._flush_regime_dialog(target)
+        if r is None:
+            return
+        regimes = self._current_flush_regimes()
+        for i, x in enumerate(regimes):
+            if str(x.get("start_date")) == str(target.get("start_date")):
+                regimes[i] = r
+                break
+        self._save_flush_regimes(regimes)
+
+    def _delete_flush_regime(self):
+        from hpsec_config import get_instrument_regimes
+        shown = get_instrument_regimes()
+        row = self.flush_table.currentRow()
+        if row < 0 or row >= len(shown):
+            QMessageBox.information(self, "Esborrar", "Selecciona un règim de la taula.")
+            return
+        target = shown[row]
+        if QMessageBox.question(
+                self, "Esborrar",
+                f"Esborrar el règim de flush que comença {target.get('start_date')}?"
+        ) != QMessageBox.Yes:
+            return
+        regimes = [x for x in self._current_flush_regimes()
+                   if str(x.get("start_date")) != str(target.get("start_date"))]
+        self._save_flush_regimes(regimes)
+
     def _load_from_config(self):
         """Carrega el path des de la configuracio."""
         try:

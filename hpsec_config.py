@@ -96,7 +96,16 @@ DEFAULT_CONFIG = {
         # ABANS de l'hora d'injecció HPLC. Aquest marge permet assignar files TOC
         # amb temps negatiu (fins a -X min) a la injecció correcta.
         "toc_pre_margin_min": 1.5,        # BP: dispersió reactor TOC
+        # Flush físic DOC–DAD per defecte (min) quan cap règim cobreix la seq.
+        # Abans hardcoded a 3.637 en 3 mòduls; ara font única, overridable per règim.
+        "default_flush_min": 3.637,
     },
+
+    # --- RÈGIMS INSTRUMENTALS (flush físic per període) ---
+    # Llista de {start_date, end_date, label, flush_min}. El flush físic DOC–DAD
+    # pot canviar amb una reparació/canvi de muntatge; es defineix per règim,
+    # editable des de la Suite (Manteniment). Buit → sequence.default_flush_min.
+    "instrument_regimes": [],
 
     # --- THRESHOLDS QUALITAT ---
     "quality": {
@@ -508,6 +517,53 @@ def get_toc_cycle_min():
 def get_toc_timeout_sec():
     """Durada del timeout del TOC (segons). Font única."""
     return float(get_config().get("sequence", "toc_timeout_sec", default=74))
+
+
+# --- FLUSH FÍSIC DOC–DAD (per règim) ---
+DEFAULT_FLUSH_MIN = 3.637  # fallback últim recurs si no hi ha config ni règim
+
+
+def get_default_flush_min():
+    """Flush físic DOC–DAD per defecte (min), quan cap règim cobreix la seq.
+    Font única: abans hardcoded a 3.637 a hpsec_delay/hpsec_import/migrate."""
+    return float(get_config().get("sequence", "default_flush_min",
+                                  default=DEFAULT_FLUSH_MIN))
+
+
+def get_instrument_regimes():
+    """Règims instrumentals [{start_date, end_date, label, flush_min}], per start_date."""
+    regimes = get_config().config.get("instrument_regimes", []) or []
+    return sorted(regimes, key=lambda r: str(r.get("start_date", "")))
+
+
+def get_regime_flush(seq_date):
+    """Flush físic (min) del règim que conté seq_date (data d'ADQUISICIÓ).
+
+    Retorna el flush_min del règim més recent que cobreix la data; si cap règim
+    la cobreix (o no n'hi ha cap definit), get_default_flush_min(). Mai llança:
+    sempre torna un float raonable, també sense config.
+    """
+    default = get_default_flush_min()
+    if not seq_date:
+        return default
+    try:
+        date = (seq_date.strftime("%Y-%m-%d") if hasattr(seq_date, "strftime")
+                else str(seq_date)[:10])
+    except Exception:
+        return default
+    best = None
+    for r in get_instrument_regimes():  # ordenats per start_date ascendent
+        start = str(r.get("start_date", "") or "")[:10]
+        end = r.get("end_date")
+        end = str(end)[:10] if end else None
+        if start and date >= start and (not end or date <= end):
+            best = r  # l'últim que coincideix és el de start més recent
+    if best is not None and best.get("flush_min") is not None:
+        try:
+            return float(best["flush_min"])
+        except (ValueError, TypeError):
+            pass
+    return default
 
 
 def get_registry_path():

@@ -2351,7 +2351,11 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
         pd.DataFrame amb columnes [TOC_Row, Sample, Temps_Relatiu (min), Inj_Index]
         o None si no es pot calcular.
     """
-    FLUSH_TIME_MIN = 3.637
+    try:
+        from hpsec_config import get_default_flush_min
+        FLUSH_TIME_MIN = get_default_flush_min()
+    except Exception:
+        FLUSH_TIME_MIN = 3.637
     warnings = []
     warnings_structured = []
 
@@ -2496,7 +2500,15 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
             hplc_min = to_minutes(hora_hplc_clock)
             toc_min = to_minutes(hora_toc_clock)
             desfase_min = hplc_min - toc_min
-            net_delay_min = FLUSH_TIME_MIN - desfase_min
+            # Flush físic per RÈGIM (la reparació pot haver-lo canviat): s'agafa
+            # el del règim que cobreix la data d'adquisició de la seq. Sense règims
+            # definits → get_regime_flush torna el default (= FLUSH_TIME_MIN).
+            try:
+                from hpsec_config import get_regime_flush
+                _flush = get_regime_flush(toc_timestamps[0][1])
+            except Exception:
+                _flush = FLUSH_TIME_MIN
+            net_delay_min = _flush - desfase_min
             net_delay_source = "calculated_from_clocks"
         except Exception:
             pass
