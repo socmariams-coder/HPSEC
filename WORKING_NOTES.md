@@ -147,9 +147,27 @@ original +44,64/+43,64 conservat; backups `*_backup_20261204_*.xlsx` a Dades3). 
 "Re-importar des de MasterFile") perquè els manifests es regenerin amb l'alineació corregida.
 ⚠️ Això NO valida els ppm del règim nou (segueixen sense recta vàlida ×8 — tema a banda).
 
-**Pendent:** re-importar 307/308 al dashboard. Registre de rectes per règim = decisió manual
-de la Maria. Avís de SATURACIÓ UIB (≥3 ppm, sostre 679) = proposta oberta. **git push**
-(HPSEC va a GitHub; Dades3 NO es commiteja — és dades).
+**IMPACTE A LES ÀREES (verificat 2026-12-04):** quan reassign retorna 0 delays, NO re-extreu
+→ les mostres conserven la finestra de la importació inicial (net_delay dolent). Prova amb
+307 (estat vell +44 des del backup, junction a Export3d): finestres ~700 files (~1,5
+injeccions, ~44 min) desplaçades; LQ4171 àrea ×4,5 equivocada (mesurava una altra regió).
+**Les àrees de les seqs afectades eren DOLENTES** (misassignació sistemàtica, no soroll).
+Cal RE-IMPORTAR *i* RE-ANALITZAR, no només re-importar.
+
+**ESCANEIG GATE A LES 23 BP (2026-12-04):** 3 amb àrees silenciosament dolentes (totes per
+hores 0-INFO mal anotades), ara totes 3 corregides via Net delay (Suite) + backup:
+- **307** +44,64 → −2,71 (17/17 OK) · **308** +43,64 → −2,45 (17/17 OK) ·
+  **277** +62,64 → −0,76 (20/20 OK, 20/20 consistents a la mesura).
+- **261C_SEQ_BP**: 12/13 — alineació BONA (+1,95), 1 injecció feble/absent
+  (`2025-PTLL-03-04`), NO és desalineació → revisar només aquella mostra, no corregir delay.
+- **261D_SEQ_BP**: import FALLA ("No s'ha trobat fulla 1-HPLC-SEQ al MasterFile") — MasterFile
+  incomplet, no és problema d'alineació; no processable fins arreglar el fitxer.
+- Altres 18 BP: OK.
+
+**Pendent:** re-importar+re-analitzar 307/308/277 al dashboard (àrees velles dolentes);
+revisar mostra `2025-PTLL-03-04` de 261C; arreglar MasterFile de 261D (falta 1-HPLC-SEQ).
+Registre de rectes per règim = decisió manual. Avís SATURACIÓ UIB = proposta oberta.
+(HPSEC va a GitHub; Dades3 NO es commiteja — és dades.)
 IC com a mètrica de salut (IC màx + punts TOC<0) = proposta oberta.
 
 ### Auditoria exhaustiva de codi + neteja (2026-11-30)
