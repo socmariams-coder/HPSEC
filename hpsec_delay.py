@@ -224,6 +224,16 @@ def _assign_toc_rows(hplc_times, toc_rows, net_delay_min, pre_margin_min=None):
     hplc_times_ns = np.array([t.value for t in hplc_times])
     pre_margin_ns = pre_margin_min * 60 * 1e9
 
+    # Durada d'un run (Z) = cadència mediana entre injeccions. Acota la finestra de cada
+    # injecció: el TOC segueix gravant després de l'última injecció (el tècnic no atura
+    # l'instrument) i aquestes files de cua NO pertanyen a cap injecció. Sense el límit,
+    # totes queien a l'última injecció (p.ex. 1866 files / 124 min en un run de ~16 min).
+    # Mateix criteri que compute_toc_calc (hpsec_import), perquè els dos camins coincideixin.
+    if len(hplc_times_ns) >= 2:
+        run_duration_min = float(np.median(np.diff(hplc_times_ns)) / 60e9)
+    else:
+        run_duration_min = None
+
     assignments = []
     for toc_row, toc_time in toc_rows:
         hora_hplc = toc_time - pd.Timedelta(minutes=net_delay_min)
@@ -239,6 +249,10 @@ def _assign_toc_rows(hplc_times, toc_rows, net_delay_min, pre_margin_min=None):
         if 0 < inj_index <= len(hplc_times):
             inj_start = hplc_times[inj_index - 1]
             temps_rel = (hora_hplc - inj_start).total_seconds() / 60.0
+            if (run_duration_min is not None
+                    and temps_rel > run_duration_min + 1.0):
+                inj_index = 0
+                temps_rel = None
         else:
             temps_rel = None
 
