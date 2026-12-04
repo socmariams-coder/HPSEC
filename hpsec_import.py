@@ -2535,6 +2535,22 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
         pass
     pre_margin_ns = pre_margin_min * 60 * 1e9  # nanoseconds
 
+    # Durada d'un run (Z) = cadència mediana entre injeccions consecutives. Serveix per
+    # ACOTAR la finestra de cada injecció (sobretot l'última) i per validar el recompte
+    # de punts. Els timeouts no hi afecten: Z és temps de rellotge, no recompte.
+    if len(hplc_times) >= 2:
+        _d = np.diff(hplc_times).astype('timedelta64[s]').astype(float) / 60.0
+        run_duration_min = float(np.median(_d))
+    else:
+        run_duration_min = None
+    # Timeouts del TOC: gaps de mostreig > 8s (el TOC mostreja cada ~4s). Guardem
+    # (instant_d_inici, durada_segons) per descomptar-los del recompte esperat.
+    toc_gaps = []
+    for _i in range(1, len(toc_timestamps)):
+        _dt = (toc_timestamps[_i][1] - toc_timestamps[_i - 1][1]).total_seconds()
+        if _dt > 8.0:
+            toc_gaps.append((toc_timestamps[_i - 1][1], _dt))
+
     rows = []
     for toc_row, toc_time in toc_timestamps:
         hora_hplc = toc_time - pd.Timedelta(minutes=net_delay_min)
@@ -2551,6 +2567,15 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
             sample = hplc_samples[inj_index - 1]
             inj_start = pd.Timestamp(hplc_times[inj_index - 1])
             temps_rel = (hora_hplc - inj_start).total_seconds() / 60.0
+            # Acotar a la durada d'un run (Z): el TOC segueix gravant després de
+            # l'última injecció (el tècnic no atura l'instrument). Aquestes files de
+            # cua NO pertanyen a cap injecció; sense el límit totes queien a l'última
+            # (p.ex. 1866 files / 124 min en una punxada de ~16 min → àrea = brossa).
+            if (run_duration_min is not None
+                    and temps_rel > run_duration_min + 1.0):
+                sample = ''
+                temps_rel = None
+                inj_index = 0
         else:
             sample = ''
             temps_rel = None
@@ -2604,6 +2629,48 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
                 "compute_toc_calc: timestamps arrodonits al minut detectats, "
                 "cadencia reconstruida"
             )
+
+    # --- Check físic de recompte de punts per injecció (independent del rellotge) ---
+    # Cada injecció (run de durada Z) hauria de tenir ~Z/4s punts DOC, MENYS els timeouts
+    # que caiguin dins la seva finestra. Molt menys punts = finestra buida / mala
+    # alineació; molt més = absorbeix cua o veí. És el check físic que no depèn del delay.
+    if run_duration_min is not None and run_duration_min > 0:
+        anomalous = []
+        _assigned_idxs = sorted(c for c in toc_calc_df["Inj_Index"].unique() if c > 0)
+        _first_assigned = _assigned_idxs[0] if _assigned_idxs else None
+        for inj_idx in _assigned_idxs:
+            n_actual = int((toc_calc_df["Inj_Index"] == inj_idx).sum())
+            inj_start = pd.Timestamp(hplc_times[inj_idx - 1])
+            win_end = inj_start + pd.Timedelta(minutes=run_duration_min)
+            gap_sec = sum(g for (gt, g) in toc_gaps if inj_start <= gt < win_end)
+            n_exp = max(1.0, (run_duration_min * 60.0 - gap_sec) / 4.0)
+            ratio = n_actual / n_exp
+            # La 1a injecció ASSIGNADA sovint és parcial (adquirida abans que el TOC
+            # comenci a registrar) → no l'alarmem per "curta"; per "massa" sí sempre.
+            if ratio > 1.5 or (ratio < 0.5 and inj_idx != _first_assigned):
+                try:
+                    sname = str(toc_calc_df.loc[
+                        toc_calc_df["Inj_Index"] == inj_idx, "Sample"].iloc[0])
+                except Exception:
+                    sname = f"inj{inj_idx}"
+                anomalous.append((inj_idx, sname, n_actual, int(round(n_exp)), ratio))
+        if anomalous:
+            det = ", ".join(f"{s}({na}/{ne}={r:.1f}x)"
+                            for (_, s, na, ne, r) in anomalous)
+            warnings.append(
+                f"RECOMPTE DE PUNTS DOC ANÒMAL en {len(anomalous)} injeccions "
+                f"(esperat ~{run_duration_min*60/4:.0f} punts/run menys timeouts): {det}. "
+                "L'assignació TOC→injecció pot ser incorrecta. Verificar al pas Verificar.")
+            from hpsec_warnings import create_anomaly
+            warnings_structured.append(create_anomaly(
+                "IMP_TOC_POINTS_ANOMALOUS",
+                details={"n_anomalous": len(anomalous),
+                         "run_duration_min": round(run_duration_min, 2),
+                         "injections": [{"inj": i, "sample": s, "n_actual": na,
+                                         "n_expected": ne, "ratio": round(r, 2)}
+                                        for (i, s, na, ne, r) in anomalous]},
+                override_label=(f"Recompte de punts DOC anòmal "
+                                f"({len(anomalous)} injeccions)")))
 
     logger.debug(f"compute_toc_calc: Calculat 4-TOC_CALC amb {len(toc_calc_df)} files")
     _flush_warnings()

@@ -113,6 +113,22 @@ ANOMALY_CATALOG = {
                    "real dels rellotges); no donar per bona la quantificació BP fins "
                    "que cada injecció casi amb el seu pic TOC"),
     },
+    "IMP_TOC_POINTS_ANOMALOUS": {
+        "severity": WarningLevel.WARNING,
+        "label": "Recompte de punts DOC anòmal",
+        "icon": "!",
+        "description": ("Alguna injecció té un nombre de punts DOC assignats molt "
+                        "diferent de l'esperat (durada d'un run / 4s, descomptant "
+                        "timeouts). Check físic independent del rellotge: massa punts = "
+                        "absorbeix cua o veí; massa pocs = finestra buida / mala "
+                        "alineació"),
+        "stage": "import",
+        "repairable": False,
+        "invalidates": False,
+        "action": ("Verificar l'assignació TOC→injecció al pas Verificar; revisar el "
+                   "net delay i que la finestra de cada injecció estigui ben acotada "
+                   "a la durada d'un run"),
+    },
     "IMP_HPLC_EMPTY": {
         "severity": WarningLevel.BLOCKER,
         "label": "Full HPLC sense injeccions",
