@@ -2487,6 +2487,9 @@ class CalibratePanel(QWidget):
         y_toc = np.array(toc_data.get("y", []))
         t_dad = np.array(dad_data.get("t", []))
         y_dad = np.array(dad_data.get("y", []))
+        uib_data = align.get("uib_continuous", {})
+        t_uib = np.array(uib_data.get("t", []))
+        y_uib = np.array(uib_data.get("y", []))
 
         # Read MasterFile delay for reference
         mf_delay = None
@@ -2527,6 +2530,8 @@ class CalibratePanel(QWidget):
             'y_toc': y_toc,
             't_dad': t_dad,
             'y_dad': y_dad,
+            't_uib': t_uib,
+            'y_uib': y_uib,
             'per_injection': inj_list,
             'toc_timeouts': align.get('toc_timeouts', []),
             'delay_blocks': delay_blocks,
@@ -2669,6 +2674,22 @@ class CalibratePanel(QWidget):
                          alpha=0.6, label='DAD 254 (mAU)')
             ax2.set_ylabel('DAD 254 (mAU)', color='green')
 
+        # UIB inline (DOC, SENSE delay): al temps HPLC directe, igual que el DAD.
+        # Si el delay és correcte, el DOC (TOC desplaçat) i la UIB coincideixen en
+        # temps. Eix propi desplaçat cap a fora per no trepitjar el del DAD.
+        t_uib = cache.get('t_uib')
+        y_uib = cache.get('y_uib')
+        if t_uib is not None and len(t_uib) > 0:
+            mask_u = (t_uib >= win_start) & (t_uib <= win_end)
+            if mask_u.any():
+                ax3 = ax.twinx()
+                ax3.plot(t_uib[mask_u], y_uib[mask_u], '-', color='#8E44AD',
+                         lw=0.5, alpha=0.55, zorder=2)
+                ax3.set_ylabel('UIB (DOC inline)', color='#8E44AD', fontsize=7)
+                ax3.tick_params(axis='y', labelsize=6, colors='#8E44AD')
+                ax3.spines['right'].set_position(('outward', 38))
+                ax3.spines['top'].set_visible(False)
+
         # Timeouts: línies verticals vermelles (al temps HPLC equivalent)
         for i_to, to in enumerate(toc_timeouts):
             # El timeout passa a t_toc = to['t_min']. Quin bloc?
@@ -2735,7 +2756,7 @@ class CalibratePanel(QWidget):
         else:
             d_range = "?"
         ax.set_title(
-            f'Blau=DOC (alineat per bloc) | Verd=DAD 254 | '
+            f'Blau=DOC (alineat per bloc) | Verd=DAD 254 | Morat=UIB (inline) | '
             f'{n_blocks} blocs, delay {d_range} min',
             fontsize=8)
         ax.spines['top'].set_visible(False)

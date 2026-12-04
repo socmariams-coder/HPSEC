@@ -3585,6 +3585,53 @@ def build_bp_continuous_dad254(result):
         t_dad_cont = np.array([])
         y_dad_cont = np.array([])
 
+    # Build continuous UIB — MATEIX patró que el DAD 254 (senyal per injecció
+    # posicionat al temps HPLC absolut), però la font és CSV/{nom}_{rep}_UIB*.CSV
+    # (UTF-16, TAB: col0 = temps rel min, col1 = DOC UIB). Vàlid per BP i COLUMN.
+    uib_t_all, uib_y_all = [], []
+    csv_dir = os.path.join(seq_path, 'CSV')
+    if os.path.isdir(csv_dir):
+        uib_files = sorted(f for f in os.listdir(csv_dir) if 'uib' in f.lower())
+        _nc_uib = {}
+        for inj in injs:
+            nk = ''.join(c for c in inj['name'].lower() if c.isalnum())
+            _nc_uib[nk] = _nc_uib.get(nk, 0) + 1
+            rep = _nc_uib[nk]
+            matched_u = None
+            for f in uib_files:
+                fb = f.lower().replace('.csv', '')
+                fb_alnum = ''.join(c for c in fb if c.isalnum())
+                if nk in fb_alnum and (f'_{rep}_' in fb or f'_r{rep}_' in fb):
+                    matched_u = f
+                    break
+            if matched_u is None:
+                continue
+            try:
+                tr, yv = [], []
+                with open(os.path.join(csv_dir, matched_u), encoding='utf-16') as fh:
+                    for line in fh:
+                        parts = line.strip().split('\t')
+                        if len(parts) >= 2:
+                            try:
+                                tr.append(float(parts[0]))
+                                yv.append(float(parts[1]))
+                            except ValueError:
+                                pass
+                if len(tr) >= 5:
+                    uib_t_all.append(np.array(tr) + inj['t_hplc'])
+                    uib_y_all.append(np.array(yv))
+            except Exception as e:
+                logger.debug("UIB CSV read error %s: %s", matched_u, e)
+    if uib_t_all:
+        t_uib_cont = np.concatenate(uib_t_all)
+        y_uib_cont = np.concatenate(uib_y_all)
+        _ou = np.argsort(t_uib_cont)
+        t_uib_cont = t_uib_cont[_ou]
+        y_uib_cont = y_uib_cont[_ou]
+    else:
+        t_uib_cont = np.array([])
+        y_uib_cont = np.array([])
+
     # Delay statistics
     delays = [p['delay_real'] for p in per_injection
               if p.get('delay_real') is not None and not p.get('is_control')]
@@ -3617,6 +3664,7 @@ def build_bp_continuous_dad254(result):
 
     alignment = {
         'dad254_continuous': {'t': t_dad_cont.tolist(), 'y': y_dad_cont.tolist()},
+        'uib_continuous': {'t': t_uib_cont.tolist(), 'y': y_uib_cont.tolist()},
         'toc_continuous': {'t': t_toc.tolist(), 'y': y_toc_clean.tolist()},
         'per_injection': per_injection,
         'toc_timeouts': toc_timeouts,
