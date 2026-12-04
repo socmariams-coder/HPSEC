@@ -707,6 +707,37 @@ def test_delay_implausible_column():
           "is_delay_implausible" in src_apply)
 
 
+def test_verificar_grafics_khp_signatura():
+    """Verificar: _update_graphs ha de cridar plot_replicas amb arguments
+    compatibles amb la signatura real (abans: 3 args vs 2 → TypeError → el KHP
+    no es dibuixava mai)."""
+    import inspect
+    from types import SimpleNamespace
+    from gui.widgets.calibrate_panel.panel import CalibratePanel
+    from gui.widgets.calibrate_panel.graph_widgets import KHPReplicaGraphWidget
+    print("\n[Verificar] gràfics KHP: crida compatible amb plot_replicas")
+    sig = inspect.signature(KHPReplicaGraphWidget.plot_replicas)
+    calls = []
+
+    class _Rec:
+        def plot_replicas(self, *a, **k):
+            calls.append((a, k))
+    fake = SimpleNamespace(replica_graphs=_Rec(),
+                           graphs_group=SimpleNamespace(setVisible=lambda v: None),
+                           _extract_all_replicas=lambda d: d if isinstance(d, list) else [])
+    CalibratePanel._update_graphs(fake, {"khp_data_direct": [{"filename": "KHP2_R1"}]})
+    ok = False
+    if calls:
+        a, k = calls[0]
+        try:
+            sig.bind(object(), *a, **k)
+            ok = True
+        except TypeError:
+            ok = False
+    check("plot_replicas cridat", bool(calls))
+    check("arguments compatibles amb la signatura", ok)
+
+
 def test_parada_no_es_mostra():
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
@@ -766,7 +797,8 @@ if __name__ == "__main__":
               test_reclassify_i_signal_cal,
               test_ref_309_column_khp,
               test_delay_implausible_column,
-              test_parada_no_es_mostra):
+              test_parada_no_es_mostra,
+              test_verificar_grafics_khp_signatura):
         try:
             t()
         except Exception as e:

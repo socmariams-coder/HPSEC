@@ -239,3 +239,23 @@ files; NO cal restaurar la còpia de les 13:51:50». **És fals.**
   43,637 de les hores.
 - Per evitar-ho: test de referència (14:43), BLOCKER de delay implausible (14:47) i regla a
   `CLAUDE.md` (14:51).
+
+---
+
+## 2026-12-04 15:30 — Verificar: el KHP no es dibuixava (crida a plot_replicas)
+
+**Tasca:** a Verificar els gràfics de rèpliques KHP no es dibuixaven mai (log: `TypeError:
+plot_replicas() takes 2 positional arguments but 3 were given`, capturat → recuadre buit).
+
+**Fitxers modificats:**
+- `gui/widgets/calibrate_panel/panel.py` — `_update_graphs`: `plot_replicas(direct_list)`
+  (sobrava l'argument `None`; desajust entre `64ed71c`, que va deixar la crida amb 2 args, i
+  `67fff7f`, que va treure el paràmetre UIB de la funció).
+- `test_robustesa_audit.py` — `test_verificar_grafics_khp_signatura`: crida el `_update_graphs`
+  real i comprova que els arguments encaixen amb la signatura real de `plot_replicas`.
+
+**Tests:** sense l'arreglo el test falla; amb l'arreglo passa. Suite completa → OK (veure commit).
+
+**Pendent/dubtós:** no comprovat amb la GUI real (la 309 està sense calibrar). Queden dos
+problemes a Verificar, en curs: el continu DOC/DAD/UIB no es dibuixa i el selector mostra
+COLUMN i BP per a la 309.

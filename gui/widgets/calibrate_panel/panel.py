@@ -1485,7 +1485,7 @@ class CalibratePanel(QWidget):
 
         if has_graphs:
             self.graphs_group.setVisible(True)
-            self.replica_graphs.plot_replicas(direct_list, None)
+            self.replica_graphs.plot_replicas(direct_list)
         else:
             self.graphs_group.setVisible(False)
 
