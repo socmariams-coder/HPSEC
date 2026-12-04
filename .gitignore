@@ -91,7 +91,6 @@ report_salt_boundary.*
 regenerate_calibration_history.py
 regenerate_masterfiles.py
 reset_and_batch.py
-hpsec_reset.py
 verify_json_identity.py
 train_humic_model.py
 update_uib_sensitivity.py
