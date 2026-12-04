@@ -161,3 +161,23 @@ Tests de referència tornats a passar **després** del reimport: pic DOC KHP2_R1
   d'aturada, no es detectarà.
 - Les files TOC del període de la PARADA segueixen al 2-TOC/4-TOC_CALC (no s'assignen a cap
   mostra importada); no afecta les finestres de la resta.
+
+---
+
+## 2026-12-04 14:51 — CLAUDE.md: regla de verificació amb tests de referència (punt 5)
+
+**Tasca:** fixar per escrit què vol dir «verificat».
+
+**Fitxers modificats:** `CLAUDE.md` — instrucció 8 a «Instructions for Claude»: «Ningún cambio
+en importación, delay o calibración se da por terminado sin pasar los tests de referencia con
+datos reales. Verificar significa comprobar posiciones de pico y ppm, no número de filas o
+puntos.» + punter als tests de referència.
+
+**Tests:** cap canvi de codi (no aplica).
+
+**Pendent/dubtós:**
+- El test de referència de la 309 comprova posició de pic i delay, però **no ppm** (la 309
+  està en reset després del reimport, sense calibració). La regla exigeix ppm: cal afegir el
+  valor de ppm de referència quan la 309 es torni a calibrar i la usuària el validi.
+- Només hi ha 1 seqüència de referència (COLUMN). Falten BP, CAL, DUAL i una amb mostres
+  reals (les ha de triar la usuària).

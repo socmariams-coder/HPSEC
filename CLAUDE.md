@@ -376,6 +376,10 @@ All exploratory scripts and results live in `research/` — NOT part of the prod
 7. **Working Notes**: Actualitzar la secció Working Notes cada vegada que es toca un tema nou
    rellevant (NO només al final de sessió). Incloure context, decisions, dades trobades.
    Això és CRÍTIC — l'usuari no ha de re-explicar context entre sessions.
+8. **Ningún cambio en importación, delay o calibración se da por terminado sin pasar los
+   tests de referencia con datos reales. Verificar significa comprobar posiciones de pico y
+   ppm, no número de filas o puntos.** (Tests de referència: `test_ref_309_column_khp` i
+   següents a `test_robustesa_audit.py`.)
 
 ## Working notes
 
