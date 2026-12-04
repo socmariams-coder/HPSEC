@@ -113,6 +113,19 @@ ANOMALY_CATALOG = {
                    "real dels rellotges); no donar per bona la quantificació BP fins "
                    "que cada injecció casi amb el seu pic TOC"),
     },
+    "IMP_HPLC_EMPTY": {
+        "severity": WarningLevel.BLOCKER,
+        "label": "Full HPLC sense injeccions",
+        "icon": "!",
+        "description": ("El full 1-HPLC-SEQ del MasterFile no conté cap injecció "
+                        "(només la capçalera) — la seqüència no es pot processar"),
+        "stage": "import",
+        "repairable": False,
+        "invalidates": True,
+        "action": ("Revisar el MasterFile: regenerar-lo des de RAWDATA o copiar-hi les "
+                   "injeccions al full 1-HPLC-SEQ. Comprovar també que la còpia local "
+                   "(Dades3) no estigui desincronitzada amb l'original (OneDrive/SharePoint)"),
+    },
     "IMP_SHORT_CHROMATOGRAM": {
         "severity": WarningLevel.BLOCKER,
         "label": "Cromatograma truncat",

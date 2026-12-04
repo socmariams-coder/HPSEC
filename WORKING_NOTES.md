@@ -160,8 +160,19 @@ hores 0-INFO mal anotades), ara totes 3 corregides via Net delay (Suite) + backu
   **277** +62,64 → −0,76 (20/20 OK, 20/20 consistents a la mesura).
 - **261C_SEQ_BP**: 12/13 — alineació BONA (+1,95), 1 injecció feble/absent
   (`2025-PTLL-03-04`), NO és desalineació → revisar només aquella mostra, no corregir delay.
-- **261D_SEQ_BP**: import FALLA ("No s'ha trobat fulla 1-HPLC-SEQ al MasterFile") — MasterFile
-  incomplet, no és problema d'alineació; no processable fins arreglar el fitxer.
+- **261D_SEQ_BP**: import FALLA — el MasterFile de Dades3 (`261_2_MasterFile.xlsx`, nom
+  estrany) té el full `1-HPLC-SEQ` BUIT (només capçalera, 1×17). A OneDrive
+  (`UdG365_HPLC-DAD - General\Dades\261D_SEQ_BP\`) NO hi ha MasterFile corregit: hi ha
+  `261C_SEQ_v11.xlsx` (mal anomenat/ubicat, és 261C) amb injeccions al full `1-HPLC-SEQ_RAW`.
+  O sigui: la còpia local està buida en aquell full i l'original tampoc és un MasterFile vàlid
+  de 261D. No és problema d'alineació.
+  → **FIX Suite (2026-12-04): nota clara per full HPLC buit.** Codi nou `IMP_HPLC_EMPTY`
+  (BLOCKER) a ANOMALY_CATALOG. `parse_injections_from_masterfile` ara distingeix full FALTA
+  vs full BUIT (missatge específic). `_generate_import_warnings` encamina l'error buit a
+  IMP_HPLC_EMPTY i ja no duplica els "ERROR:" com a IMP_NOTICE. El camí de retorn anticipat
+  (sense injeccions) ara TAMBÉ genera warnings_structured (abans sortia sense nota a la barra).
+  L'acció de la nota recorda comprovar la sync Dades3↔OneDrive. Verificat amb 261D: 1 nota
+  blocker neta. Tests 77/0.
 - Altres 18 BP: OK.
 
 **Pendent:** re-importar+re-analitzar 307/308/277 al dashboard (àrees velles dolentes);

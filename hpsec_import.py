@@ -1820,8 +1820,13 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
     df_seq = master_data.get("hplc_seq")
     if df_seq is None:
         df_seq = master_data.get("seq")
-    if df_seq is None or (hasattr(df_seq, 'empty') and df_seq.empty):
-        return [], ["ERROR: No s'ha trobat fulla 1-HPLC-SEQ al MasterFile"], 0
+    if df_seq is None:
+        return [], ["ERROR: No s'ha trobat el full 1-HPLC-SEQ al MasterFile"], 0
+    if hasattr(df_seq, 'empty') and df_seq.empty:
+        # El full hi és però només té la capçalera (cap injecció): cas típic d'una
+        # còpia local desincronitzada o un MasterFile mig generat. Missatge clar.
+        return [], ["ERROR: El full 1-HPLC-SEQ del MasterFile és buit "
+                    "(cap injecció registrada, només la capçalera)"], 0
 
     # ==========================================================================
     # AUTO-CORRECCIÓ: dades desplaçades a les columnes G-L (duplicats '.1')
@@ -3188,7 +3193,14 @@ def _generate_import_warnings(result: dict) -> list:
 
     # 1. Errors crítics (BLOCKER)
     for error in result.get("errors", []):
-        if "no data" in error.lower() or "buida" in error.lower() or "empty" in error.lower():
+        el = error.lower()
+        if "1-hplc-seq" in el and ("buit" in el or "cap injecci" in el):
+            # Full HPLC present però sense injeccions (cas típic: còpia local
+            # desincronitzada). Nota clara i específica, no "no s'ha trobat".
+            a = create_anomaly("IMP_HPLC_EMPTY")
+            a["message"] = error
+            warnings.append(a)
+        elif "no data" in error.lower() or "buida" in error.lower() or "empty" in error.lower():
             warnings.append(create_anomaly("IMP_NO_DATA"))
         elif "uib" in error.lower() and ("missing" in error.lower() or "falt" in error.lower()):
             warnings.append(create_anomaly("IMP_MISSING_UIB"))
@@ -3225,6 +3237,10 @@ def _generate_import_warnings(result: dict) -> list:
     )
     for w_str in result.get("warnings", []):
         if not isinstance(w_str, str) or not w_str.strip():
+            continue
+        # Els "ERROR: ..." ja els tracta la secció 1 (errors crítics) com a blocker;
+        # no els repetim aquí com a IMP_NOTICE (evita nota duplicada).
+        if w_str.strip().upper().startswith("ERROR"):
             continue
         w_lower = w_str.lower()
         if any(s in w_lower for s in _skip_notices):
@@ -4224,6 +4240,11 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 result["errors"].extend(specific_errors)
             else:
                 result["errors"].append("No s'han trobat injeccions al MasterFile")
+            # Generar la nota estructurada ABANS de sortir: aquest camí de retorn
+            # anticipat no arriba al bloc final que omple warnings_structured, i sense
+            # això la barra d'avisos de la Suite no mostraria res (p.ex. full HPLC buit).
+            result["warnings_structured"] = _generate_import_warnings(result)
+            result["warning_level"] = get_max_warning_level(result["warnings_structured"])
             return result
 
         # Crear llista de mostres vàlides
