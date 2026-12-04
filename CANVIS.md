@@ -348,3 +348,24 @@ trams sense delay de bloc.
 - El delay de seqüència de la 309 al continu (44,46, mesurat pel KHP sobre el rellotge) difereix
   0,8 min del de les hores (43,637): és el desfàs DOC−254 del pic KHP.
 - No verificat a la GUI real: cal reobrir la Suite (la instància oberta porta el codi anterior).
+
+---
+
+## 2026-12-04 16:15 — Documentació: FLUX_DADES.md i WORKING_NOTES.md al dia
+
+**Tasca:** els dos documents de context no recollien els canvis d'avui.
+
+**Fitxers modificats:**
+- `FLUX_DADES.md` — §1: el delay del 0-INFO inclou la fila `Net delay (Suite)` i es propaga a
+  cada reimportació; PARADA; tests que reescriuen 4-TOC_CALC. §3: `import_from_manifest` ja
+  carrega dades. §3b nova: continu de Verificar (construcció, BP vs COLUMN, emparellament
+  exacte, buits, `doc_display_shift`). §4: confirmació explícita, `CAL_DELAY_IMPLAUSIBLE`.
+  §5: el reset no toca el REGISTRY → el selector de Verificar el llegeix. §6: estat del Revisat,
+  registre sense guarda, tests de referència.
+- `WORKING_NOTES.md` — secció de la sessió (regressió, valors de referència 309, registre,
+  continu, defenses, següent pas).
+
+**Tests:** cap canvi de codi (no aplica).
+
+**Pendent/dubtós:** `CLAUDE.md` «Feature status» no té entrada per a aquests canvis (són
+correccions, no funcionalitats).

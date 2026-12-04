@@ -6,6 +6,30 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-12-04
 
+### 309 COLUMN: regressió de delay, registre contaminat i continu de Verificar (2026-12-04 tarda)
+
+Detall per canvi a `CANVIS.md`; mapa actualitzat a `FLUX_DADES.md` (§1, §3b, §4, §5, §6).
+- **Regressió (meva, `30b3e9b`):** obrir a COLUMN el bloc d'alineació BP va fer córrer
+  `reassign_bp_by_dad254` (finestres de 11 min) → DOC retallat → desfàs fals −17,9 →
+  «Corregir delay» va escriure `Net delay (Suite)=25.7059` al 0-INFO → pic DOC KHP a 40,68.
+  La meva «verificació» comptava files; era fals que el MasterFile fos correcte.
+  Restaurat el backup 13:51:50 (erroni a `309_SEQ_MasterFile_ERRONI.xlsx`).
+- **Valors de referència 309** (KHP2_R1): pic DOC 22,75 min (4-TOC_CALC), 254 nm 21,93,
+  delay hores 43,637, ≥1100 punts. `direct.t` de la Suite té t=0 a l'inici de finestra
+  (1,45 min abans de la injecció) → pic 24,20, DOC−254 = +2,27 (obert, decisió pendent).
+  Delay mesurat pel KHP al continu: 44,46.
+- **Registre contaminat:** KHP_History tenia una entrada 309 «BP» (shift +17,93) i QC_History
+  dues de la regressió → selector COLUMN/BP a Verificar. Tretes (còpies `.bak_…regressio309`).
+  Sospitosa antiga NO tocada: 303 COLUMN shift +15,2 (15/10).
+- **Continu de Verificar:** emparellament per subcadena («MQ» dins «MQ1_…») posava `MQ_1.CSV`
+  a MQ1 i la UIB de la PARADA a MQ rèp. 2; DOC sense desplaçar fora dels blocs KHP (reserva 0).
+  Arreglat: nom exacte + ordre d'aparició, DAD1A (=254, corr 0,999), buits, delay de seqüència.
+  8 SEQ BP comparades: 0 delays i 0 fitxers canviats.
+- **Defenses noves:** test de referència 309 (detecta l'ERRONI), BLOCKER
+  `CAL_DELAY_IMPLAUSIBLE` (COLUMN >3 min), regla 8 a `CLAUDE.md`, PARADA no és mostra.
+- **Següent (revisor):** emparellador únic fitxer↔injecció per a tota la Suite + manifest com
+  a font única amb huella (sha256/mida/mtime) + procedència visible.
+
 ### Règims: el "nou règim" és canvi del DETECTOR TOC, no columna ni química (2026-12-04)
 
 **Pregunta de la Maria:** amb el règim nou els pics BP semblen eluir més d'hora I

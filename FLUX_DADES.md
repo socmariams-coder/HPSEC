@@ -28,6 +28,15 @@ Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
 - **Importar reescriu sempre `4-TOC_CALC`** al MasterFile (recalcul des de les hores
   HPLC/TOC). Per tant, re-importar una seqüència "anul·lada" la torna a deixar amb
   aquesta fulla i amb `import_manifest.json` → torna a sortir processada.
+- **El delay que fa servir és el del 0-INFO, inclosa la fila `Net delay (Suite)`** si
+  existeix (`read_current_delay`). Aquesta fila l'escriu «Corregir delay» de Verificar.
+  Un override dolent es propaga a cada reimportació (cas 309, 04/12: 25,7059 → pic DOC
+  KHP a 40,68 en lloc de 22,75). Per això en COLUMN, |shift DOC−254| > 3 min és el
+  BLOCKER `CAL_DELAY_IMPLAUSIBLE` i el botó no s'ofereix (§4).
+- **Injeccions amb mètode `*PARADA*`** (aturada de l'equip) no s'importen com a mostra
+  (avís propi). Sí que formen part del continu de Verificar (§3b): són temps real del TOC.
+- Els **tests** `test_291_doc_direct_recovered` i `test_303_analyze_ok` criden
+  `import_sequence` → reescriuen el `4-TOC_CALC` de la 291 i la 303 a cada execució.
 
 ---
 
@@ -70,6 +79,34 @@ Conseqüència:
 Guarda que NO està al camí de preload (però sí a `import_from_manifest`):
 "manifest antic sense DOC Direct → reimportació completa" (`hpsec_import.py` ~L5564).
 
+Nota: `import_from_manifest` per defecte JA carrega les dades (`data_deferred=False`);
+`ensure_data_loaded` llavors no fa res. Per forçar-ne la recàrrega (p. ex. per construir
+el continu) cal posar `data_deferred=True` abans (és el que fan el worker i el panell).
+
+---
+
+## 3b. Continu de Verificar (`bp_alignment`) — BP i COLUMN
+
+Gràfic DOC (blau) + DAD 254 (verd) + UIB (morat) al llarg de tota la seqüència.
+
+- **No es desa al manifest.** Es construeix a `ensure_data_loaded` (quan les dades es
+  recarreguen) o, en carregar una calibració existent, a
+  `CalibratePanel._build_alignment_if_missing`. El worker de calibració també el regenera.
+- **`build_bp_continuous_dad254`** (`hpsec_import.py`) construeix el continu i els delays
+  per injecció. Els delays per injecció els fa servir el **bypass**
+  (`reassign_bp_by_dad254`, que reassigna finestres DOC de ~11 min): **només BP**. En COLUMN
+  el continu és només un overlay (reassignar-hi retallava el DOC a 11 min: regressió 04/12).
+- **Emparellament fitxer ↔ injecció EXACTE:** nom sencer normalitzat == nom del fitxer, i
+  rèplica = **ordre d'aparició del nom** a 1-HPLC-SEQ (és la numeració dels fitxers Agilent;
+  NO la columna Inj#: la PARADA de la 309 té Inj#=1 i el fitxer és `MQ1_2`). Un fitxer no
+  es reutilitza mai. DAD: `Export3d/{nom}_{n}.CSV` (columna 254) o, si no n'hi ha,
+  `CSV/{nom}_{n}_DAD1A.CSV` (= 254 nm). UIB: `CSV/{nom}_{n}_UIB*.CSV`.
+- **Buits:** entre trams sense dades hi ha un NaN (el gràfic no els uneix amb línia).
+- **Desplaçament del DOC** (`doc_display_shift`): cada tram del TOC es desplaça pel delay
+  del seu bloc (entre timeouts) si n'hi ha de mesurat; la resta, pel **delay de la
+  seqüència** (`delay_sequence` = mediana dels delays mesurats, o l'esperat del 0-INFO /
+  hores). Mai 0. El slider hi suma un offset.
+
 ---
 
 ## 4. Avisos: catàleg únic, tres representacions
@@ -82,7 +119,10 @@ Guarda que NO està al camí de preload (però sí a `import_from_manifest`):
   3. camps específics d'etapa: `khp_warnings` (Verificar), `anomalies` (Analitzar).
 - Confirmació: `warnings_confirmed` pot ser `True` o un dict amb `marked_as_ok=true`
   (+ `reviewer`, `user_note`, `timestamp`). Una etapa amb avisos **confirmats** es
-  considera "ok".
+  considera "ok". Només compta una confirmació **explícita**
+  (`_confirmation_is_positive`): `False` (el que escriu la importació per defecte) no.
+- Verificar (COLUMN): `CAL_DELAY_IMPLAUSIBLE` (blocker) si |shift DOC−254| del KHP > 3 min
+  (`is_delay_implausible`). No és a `HARD_BLOCK_CODES`: se supera amb nota.
 
 **Decisió d'estat** (`_detect_completed_stages`): una etapa és "warning" si té avisos
 significatius (severity blocker/warning) **i no estan confirmats**; altrament "ok".
@@ -104,6 +144,10 @@ Cascade des de l'etapa X cap avall. `user_notes.json` **no** s'esborra mai.
 
 **No** toca el MasterFile (la fulla `4-TOC_CALC` es regenera a la propera importació).
 **No** toca el `REGISTRY` global (la calibració registrada d'una SEQ hi segueix).
+Conseqüència: si una SEQ no té calibració local (p. ex. després d'un reset), Verificar
+omple el **selector de condicions** des de `REGISTRY/KHP_History.json`. Una entrada
+dolenta al registre hi apareix i es pot carregar (cas 309, 04/12: entrada «BP» amb shift
++17,93 escrita durant la regressió; treta, còpia `.bak_20261204_1535_regressio309`).
 
 ---
 
@@ -115,7 +159,13 @@ Cascade des de l'etapa X cap avall. `user_notes.json` **no** s'esborra mai.
   totes les pantalles.
 - **"Revisat" sense empremta de dades**: una revisió antiga sobreviu a una
   reimportació i "tapa" avisos nous. → Objectiu: el `warnings_confirmed` hauria de
-  portar un fingerprint de les dades i caducar si canvien.
+  portar un fingerprint de les dades i caducar si canvien. (Parcial 04/12: ja només
+  compta la confirmació explícita; el fingerprint segueix pendent.)
+- **El registre (`KHP_History`/`QC_History`) no té cap guarda**: hi pot entrar una
+  calibració amb mode diferent del de la SEQ o amb delay implausible (el BLOCKER actua a
+  Verificar, no al registre).
+- **Tests de referència amb dades reals** (regla 8 de `CLAUDE.md`): de moment només la
+  309 (COLUMN; pic, delay i continu). Falten BP, CAL, DUAL i una amb mostres, i el ppm.
 - **Reset sense previsualització**: convindria un diàleg "s'esborraran aquests
   fitxers, es mantindran aquests altres".
 - Tres numeracions d'etapes (§2): unificar cap a un sol model.
