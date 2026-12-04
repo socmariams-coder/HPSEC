@@ -738,6 +738,45 @@ def test_verificar_grafics_khp_signatura():
     check("arguments compatibles amb la signatura", ok)
 
 
+def test_verificar_continu_column_309():
+    """Verificar: en carregar una calibració existent (sense worker) el continu
+    DOC/DAD 254 s'ha de construir també en COLUMN. 309 real, només lectura:
+    hash del MasterFile igual abans/després; el KHP manté el DOC sencer."""
+    import hashlib
+    import numpy as np
+    from types import SimpleNamespace
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
+    if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
+        print("\n[Verificar continu 309] (saltat: sense manifest)")
+        return
+    print("\n[Verificar continu 309] COLUMN: continu construït en carregar")
+    from hpsec_import import import_from_manifest, ensure_data_loaded
+    from gui.widgets.calibrate_panel.panel import CalibratePanel
+    h0 = hashlib.md5(open(mf, "rb").read()).hexdigest()
+    fake = SimpleNamespace(main_window=SimpleNamespace(set_status=lambda *a, **k: None))
+
+    # Cas 1: precarregat lleuger (diferit), com el dashboard
+    imp = import_from_manifest(seq)
+    check("manifest sense bp_alignment (punt de partida)", not imp.get("bp_alignment"))
+    al = CalibratePanel._build_alignment_if_missing(fake, imp)
+    t = np.asarray((al or {}).get("toc_continuous", {}).get("t", []))
+    td = np.asarray((al or {}).get("dad254_continuous", {}).get("t", []))
+    print(f"   continu: TOC {len(t)} punts, DAD254 {len(td)} punts")
+    check("cas diferit: continu TOC construït (>1000 punts)", len(t) > 1000)
+    check("cas diferit: continu DAD254 construït", len(td) > 0)
+    rep = imp["samples"]["KHP2"]["replicas"]["1"]["direct"]
+    check("KHP2_R1 DOC sencer (>=1100 punts, sense retall BP)", len(rep["t"]) >= 1100)
+
+    # Cas 2: dades ja carregades però sense alineació
+    imp2 = ensure_data_loaded(import_from_manifest(seq))
+    imp2.pop("bp_alignment", None)
+    al2 = CalibratePanel._build_alignment_if_missing(fake, imp2)
+    check("cas carregat: continu construït",
+          len((al2 or {}).get("toc_continuous", {}).get("t", [])) > 1000)
+    check("MasterFile intacte (hash)", hashlib.md5(open(mf, "rb").read()).hexdigest() == h0)
+
+
 def test_parada_no_es_mostra():
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
@@ -798,7 +837,8 @@ if __name__ == "__main__":
               test_ref_309_column_khp,
               test_delay_implausible_column,
               test_parada_no_es_mostra,
-              test_verificar_grafics_khp_signatura):
+              test_verificar_grafics_khp_signatura,
+              test_verificar_continu_column_309):
         try:
             t()
         except Exception as e:

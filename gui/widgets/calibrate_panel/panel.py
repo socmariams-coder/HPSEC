@@ -2432,6 +2432,24 @@ class CalibratePanel(QWidget):
 
         parent_layout.addWidget(self.delay_group)
 
+    def _build_alignment_if_missing(self, imported):
+        """Construeix imported['bp_alignment'] (continu DOC/DAD/UIB) si falta.
+        Retorna l'alineació o None. Usa ensure_data_loaded (mateix camí que el
+        worker); en COLUMN no reassigna finestres (només overlay)."""
+        if imported.get("bp_alignment"):
+            return imported["bp_alignment"]
+        try:
+            from hpsec_import import ensure_data_loaded
+            try:
+                self.main_window.set_status("Construint el continu DOC/DAD 254...", 0)
+            except Exception:
+                pass
+            imported["data_deferred"] = True
+            ensure_data_loaded(imported)
+        except Exception as e:
+            logger.warning("No s'ha pogut construir el continu d'alineació: %s", e)
+        return imported.get("bp_alignment")
+
     def _update_toc_alignment(self, result):
         """Show TOC+DAD254 alignment for BP sequences with interactive slider."""
         imported = self.main_window.imported_data
@@ -2447,6 +2465,10 @@ class CalibratePanel(QWidget):
             return
 
         align = imported.get("bp_alignment")
+        if not align:
+            # El manifest no desa bp_alignment: en carregar una calibració existent
+            # (sense passar pel worker) cal construir-lo aquí perquè es vegi el continu.
+            align = self._build_alignment_if_missing(imported)
         if not align:
             self._toc_align_group.setVisible(False)
             return

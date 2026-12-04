@@ -44,9 +44,10 @@ class CalibrateWorker(QThread):
                         2 + int(pct * 0.15), msg  # 2-17% del total
                     ),
                 )
-            # BP: regenerar bp_alignment si no present (ex: refer sobre SEQ ja importada)
+            # BP/COLUMN: regenerar bp_alignment (continu de Verificar) si no present
+            # (ex: refer sobre SEQ ja importada). COLUMN: només overlay, sense reassign.
             elif (self.imported_data
-                  and self.imported_data.get("method", "").upper() == "BP"
+                  and self.imported_data.get("method", "").upper() in ("BP", "COLUMN")
                   and not self.imported_data.get("bp_alignment")):
                 from hpsec_import import ensure_data_loaded
                 progress_cb(2, "Alineant BP per DAD254...")

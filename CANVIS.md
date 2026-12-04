@@ -259,3 +259,46 @@ plot_replicas() takes 2 positional arguments but 3 were given`, capturat → rec
 **Pendent/dubtós:** no comprovat amb la GUI real (la 309 està sense calibrar). Queden dos
 problemes a Verificar, en curs: el continu DOC/DAD/UIB no es dibuixa i el selector mostra
 COLUMN i BP per a la 309.
+
+---
+
+## 2026-12-04 15:40 — Verificar: selector COLUMN/BP a la 309 (registre contaminat) i continu no dibuixat
+
+**Tasca:** a Verificar la 309 mostrava un selector «COLUMN / BP» i el continu DOC/DAD 254 no
+es dibuixava.
+
+**Causa 1 — selector:** la 309 no té calibració local (reset), així que el selector s'omple del
+`REGISTRY/KHP_History.json`. Hi havia una entrada `309_SEQ` amb `mode=BP`,
+`cal_id CAL_20261204_135244`, `date_processed 2026-12-04T13:52:44`, `shift_min=+17,93`,
+`t_retention=4,0`, marcada `valid_for_calibration=True` i activa: escrita durant la regressió
+de COLUMN (finestres de bypass de 11 min). Al `QC_History.json`, dues entrades de la 309 de la
+mateixa finestra (13:50:25, abans de «Corregir delay»; 13:52:45, després).
+
+**Dades modificades (fora de git):**
+- `Dades3/REGISTRY/KHP_History.json` — treta l'entrada `CAL_20261204_135244` (76 → 75).
+- `Dades3/REGISTRY/QC_History.json` — tretes les entrades 309 de 13:50:25 i 13:52:45 (37 → 35).
+- Còpies: `*.bak_20261204_1535_regressio309` (estat anterior complet, recuperable).
+- Es conserven les entrades 309 de les 00:04 (COLUMN, shift −2,27).
+
+**Causa 2 — continu:** `bp_alignment` no es desa al manifest; només es reconstruïa al worker
+de calibració i només en BP. En carregar una calibració existent (sense worker) en COLUMN, no hi
+era → el grup s'amagava.
+
+**Fitxers modificats:**
+- `gui/widgets/calibrate_panel/panel.py` — `_build_alignment_if_missing` (via
+  `ensure_data_loaded`, el mateix camí que el worker); `_update_toc_alignment` el crida si falta.
+- `gui/widgets/calibrate_panel/worker.py` — la regeneració de `bp_alignment` també per COLUMN
+  (en COLUMN només overlay; la reassignació segueix només BP).
+- `test_robustesa_audit.py` — `test_verificar_continu_column_309` (309 real, només lectura).
+
+**Tests:** test nou → continu TOC 18532 punts, DAD254 22500, KHP2_R1 DOC ≥1100 punts (sense
+retall), MasterFile amb hash idèntic; en tots dos camins (precarregat diferit i ja carregat).
+Sense l'arreglo falla (mètode inexistent). Suite completa → OK. Tests de referència 309 OK.
+
+**Pendent/dubtós:**
+- Entrada antiga sospitosa NO tocada: `303_SEQ` COLUMN (15/10/2026) amb `shift_min=+15,2` i
+  `t_retention=5,8`, activa al KHP_History. La 303 ja és coneguda com a invàlida (règim nou
+  sense recta); decidir si es treu.
+- No hi ha cap guarda que impedeixi registrar al KHP_History una entrada amb mode diferent del de
+  la SEQ o amb delay implausible (el BLOCKER de les 14:47 actua a Verificar, no al registre).
+- Construir el continu en carregar triga uns segons (fil de la GUI).
