@@ -99,49 +99,6 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Corregir MasterFile (Inj# duplicat)",
     },
-    "IMP_BP_ALIGN_INCOMPLETE": {
-        "severity": WarningLevel.WARNING,
-        "label": "Alineació BP incompleta",
-        "icon": "!",
-        "description": ("Injeccions BP amb pic DAD254 que no han trobat el seu pic "
-                        "TOC: possible desalineació (BP és curt → risc d'assignació "
-                        "incorrecta) o hores HPLC/TOC mal anotades al 0-INFO"),
-        "stage": "import",
-        "repairable": False,
-        "invalidates": False,
-        "action": ("Revisar hores HPLC/TOC del 0-INFO (han de reflectir el desfase "
-                   "real dels rellotges); no donar per bona la quantificació BP fins "
-                   "que cada injecció casi amb el seu pic TOC"),
-    },
-    "IMP_TOC_POINTS_ANOMALOUS": {
-        "severity": WarningLevel.WARNING,
-        "label": "Recompte de punts DOC anòmal",
-        "icon": "!",
-        "description": ("Alguna injecció té un nombre de punts DOC assignats molt "
-                        "diferent de l'esperat (durada d'un run / 4s, descomptant "
-                        "timeouts). Check físic independent del rellotge: massa punts = "
-                        "absorbeix cua o veí; massa pocs = finestra buida / mala "
-                        "alineació"),
-        "stage": "import",
-        "repairable": False,
-        "invalidates": False,
-        "action": ("Verificar l'assignació TOC→injecció al pas Verificar; revisar el "
-                   "net delay i que la finestra de cada injecció estigui ben acotada "
-                   "a la durada d'un run"),
-    },
-    "IMP_HPLC_EMPTY": {
-        "severity": WarningLevel.BLOCKER,
-        "label": "Full HPLC sense injeccions",
-        "icon": "!",
-        "description": ("El full 1-HPLC-SEQ del MasterFile no conté cap injecció "
-                        "(només la capçalera) — la seqüència no es pot processar"),
-        "stage": "import",
-        "repairable": False,
-        "invalidates": True,
-        "action": ("Revisar el MasterFile: regenerar-lo des de RAWDATA o copiar-hi les "
-                   "injeccions al full 1-HPLC-SEQ. Comprovar també que la còpia local "
-                   "(Dades3) no estigui desincronitzada amb l'original (OneDrive/SharePoint)"),
-    },
     "IMP_SHORT_CHROMATOGRAM": {
         "severity": WarningLevel.BLOCKER,
         "label": "Cromatograma truncat",

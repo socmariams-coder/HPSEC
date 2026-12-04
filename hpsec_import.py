@@ -1820,13 +1820,8 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
     df_seq = master_data.get("hplc_seq")
     if df_seq is None:
         df_seq = master_data.get("seq")
-    if df_seq is None:
-        return [], ["ERROR: No s'ha trobat el full 1-HPLC-SEQ al MasterFile"], 0
-    if hasattr(df_seq, 'empty') and df_seq.empty:
-        # El full hi és però només té la capçalera (cap injecció): cas típic d'una
-        # còpia local desincronitzada o un MasterFile mig generat. Missatge clar.
-        return [], ["ERROR: El full 1-HPLC-SEQ del MasterFile és buit "
-                    "(cap injecció registrada, només la capçalera)"], 0
+    if df_seq is None or (hasattr(df_seq, 'empty') and df_seq.empty):
+        return [], ["ERROR: No s'ha trobat fulla 1-HPLC-SEQ al MasterFile"], 0
 
     # ==========================================================================
     # AUTO-CORRECCIÓ: dades desplaçades a les columnes G-L (duplicats '.1')
@@ -2535,22 +2530,6 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
         pass
     pre_margin_ns = pre_margin_min * 60 * 1e9  # nanoseconds
 
-    # Durada d'un run (Z) = cadència mediana entre injeccions consecutives. Serveix per
-    # ACOTAR la finestra de cada injecció (sobretot l'última) i per validar el recompte
-    # de punts. Els timeouts no hi afecten: Z és temps de rellotge, no recompte.
-    if len(hplc_times) >= 2:
-        _d = np.diff(hplc_times).astype('timedelta64[s]').astype(float) / 60.0
-        run_duration_min = float(np.median(_d))
-    else:
-        run_duration_min = None
-    # Timeouts del TOC: gaps de mostreig > 8s (el TOC mostreja cada ~4s). Guardem
-    # (instant_d_inici, durada_segons) per descomptar-los del recompte esperat.
-    toc_gaps = []
-    for _i in range(1, len(toc_timestamps)):
-        _dt = (toc_timestamps[_i][1] - toc_timestamps[_i - 1][1]).total_seconds()
-        if _dt > 8.0:
-            toc_gaps.append((toc_timestamps[_i - 1][1], _dt))
-
     rows = []
     for toc_row, toc_time in toc_timestamps:
         hora_hplc = toc_time - pd.Timedelta(minutes=net_delay_min)
@@ -2567,15 +2546,6 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
             sample = hplc_samples[inj_index - 1]
             inj_start = pd.Timestamp(hplc_times[inj_index - 1])
             temps_rel = (hora_hplc - inj_start).total_seconds() / 60.0
-            # Acotar a la durada d'un run (Z): el TOC segueix gravant després de
-            # l'última injecció (el tècnic no atura l'instrument). Aquestes files de
-            # cua NO pertanyen a cap injecció; sense el límit totes queien a l'última
-            # (p.ex. 1866 files / 124 min en una punxada de ~16 min → àrea = brossa).
-            if (run_duration_min is not None
-                    and temps_rel > run_duration_min + 1.0):
-                sample = ''
-                temps_rel = None
-                inj_index = 0
         else:
             sample = ''
             temps_rel = None
@@ -2629,48 +2599,6 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
                 "compute_toc_calc: timestamps arrodonits al minut detectats, "
                 "cadencia reconstruida"
             )
-
-    # --- Check físic de recompte de punts per injecció (independent del rellotge) ---
-    # Cada injecció (run de durada Z) hauria de tenir ~Z/4s punts DOC, MENYS els timeouts
-    # que caiguin dins la seva finestra. Molt menys punts = finestra buida / mala
-    # alineació; molt més = absorbeix cua o veí. És el check físic que no depèn del delay.
-    if run_duration_min is not None and run_duration_min > 0:
-        anomalous = []
-        _assigned_idxs = sorted(c for c in toc_calc_df["Inj_Index"].unique() if c > 0)
-        _first_assigned = _assigned_idxs[0] if _assigned_idxs else None
-        for inj_idx in _assigned_idxs:
-            n_actual = int((toc_calc_df["Inj_Index"] == inj_idx).sum())
-            inj_start = pd.Timestamp(hplc_times[inj_idx - 1])
-            win_end = inj_start + pd.Timedelta(minutes=run_duration_min)
-            gap_sec = sum(g for (gt, g) in toc_gaps if inj_start <= gt < win_end)
-            n_exp = max(1.0, (run_duration_min * 60.0 - gap_sec) / 4.0)
-            ratio = n_actual / n_exp
-            # La 1a injecció ASSIGNADA sovint és parcial (adquirida abans que el TOC
-            # comenci a registrar) → no l'alarmem per "curta"; per "massa" sí sempre.
-            if ratio > 1.5 or (ratio < 0.5 and inj_idx != _first_assigned):
-                try:
-                    sname = str(toc_calc_df.loc[
-                        toc_calc_df["Inj_Index"] == inj_idx, "Sample"].iloc[0])
-                except Exception:
-                    sname = f"inj{inj_idx}"
-                anomalous.append((inj_idx, sname, n_actual, int(round(n_exp)), ratio))
-        if anomalous:
-            det = ", ".join(f"{s}({na}/{ne}={r:.1f}x)"
-                            for (_, s, na, ne, r) in anomalous)
-            warnings.append(
-                f"RECOMPTE DE PUNTS DOC ANÒMAL en {len(anomalous)} injeccions "
-                f"(esperat ~{run_duration_min*60/4:.0f} punts/run menys timeouts): {det}. "
-                "L'assignació TOC→injecció pot ser incorrecta. Verificar al pas Verificar.")
-            from hpsec_warnings import create_anomaly
-            warnings_structured.append(create_anomaly(
-                "IMP_TOC_POINTS_ANOMALOUS",
-                details={"n_anomalous": len(anomalous),
-                         "run_duration_min": round(run_duration_min, 2),
-                         "injections": [{"inj": i, "sample": s, "n_actual": na,
-                                         "n_expected": ne, "ratio": round(r, 2)}
-                                        for (i, s, na, ne, r) in anomalous]},
-                override_label=(f"Recompte de punts DOC anòmal "
-                                f"({len(anomalous)} injeccions)")))
 
     logger.debug(f"compute_toc_calc: Calculat 4-TOC_CALC amb {len(toc_calc_df)} files")
     _flush_warnings()
@@ -3260,14 +3188,7 @@ def _generate_import_warnings(result: dict) -> list:
 
     # 1. Errors crítics (BLOCKER)
     for error in result.get("errors", []):
-        el = error.lower()
-        if "1-hplc-seq" in el and ("buit" in el or "cap injecci" in el):
-            # Full HPLC present però sense injeccions (cas típic: còpia local
-            # desincronitzada). Nota clara i específica, no "no s'ha trobat".
-            a = create_anomaly("IMP_HPLC_EMPTY")
-            a["message"] = error
-            warnings.append(a)
-        elif "no data" in error.lower() or "buida" in error.lower() or "empty" in error.lower():
+        if "no data" in error.lower() or "buida" in error.lower() or "empty" in error.lower():
             warnings.append(create_anomaly("IMP_NO_DATA"))
         elif "uib" in error.lower() and ("missing" in error.lower() or "falt" in error.lower()):
             warnings.append(create_anomaly("IMP_MISSING_UIB"))
@@ -3304,10 +3225,6 @@ def _generate_import_warnings(result: dict) -> list:
     )
     for w_str in result.get("warnings", []):
         if not isinstance(w_str, str) or not w_str.strip():
-            continue
-        # Els "ERROR: ..." ja els tracta la secció 1 (errors crítics) com a blocker;
-        # no els repetim aquí com a IMP_NOTICE (evita nota duplicada).
-        if w_str.strip().upper().startswith("ERROR"):
             continue
         w_lower = w_str.lower()
         if any(s in w_lower for s in _skip_notices):
@@ -3507,31 +3424,14 @@ def build_bp_continuous_dad254(result):
     # Delay esperat: del 0-INFO o calculat des de hores HPLC/TOC
     info = master_data.get("info", {})
     expected_delay = None
-    # Prioritat: "Net delay (Suite)" (correcció explícita — p.ex. hores 0-INFO mal
-    # anotades) > "Net delay" original (B12) > hores HPLC/TOC > FLUSH per defecte.
-    # El lector principal de la Suite ja prioritza així; el matching BP ha de fer-ho
-    # igual, si no la correcció del delay mai arribava a l'alineació BP (quedava
-    # amb les hores dolentes → finestra de cerca fora de lloc → 0 pics aparellats).
-    suite_delay = None
-    b12_delay = None
     for key, val in info.items():
-        kl = str(key).lower()
-        if 'net delay' not in kl:
-            continue
-        try:
-            v = float(val)
-        except (ValueError, TypeError):
-            continue
-        if np.isnan(v):
-            continue
-        if 'suite' in kl:
-            suite_delay = v
-        else:
-            b12_delay = v
-    if suite_delay is not None:
-        expected_delay = suite_delay
-    elif b12_delay is not None:
-        expected_delay = b12_delay
+        if 'net delay' in str(key).lower() and 'suite' not in str(key).lower():
+            try:
+                v = float(val)
+                if not np.isnan(v):
+                    expected_delay = v
+            except (ValueError, TypeError):
+                pass
     if expected_delay is None:
         hora_hplc = hora_toc = None
         for key, val in info.items():
@@ -3554,12 +3454,7 @@ def build_bp_continuous_dad254(result):
     # Marge 5 min: cobreix drifts grans (fins 8-9 min delay real amb esperat 3.6)
     # Amb cadencia 10.7 min i delay esperat ~3.6: max cerca = 8.6 < 10.7 (no salta)
     SEARCH_MARGIN = 5.0  # min
-    # El delay esperat pot ser NEGATIU quan els rellotges HPLC i TOC divergeixen
-    # (p.ex. canvi de muntatge sense re-sincronitzar les hores del 0-INFO): el pic TOC
-    # cau "abans" en el marc compartit. NO fixar search_min a 0 — això col·lapsava la
-    # finestra a buida i deixava 0 delays (reassignacio BP desactivada silenciosament).
-    # Limit inferior acotat per la cadencia (mai arribar a la injeccio anterior).
-    search_min = max(expected_delay - SEARCH_MARGIN, -(cadence - 1.0))
+    search_min = max(0, expected_delay - SEARCH_MARGIN)
     search_max = min(expected_delay + SEARCH_MARGIN, cadence - 1.0)  # never reach next injection
 
     for j, inj in enumerate(injs):
@@ -3708,22 +3603,6 @@ def build_bp_continuous_dad254(result):
                 'n_inj': len(block_delays),
             })
 
-    # Injeccions APARELLABLES: aquelles amb pic DAD (no-control) el pic TOC esperat
-    # de les quals (t_hplc + delay esperat) cau dins la finestra de dades TOC. Una
-    # injecció feta abans que el TOC comencés a registrar (t_hplc<0) o després que
-    # acabés NO es pot aparellar per bona que sigui l'alineació → no ha de comptar al
-    # gate de recompte de pics (si no, falsa alarma). El marge és nul: les aparellades
-    # tenen el pic esperat dins l'span per construcció; les de fora en queden clarament.
-    if len(t_toc):
-        toc_lo, toc_hi = float(np.min(t_toc)), float(np.max(t_toc))
-    else:
-        toc_lo = toc_hi = 0.0
-    n_expected = sum(
-        1 for p in per_injection
-        if p.get('has_dad') and not p.get('is_control')
-        and toc_lo <= (p.get('t_hplc', 0.0) + expected_delay) <= toc_hi
-    )
-
     alignment = {
         'dad254_continuous': {'t': t_dad_cont.tolist(), 'y': y_dad_cont.tolist()},
         'toc_continuous': {'t': t_toc.tolist(), 'y': y_toc_clean.tolist()},
@@ -3732,7 +3611,6 @@ def build_bp_continuous_dad254(result):
         'delay_blocks': delay_blocks,
         'n_injections': len(injs),
         'n_with_dad': sum(1 for p in per_injection if p.get('has_dad')),
-        'n_expected': n_expected,
         'n_matched': len(delays),
         'cadence': float(cadence),
     }
@@ -4307,11 +4185,6 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 result["errors"].extend(specific_errors)
             else:
                 result["errors"].append("No s'han trobat injeccions al MasterFile")
-            # Generar la nota estructurada ABANS de sortir: aquest camí de retorn
-            # anticipat no arriba al bloc final que omple warnings_structured, i sense
-            # això la barra d'avisos de la Suite no mostraria res (p.ex. full HPLC buit).
-            result["warnings_structured"] = _generate_import_warnings(result)
-            result["warning_level"] = get_max_warning_level(result["warnings_structured"])
             return result
 
         # Crear llista de mostres vàlides
@@ -4831,27 +4704,6 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     if n_reassigned > 0:
                         logger.info("BP reassignment: %d injeccions reassignades per DAD254",
                                     n_reassigned)
-
-                    # Gate de recompte de pics: cada injecció amb pic DAD254 ha de trobar
-                    # el seu pic TOC. BP és curt → una mala alineació assigna malament;
-                    # si no casen, avisar (no donar la quantificació BP per bona).
-                    al_stats = result.get("bp_alignment", {})
-                    # Esperats = injeccions NO-control amb pic DAD el pic TOC esperat de
-                    # les quals cau dins la finestra TOC (exclou controls MQ/NaOH i les
-                    # injectades fora del registre TOC, que no serien aparellables).
-                    n_wd = int(al_stats.get("n_expected", 0) or 0)
-                    n_mt = int(al_stats.get("n_matched", 0) or 0)
-                    if n_wd > 0 and n_mt < n_wd:
-                        logger.warning(
-                            "BP alignment incomplete: %d/%d injeccions amb DAD "
-                            "aparellades a un pic TOC", n_mt, n_wd)
-                        result.setdefault("warnings_structured", []).append(
-                            create_anomaly(
-                                "IMP_BP_ALIGN_INCOMPLETE",
-                                details={"n_with_dad": n_wd, "n_matched": n_mt,
-                                         "n_unmatched": n_wd - n_mt},
-                                override_label=(f"Alineació BP incompleta "
-                                                f"({n_mt}/{n_wd} pics aparellats)")))
             except Exception as e_bp:
                 logger.warning("BP DAD254 analysis failed: %s", e_bp)
                 # No empassar en silenci: les finestres BP quedaran per defecte
@@ -4860,9 +4712,7 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     "Reassignació BP per DAD254 fallida: les finestres BP usen valors "
                     "per defecte i poden ser imprecises. Revisar el DAD / l'alineació.")
                 try:
-                    # create_anomaly ja ve de l'import de mòdul (dalt); NO reimportar-la
-                    # aquí: un import local la convertiria en variable local de tota la
-                    # funció i trencaria els usos anteriors (UnboundLocalError).
+                    from hpsec_warnings import create_anomaly
                     result.setdefault("warnings_structured", []).append(
                         create_anomaly(
                             "IMP_INCOMPLETE",
