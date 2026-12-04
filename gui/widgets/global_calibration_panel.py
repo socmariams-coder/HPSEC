@@ -2444,6 +2444,10 @@ class CalibrationLineView(QWidget):
             return
         y_key = 'y_doc_net'
         is_bp = (self._seq_cal_method == 'BP')
+        # El KHP es repara sobre el DOC Direct (y_doc_net); la clau d'override i
+        # l'entrada de reparació van lligades a aquest senyal. Abans 'signal' no
+        # estava definit -> NameError en obrir el diàleg de reparació.
+        signal = 'direct'
 
         replicas = entry.get('replicas', [])
 

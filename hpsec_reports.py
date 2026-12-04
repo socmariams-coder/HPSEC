@@ -1531,7 +1531,7 @@ def _imp_load_manifest(seq_path):
 def _imp_reclassify_samples(samples):
     """Reclassifica tipus de mostres segons regles actuals de config."""
     try:
-        from hpsec_import import is_khp, is_blank_injection, is_control_injection, is_reference_standard
+        from hpsec_import import is_khp, is_blank_injection, is_control_injection, classify_reference_standard
         from hpsec_config import get_config
         config = get_config()
     except ImportError:
@@ -1543,7 +1543,7 @@ def _imp_reclassify_samples(samples):
             continue
         if is_khp(name):
             s["type"] = "KHP"
-        elif is_reference_standard(name, config):
+        elif classify_reference_standard(name, config):
             s["type"] = "PR"
         elif is_blank_injection(name, config):
             s["type"] = "BLANK"

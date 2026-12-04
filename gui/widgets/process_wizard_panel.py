@@ -572,21 +572,62 @@ class ProcessWizardPanel(QWidget):
         action.triggered.connect(lambda: self._reset_from_stage(tab_idx))
         menu.exec(self.tab_widget.tabBar().mapToGlobal(pos))
 
+    @staticmethod
+    def _reset_plan(stage_idx):
+        """Tradueix l'índex del wizard (5 etapes) al model de hpsec_reset (4).
+
+        hpsec_reset té 4 etapes amb fitxer (0 Importar, 1 Verificar, 2 Analitzar,
+        3 Resultats). El wizard en té 5: Quantificar (3) NO té fitxer propi (els
+        ppm viuen a analysis_result.json) i Exportar (4) és la 'Resultats' del
+        reset. Per això Quantificar i Exportar mapegen tots dos al reset 3;
+        Quantificar, a més, desfà la quantificació.
+
+        Retorna (reset_idx, stages_affected, undo_quant). Mai llança KeyError.
+        """
+        names = {0: "Importar", 1: "Verificar", 2: "Analitzar",
+                 3: "Quantificar", 4: "Exportar"}
+        wiz_to_reset = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}
+        reset_idx = wiz_to_reset.get(stage_idx, min(stage_idx, 3))
+        stages_affected = [names[s] for s in range(stage_idx, 5) if s in names]
+        undo_quant = (stage_idx == 3)
+        return reset_idx, stages_affected, undo_quant
+
+    def _undo_quantification(self, seq_path):
+        """Desfà la quantificació deixant l'anàlisi intacta: marca
+        quantification_pending=True a analysis_result.json (format compacte)."""
+        import json
+        from pathlib import Path
+        ana = Path(seq_path) / "CHECK" / "data" / "analysis_result.json"
+        if not ana.exists():
+            return
+        try:
+            with open(ana, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            data["quantification_pending"] = True
+            with open(ana, 'w', encoding='utf-8') as f:
+                json.dump(data, f, ensure_ascii=False, indent=None)
+        except Exception as e:
+            logger.warning(f"No s'ha pogut desfer la quantificació: {e}")
+
     def _reset_from_stage(self, stage_idx):
         """Reset des d'una etapa concreta (esborra JSONs + outputs cascade)."""
-        from hpsec_reset import reset_stage, STAGE_NAMES
+        from hpsec_reset import reset_stage
 
         seq_path = getattr(self.main_window, 'seq_path', None)
         if not seq_path:
             QMessageBox.warning(self, "Error", "Cap seqüència carregada.")
             return
 
-        stages_affected = [STAGE_NAMES[s] for s in range(stage_idx, 5) if s in STAGE_NAMES]
+        names = {0: "Importar", 1: "Verificar", 2: "Analitzar",
+                 3: "Quantificar", 4: "Exportar"}
+        reset_idx, stages_affected, undo_quant = self._reset_plan(stage_idx)
+        extra = ("\nLa quantificació es desfarà (es manté l'anàlisi)."
+                 if undo_quant else "")
 
         reply = QMessageBox.warning(
             self,
-            f"Reset des de '{STAGE_NAMES[stage_idx]}'",
-            f"Esborrarà dades de: {', '.join(stages_affected)}\n\n"
+            f"Reset des de '{names[stage_idx]}'",
+            f"Esborrarà dades de: {', '.join(stages_affected)}{extra}\n\n"
             "Vols continuar?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No
@@ -594,7 +635,9 @@ class ProcessWizardPanel(QWidget):
         if reply != QMessageBox.Yes:
             return
 
-        result = reset_stage(seq_path, stage_idx)
+        result = reset_stage(seq_path, reset_idx)
+        if undo_quant:
+            self._undo_quantification(seq_path)
 
         # Netejar dades al main_window
         if stage_idx <= 0:
@@ -625,7 +668,7 @@ class ProcessWizardPanel(QWidget):
 
         n_deleted = len(result.get("deleted", []))
         self.main_window.set_status(
-            f"Reset: {n_deleted} fitxers esborrats des de '{STAGE_NAMES[stage_idx]}'",
+            f"Reset: {n_deleted} fitxers esborrats des de '{names[stage_idx]}'",
             5000
         )
 
@@ -1827,7 +1870,7 @@ class ProcessWizardPanel(QWidget):
                         # Comprovar si els warnings estan confirmats
                         # Pot ser True (booleà) o dict amb marked_as_ok=True (des del wizard)
                         wc = data.get("warnings_confirmed")
-                        warnings_confirmed = (wc is True) or (isinstance(wc, dict) and wc.get("marked_as_ok") is True)
+                        warnings_confirmed = self._confirmation_is_positive(wc)
 
                         if has_warnings and not warnings_confirmed:
                             states[idx] = "warning"
@@ -2106,6 +2149,18 @@ class ProcessWizardPanel(QWidget):
                             return True
         return False
 
+    @staticmethod
+    def _confirmation_is_positive(wc):
+        """True només si els avisos s'han confirmat EXPLÍCITAMENT: wc és True o
+        un dict amb marked_as_ok=True. Un False (valor per defecte que escriu
+        l'import), None o dict buit NO és confirmació.
+
+        Abans `wc is not None` tractava el False per defecte com a confirmat, i
+        tota importació sortia '✓ Revisat' sense que ningú l'hagués revisat. Com
+        que l'import reescriu warnings_confirmed=False, aquesta comprovació també
+        fa que la marca caduqui sola en reimportar (Refer)."""
+        return (wc is True) or (isinstance(wc, dict) and wc.get("marked_as_ok") is True)
+
     def _has_confirmed_warnings(self, stage_idx: int) -> bool:
         """Comprova si l'etapa té avisos confirmats al JSON."""
         import json
@@ -2136,7 +2191,7 @@ class ProcessWizardPanel(QWidget):
 
             with open(json_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            return data.get("warnings_confirmed") is not None
+            return self._confirmation_is_positive(data.get("warnings_confirmed"))
         except Exception as e:
             logger.warning(f"Error checking confirmed warnings: {e}")
             return False

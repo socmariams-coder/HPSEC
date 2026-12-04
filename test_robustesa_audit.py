@@ -518,6 +518,67 @@ def test_batman_symmetry_gate():
 
 
 # ---------------------------------------------------------------------------
+def test_wizard_reset_plan():
+    """Tasca 1: el reset del wizard (5 etapes) s'alinea amb hpsec_reset (4).
+    Exportar (idx 4) no ha de petar amb KeyError i mapeja a 'Resultats' (3);
+    Quantificar (idx 3) desfà la quantificació."""
+    print("\n[reset] mapatge etapes wizard -> hpsec_reset")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from gui.widgets.process_wizard_panel import ProcessWizardPanel as P
+    plans = {i: P._reset_plan(i) for i in range(5)}  # cap KeyError per idx 0..4
+    check("idx 0..2 mapegen 1:1",
+          plans[0][0] == 0 and plans[1][0] == 1 and plans[2][0] == 2)
+    check("idx 3 (Quantificar) -> reset 3", plans[3][0] == 3)
+    check("idx 4 (Exportar) -> reset 3 (sense KeyError)", plans[4][0] == 3)
+    check("Quantificar desfà quant (undo_quant True)", plans[3][2] is True)
+    check("Exportar NO desfà quant", plans[4][2] is False)
+    check("stages_affected(Exportar) = ['Exportar']", plans[4][1] == ["Exportar"])
+    check("stages_affected(Quantificar) = ['Quantificar','Exportar']",
+          plans[3][1] == ["Quantificar", "Exportar"])
+
+
+# ---------------------------------------------------------------------------
+def test_revisat_confirmacio_explicita():
+    """Tasca 2: només True o marked_as_ok=True compten com a confirmació. Un
+    False (valor per defecte de l'import) NO -> s'acaba el '✓ Revisat' fals."""
+    print("\n[revisat] confirmació explícita")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from gui.widgets.process_wizard_panel import ProcessWizardPanel as P
+    f = P._confirmation_is_positive
+    check("False -> no confirmat", f(False) is False)
+    check("None -> no confirmat", f(None) is False)
+    check("dict buit -> no confirmat", f({}) is False)
+    check("marked_as_ok False -> no confirmat", f({"marked_as_ok": False}) is False)
+    check("True -> confirmat", f(True) is True)
+    check("marked_as_ok True -> confirmat", f({"marked_as_ok": True}) is True)
+
+
+# ---------------------------------------------------------------------------
+def test_reclassify_i_signal_cal():
+    """Tasca 3: classify_reference_standard (no is_reference_standard) i 'signal'
+    definit a _repair_seq_cal_entry de Cal.Global."""
+    print("\n[tasca3] classify_reference_standard + signal definit")
+    import hpsec_import
+    check("classify_reference_standard existeix",
+          hasattr(hpsec_import, "classify_reference_standard"))
+    check("is_reference_standard NO existeix (nom antic)",
+          not hasattr(hpsec_import, "is_reference_standard"))
+    import hpsec_reports
+    samples = [{"name": "KHP5", "original_name": "KHP5", "type": "SAMPLE"}]
+    hpsec_reports._imp_reclassify_samples(samples)  # abans: ImportError silenciós
+    check("reclassify marca KHP (sense ImportError silenciós)",
+          samples[0]["type"] == "KHP")
+
+    import ast, inspect, textwrap
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from gui.widgets.global_calibration_panel import CalibrationLineView as G
+    tree = ast.parse(textwrap.dedent(inspect.getsource(G._repair_seq_cal_entry)))
+    assigned = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                for t in n.targets if isinstance(t, ast.Name)}
+    check("'signal' assignat a _repair_seq_cal_entry", "signal" in assigned)
+
+
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     for t in (test_atomic_write_and_cache_poisoning,
               test_load_manifest_corrupt,
@@ -535,7 +596,10 @@ if __name__ == "__main__":
               test_analysis_result_compacte,
               test_autofix_columns_synthetic,
               test_291_doc_direct_recovered,
-              test_batman_symmetry_gate):
+              test_batman_symmetry_gate,
+              test_wizard_reset_plan,
+              test_revisat_confirmacio_explicita,
+              test_reclassify_i_signal_cal):
         try:
             t()
         except Exception as e:
