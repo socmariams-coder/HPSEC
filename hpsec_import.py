@@ -4759,11 +4759,15 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                                 align.get('n_with_dad', 0), align.get('n_injections', 0),
                                 align.get('delay_median', 0), align.get('delay_drift', 0))
 
-                    # Reassignar finestres per pic DAD254 (fronteres al punt mig)
-                    n_reassigned = reassign_bp_by_dad254(result, toc_df)
-                    if n_reassigned > 0:
-                        logger.info("BP reassignment: %d injeccions reassignades per DAD254",
-                                    n_reassigned)
+                    # Reassignar finestres per pic DAD254 (fronteres al punt mig).
+                    # NOMÉS BP: retalla finestres ~11 min (cadència bypass). En COLUMN
+                    # (injeccions ~78 min) retallaria el DOC a 11 min -> NO aplicar.
+                    # L'overlay (build_bp_continuous_dad254) sí és vàlid per COLUMN.
+                    if result["method"] == "BP":
+                        n_reassigned = reassign_bp_by_dad254(result, toc_df)
+                        if n_reassigned > 0:
+                            logger.info("BP reassignment: %d injeccions reassignades per DAD254",
+                                        n_reassigned)
             except Exception as e_bp:
                 logger.warning("BP DAD254 analysis failed: %s", e_bp)
                 # No empassar en silenci: les finestres BP quedaran per defecte
@@ -6330,8 +6334,13 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
 
             n_dad = build_bp_continuous_dad254(imported_data)
             if n_dad > 0:
-                n_reassigned = reassign_bp_by_dad254(imported_data, toc_df, config)
-                logger.info("ensure_data_loaded BP: %d DAD, %d reassigned", n_dad, n_reassigned)
+                # reassign NOMÉS BP: retalla finestres ~11 min (cadència bypass); en
+                # COLUMN (injeccions ~78 min) retallaria el DOC. L'overlay (build) val
+                # per COLUMN, la reassignació no.
+                n_reassigned = 0
+                if imported_data.get("method") == "BP":
+                    n_reassigned = reassign_bp_by_dad254(imported_data, toc_df, config)
+                logger.info("ensure_data_loaded: %d DAD, %d reassigned", n_dad, n_reassigned)
         except Exception as e:
             logger.warning("ensure_data_loaded: BP alignment failed: %s", e)
 
