@@ -4746,8 +4746,8 @@ def import_sequence(seq_path, config=None, progress_callback=None):
             )
             result["postrun_samples"] = postrun_samples
 
-        # === BP: Reconstruir continu DAD 254 i calcular delays reals ===
-        if result["method"] == "BP":
+        # === BP/COLUMN: Reconstruir continu DOC/DAD/UIB i calcular delays reals ===
+        if result["method"] in ("BP", "COLUMN"):
             try:
                 # Guardar toc_df temporalment per build_bp_continuous_dad254
                 if toc_df is not None:
@@ -6294,8 +6294,8 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
                     rep_data["dad_source"] = dad_src
                     rep_data["has_data"] = True
 
-    # BP: construir bp_alignment + reassignar finestres per DAD254
-    if mode == "BP" and toc_df is not None and not imported_data.get("bp_alignment"):
+    # BP/COLUMN: construir bp_alignment (overlay DOC/DAD/UIB per verificar alineació)
+    if mode in ("BP", "COLUMN") and toc_df is not None and not imported_data.get("bp_alignment"):
         report_progress(92, "Alineant BP per DAD254...")
         try:
             # build_bp_continuous_dad254 necessita master_data amb toc i hplc_seq

@@ -2440,7 +2440,9 @@ class CalibratePanel(QWidget):
             return
 
         method = imported.get("method", "COLUMN")
-        if method != "BP":
+        # Abans només BP; ara també COLUMN (mateix overlay DOC/DAD/UIB per verificar
+        # l'assignació). La UIB pot no existir en COLUMN (sense CSV) → degrada a buit.
+        if method not in ("BP", "COLUMN"):
             self._toc_align_group.setVisible(False)
             return
 
