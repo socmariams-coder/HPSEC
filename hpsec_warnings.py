@@ -99,6 +99,20 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Corregir MasterFile (Inj# duplicat)",
     },
+    "IMP_BP_ALIGN_INCOMPLETE": {
+        "severity": WarningLevel.WARNING,
+        "label": "Alineació BP incompleta",
+        "icon": "!",
+        "description": ("Injeccions BP amb pic DAD254 que no han trobat el seu pic "
+                        "TOC: possible desalineació (BP és curt → risc d'assignació "
+                        "incorrecta) o hores HPLC/TOC mal anotades al 0-INFO"),
+        "stage": "import",
+        "repairable": False,
+        "invalidates": False,
+        "action": ("Revisar hores HPLC/TOC del 0-INFO (han de reflectir el desfase "
+                   "real dels rellotges); no donar per bona la quantificació BP fins "
+                   "que cada injecció casi amb el seu pic TOC"),
+    },
     "IMP_SHORT_CHROMATOGRAM": {
         "severity": WarningLevel.BLOCKER,
         "label": "Cromatograma truncat",

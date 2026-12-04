@@ -4,7 +4,153 @@ Historial detallat de decisions i troballes per sessió. Separat de
 CLAUDE.md perquè el context de sessió no carregui ~700 línies de diari;
 consultar quan es necessiti el context històric d'un tema concret.
 
-> Last updated: 2026-11-30
+> Last updated: 2026-12-04
+
+### Règims: el "nou règim" és canvi del DETECTOR TOC, no columna ni química (2026-12-04)
+
+**Pregunta de la Maria:** amb el règim nou els pics BP semblen eluir més d'hora I
+ser més amples — "no lliga" (eluir abans = menys eixamplament, no més). I: estan
+alineats amb el 254?
+
+**Comparativa decisiva DOC vs 254 (DAD en línia), BP KHP5, 292 inicial vs 304 nou**
+(`research/calibracio_regims/bp_254_vs_doc.png`, script scratchpad `bp_254_overlay.py`):
+- **254 (pic REAL, en línia, sense reactor ni delay): IDÈNTIC als dos règims.**
+  RT 1,09 min i FWHM 0,33 (0,333 vs 0,320). El pic real no es mou ni s'eixampla.
+- **DOC Direct:** 292 → RT 4,00 / FWHM 0,93; 304 → RT 2,87 / FWHM 1,00.
+- Per tant tot el que es mou al DOC és ARTEFACTE del detector TOC, no cromatografia:
+  1. **Delay del DOC** (TOC aigües avall del DAD) s'ha escurçat: inicial ≈ 4,00−1,09 =
+     2,9 min, nou ≈ 2,87−1,09 = 1,8 min (~1,1 min menys) → el pic DOC *sembla* més
+     d'hora. El delay el mesura la Suite per seq des del KHP → ja s'ajusta (no és bug).
+  2. **Dispersió del detector:** el DOC sempre eixampla ~3× el pic real (0,33→~1,0).
+     La diferència entre règims (0,93→1,00 a BP) és mínima i del detector.
+  3. **La integració del BP està bé** (BP reassigna finestres per DAD254,
+     `reassign_bp_by_dad254`); el "tall de flanc" que semblava era forma de resposta
+     del detector amb delay diferent, no sub-integració. (Hipòtesi de "clip" descartada.)
+- **Conclusió:** el règim nou = canvi del detector TOC (guany ×10 + delay més curt +
+  lleu dispersió). **Columna i química intactes** — el 254 en línia no s'ha mogut.
+
+**Carboni inorgànic (IC, fulla 2-TOC, col·lumna IC(ppb) — la Suite l'ignora):**
+escaneig de totes les seqs (`ic_scan_all.py`). **Només 298_SEQ té IC anòmal:** IC
+màxim ~13.000 ppb en ~500 punts al FINAL del run, amb TOC negatiu (−7k a −12k) =
+càrrega massiva d'inorgànic que satura la mesura (TOC=TC−IC). 298 és l'última seq
+abans del tall (299 = 14-05). **298 NO té encara eixamplament** (KHP2 FWHM 0,93 normal);
+l'esdeveniment IC precedeix el trencament però hi ha 2,5 mesos de salt (298 03-03 →
+299 14-05) → correlació forta, no causació provada. Encaixa: un embat d'inorgànic pot
+haver tocat el reactor del TOC → d'aquí el canvi de detector. **Proposta oberta:**
+seguir IC com a mètrica de salut (IC màx + punts amb TOC<0) — la Suite no ho fa i
+hauria avisat abans del tall.
+
+**COLUMN encreuat (293 vs 305, `col_254_vs_doc.png`):** 254 real IDÈNTIC (RT 20,87,
+FWHM 0,28 als dos); DOC mateix RT però amplada 0,93→1,27 (+36%). La columna NO hi posa
+res — el +36% també és dispersió del detector TOC.
+
+**EL DELAY DOC↔cromatògraf HA CANVIAT (hipòtesi de la Maria, confirmada):**
+- Gap DOC−254 per KHP (eix HPLC real; 254 sempre a RT 1,09 al BP): inicial ~2,9 min
+  (292/295) → nou ~1,8 min (304), balla seq a seq (299 1,84 · 300 0,98 · 307 1,11 ·
+  308 2,38). Dins d'una seq és net i únic (304: mitjana 1,75, sd 0,04 sobre 5 KHP).
+- **Per què 254 se superposa entre règims però el DOC no:**
+  - COLUMN (`hpsec_analyze.py:1489`): mesura el shift del KHP i l'APLICA al senyal DOC
+    → DOC cau al rellotge del 254 → DOC−254≈0 (`applied=True`, shift −1,0 a −2,3 min).
+  - BP (`reassign_bp_by_dad254`, `hpsec_import.py:3638`): calcula `delay_real` per
+    injecció (pic 254→pic TOC) i l'usa NOMÉS per assignar finestra↔injecció; NO desplaça
+    el senyal DOC. `applied=False, shift=0` ("BP: finestres ja alineades"). Per això el
+    DOC BP es queda `delay` min tard i, com que el delay varia, sembla desalineat.
+  - `bp_alignment` (amb delay_real) NO es persisteix a disc (intern de l'import).
+- **CORRECCIÓ (abans deia erròniament que no afectava quantificació):** verificat amb
+  el motor real (`import_sequence`, logs BP) → al RÈGIM NOU l'alineació BP ESTÀ TRENCADA:
+  - 292 (inicial): net delay 3,64 (clocks), 12 delays reals, **17/17 reassignades** ✅
+  - 299/304/308 (nou): net delay ABSURD (−7,36 / −10,36 / +43,64 min) →
+    build_bp_continuous_dad254 calcula **0 delays reals** → `reassign_bp_by_dad254: cap
+    delay real disponible` → NO reassigna → finestres BP nominals, SENSE 254 ❌
+- **ARREL (fum de la pistola):** net delay = `FLUSH − (Hora_HPLC − Hora_TOC)`
+  (`hpsec_import.py:2496-2500`; prioritat "Net delay (Suite)" > B12 > clocks, L2457-2500).
+  0-INFO: 292 Hora HPLC 14:40 = Hora TOC 14:40 (desfase 0 → net 3,64). RÈGIM NOU les hores
+  DIVERGEIXEN (299: 11:51 vs 11:40; 304: 13:50 vs 13:36; 308: 11:19 vs 11:59) → desfase
+  11/14/−40 min → net delay brossa. **La metadata d'hores va deixar d'anar sincronitzada
+  al 14-05** (no és detector ni columna).
+- **FIX (ja a la Suite):** fixar "Net delay (Suite)" al 0-INFO = delay del KHP (gap
+  DOC−254: 299→1,84, 304→1,75, 308→2,38) i reimportar → prioritat sobre clocks → reassign
+  corre. Panell Verificar/Calibrar ho ofereix (`update_masterfile_delay`, hpsec_delay.py;
+  preserva B12).
+- **Impacte:** totes les BP del règim nou (299,300,304,307,308...) tenen l'alineació 254
+  NO garantida fins corregir el net delay — abans de donar per bona cap quantificació BP nova.
+
+**REVISIÓ (la meva proposta de net delay era ERRÒNIA):** el matching de
+`build_bp_continuous_dad254` (L3419+) IGNORA "Net delay (Suite)" (L3428) i la seva
+`expected_delay` ja captura bé el desfase (clocks: 304 −10,36 ≈ mesurat de dades −10,04).
+El bug real = `search_min = max(0, expected_delay − 5)` (L3457): amb delay NEGATIU
+(rellotges desincronitzats al règim nou) la finestra queda buida → 0 delays → reassign OFF.
+- **FIX 1 aplicat (clamp, L3457):** `search_min = max(expected_delay − SEARCH_MARGIN,
+  −(cadence−1))` — permet delay negatiu, acotat per cadència. Verificat motor real:
+  292 17/17 (intacte) · 299 ara 11/12 (delay −7,0) · 304 ara 15/15 (delay −10,1, sd 0,02).
+  Tests 77/0.
+- **308 ENCARA 0:** les seves Hores 0-INFO (HPLC 11:19 vs TOC 11:59 = 40 min) donen
+  expected +43,64, 40 min lluny del delay REAL (de dades, ±½cadència: **−2,4 min**, 18/22
+  consistents). El clamp no hi arriba.
+- **Dades COMPLETES verificades** (crític per Maria): 304 16.164 punts TOC / span 1100 min
+  / cadència 4s / 15 inj / 10 DAD; 292 16.122; 308 5.613 (run curt, 24 inj). Res truncat.
+- **FIX 2 PENDENT (robust, el que vol Maria — res hardcoded):** no ancorar la cerca a les
+  Hores del 0-INFO (fràgils, mal entrades al règim nou). Derivar el delay del senyal:
+  aparellar pics TOC↔injeccions PER ORDRE (k-è pic ↔ k-èsima inj, immune al desfase),
+  `delay = mediana(t_toc_k − t_dad_k)`; hores 0-INFO només com a sanity check. Recupera
+  292/299/304/308 uniformement. Implementar + verificar totes les BP noves + tests.
+
+**UIB com a discriminador clock-free (idea de la Maria) — RESOLT:**
+- UIB = detector inline real (fitxers `*UIB1B*`, `llegir_doc_uib` L868), rellotge HPLC,
+  NO afectat per l'hora del TOC. Comparar-lo amb 254 aïlla canvis reals dels de registre.
+- **UIB cru vs 254 cru** (KHP1): 292 inicial UIB−254 = 3,61 min; 304 nou el fitxer UIB
+  comença a t0 = **−3,63 min (= −flush 3,637)**, pic a 1,26 → sobre eix comú UIB−254 =
+  **3,80 ≈ 3,61** → **delay inline INVARIANT**. El "desplaçament" aparent (3,6→0,2) de
+  dades processades era perquè l'ORIGEN de temps del fitxer UIB es va desplaçar −flush al
+  règim nou (convenció de registre, no física — cau clavat al flush).
+- **Conclusió:** 254 idèntic + UIB−254 invariant → **columna/elució/detector inline tots
+  intactes, cap canvi cromatogràfic real.** Els "canvis de delay" = artefactes de registre
+  del règim nou (desync rellotges HPLC/TOC + origen UIB −flush), no físics.
+- **ÚNIC canvi físic real = GUANY → UIB SATURA** per ≥3 ppm (sostre dur 679; KHP3=KHP5=679,2;
+  flat-top 12→18 punts). Direct/TOC NO satura (creix 178→1849). A conc baixa UIB creix bé.
+  292 UIB lineal (11,8→444). CORREGEIX la meva lectura "UIB desplaçat=canvi real" (era
+  sobre dades mal alineades).
+- Dades COMPLETES (crític Maria): 304 16.164 punts TOC; 292 16.122; 308 5.613. Res truncat.
+
+**ENFOC CORREGIT (Maria):** NO abandonar les hores del 0-INFO (són la correcció física
+bona: 304 hores correctes → expected −10,36 ≈ real −10,07 → el clamp ja alinea). El que
+cal és (a) el clamp [FET], (b) un GATE de recompte de pics, (c) corregir hores mal anotades
+(308: +43,64 vs real −2,4 → el desfase real és ~+6 min, no −40).
+
+**FIX 2 FET — Gate de recompte de pics BP (2026-12-04):** cada injecció NO-control amb pic
+DAD254 ha de trobar el seu pic TOC (BP és curt → mala alineació = assignació incorrecta).
+- Codi nou `IMP_BP_ALIGN_INCOMPLETE` (WARNING, no invalida) a ANOMALY_CATALOG
+  (hpsec_warnings.py).
+- Gate a `import_sequence` (hpsec_import.py, després del reassign): si
+  `n_matched < n_noncontrol_amb_DAD` → avís "Alineació BP incompleta (n/N pics aparellats)".
+- Bug latent arreglat de passada: `from hpsec_warnings import create_anomaly` LOCAL dins
+  l'except de BP convertia create_anomaly en variable local de tota la funció
+  (UnboundLocalError en usos anteriors) → tret (ja ve de l'import de mòdul).
+- Verificat motor real: 292 12/12 OK · 304 10/10 OK · 299 6/6 OK · **307 0/18 AVÍS** ·
+  **308 0/18 AVÍS**. Tests 77/0. (307 i 308: hores donen delay fora del rang del clamp →
+  cal corregir hores.)
+
+**FIX 3 FET — matching BP honora "Net delay (Suite)" (2026-12-04):** incoherència corregida.
+`build_bp_continuous_dad254` (hpsec_import.py) ara prioritza expected_delay =
+"Net delay (Suite)" > "Net delay" B12 > hores HPLC/TOC > FLUSH (igual que el lector
+principal L2457). Abans el matching IGNORAVA el valor Suite (L3428) → la correcció de delay
+mai arribava a l'alineació BP. A més, `n_expected` (injeccions aparellables: pic TOC esperat
+dins la finestra TOC) afegit a bp_alignment i usat pel gate, per no comptar injeccions fora
+del registre TOC (p.ex. KHP2 amb t_hplc<0, injectada abans que el TOC comencés → no
+aparellable, no és desalineació).
+
+**CORRECCIÓ 307/308 APLICADA (2026-12-04):** net delay real mesurat de les dades (consens de
+17-18 injeccions, no un sol KHP): **307 = −2,71 min** (sd 0,05), **308 = −2,45 min** (sd 0,13).
+Escrit "Net delay (Suite)" als MasterFiles via `hpsec_delay.update_masterfile_delay` (B12
+original +44,64/+43,64 conservat; backups `*_backup_20261204_*.xlsx` a Dades3). Reimport:
+307 17/17 OK, 308 17/17 OK. ⚠️ Cal **re-importar 307/308 des del dashboard** (botó
+"Re-importar des de MasterFile") perquè els manifests es regenerin amb l'alineació corregida.
+⚠️ Això NO valida els ppm del règim nou (segueixen sense recta vàlida ×8 — tema a banda).
+
+**Pendent:** re-importar 307/308 al dashboard. Registre de rectes per règim = decisió manual
+de la Maria. Avís de SATURACIÓ UIB (≥3 ppm, sostre 679) = proposta oberta. **git push**
+(HPSEC va a GitHub; Dades3 NO es commiteja — és dades).
+IC com a mètrica de salut (IC màx + punts TOC<0) = proposta oberta.
 
 ### Auditoria exhaustiva de codi + neteja (2026-11-30)
 
