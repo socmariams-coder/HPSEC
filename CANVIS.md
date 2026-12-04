@@ -34,3 +34,41 @@ coincident amb les columnes de l'estiu (288/297/298/303). `bp_alignment` segueix
   mateix retall (re-importar-les).
 - L'overlay DOC/DAD/UIB a Verificar per COLUMN: el delay-matching és parcial a COLUMN
   (ajuda visual), l'àncora fiable segueix sent el KHP.
+
+---
+
+## 2026-12-04 14:41 — 309: restaurar el MasterFile bo i reimportar (punt 1)
+
+**Tasca:** verificació externa: el MasterFile de la 309 NO era correcte (contradiu l'entrada
+anterior). 0-INFO tenia `Net delay (Suite) = 25.7059` i a 4-TOC_CALC el pic DOC del KHP2_R1
+era a 40,68 min (254 nm a 21,93).
+
+**Fitxers modificats (dades, fora de git):**
+- `Dades3/309_SEQ/309_SEQ_MasterFile_ERRONI.xlsx` — còpia del MasterFile erroni (nou).
+- `Dades3/309_SEQ/309_SEQ_MasterFile.xlsx` — restaurat des de
+  `309_SEQ_MasterFile_backup_20261204_135150.xlsx` (hash idèntic) i després reimportat.
+- `Dades3/309_SEQ/CHECK/data/` — reset des d'Importar (import_manifest, calibration_result,
+  khp_measured_delay, khp_plots esborrats) i manifest nou.
+
+**Què i per què:** el valor 25.7059 era un override escrit per «Corregir delay» a partir del
+desfàs fals de la regressió de COLUMN; amb aquest delay el 4-TOC_CALC desplaçava el DOC.
+El backup de les 13:51:50 no té fila Suite: el delay surt de les hores.
+A més, la meva re-importació de les 14:21 (entrada anterior) va llegir aquest override i va
+reescriure el 4-TOC_CALC dolent; la vaig "verificar" comptant punts, no posició de pic.
+
+**Tests / verificació (posicions de pic, no comptes):**
+| Fitxer | pic DOC KHP2_R1 (4-TOC_CALC) |
+|---|---|
+| ERRONI | 40,68 min |
+| backup | 22,75 min |
+| actual (restaurat + reimportat) | **22,75 min** (R2: 22,76) |
+- `read_current_delay` = **43,637** (de les hores); 0-INFO sense fila `Net delay (Suite)`.
+- pic 254 nm KHP2 = 21,93 → DOC−254 = +0,82 min. KHP2_R1: 1149 punts, 77,7 min.
+
+**Pendent/dubtós:**
+- **Origen de temps del DOC dins la Suite:** `extract_doc_from_masterfile` posa t=0 a la
+  primera fila de la finestra (no a la injecció). Al KHP2_R1 la finestra comença 1,45 min
+  abans de la injecció → `direct.t` posa el pic a **24,20** (no 22,75) i DOC−254 = +2,27.
+  El DAD té t=0 a la injecció. Sembla antic (és el −2,9 que donaven les SEQ de 2025 i que
+  l'anàlisi compensa amb el shift del KHP), però és rellevant científicament i NO l'he tocat:
+  cal decisió de la usuària/revisor.
