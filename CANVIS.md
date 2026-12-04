@@ -430,3 +430,46 @@ existeix…). Un sol emparellador, i ambigüitat = BLOCKER.
 - Els fitxers DAD1A sobrants no surten a `orphan_files.dad` (la detecció d'orfes de DAD només
   mira Export3d).
 - La part «resol-ho a Importar» depèn de les columnes editables Fitxer UIB/DAD existents.
+
+---
+
+## 2026-12-04 17:45 — Traçabilitat (2/3): empremta de cada fitxer al manifest
+
+**Tasca (revisió externa):** el manifest guarda per rèplica ruta, mida, mtime i sha256 de
+cada fitxer; les etapes posteriors llegeixen l'assignació del manifest i no tornen a buscar;
+avís si un fitxer canvia després d'importar.
+
+**Fitxers modificats:**
+- `hpsec_import.py`
+  - Nou: `file_fingerprint`, `fingerprint_path`, `check_file_fingerprint`,
+    `verify_manifest_files`, `file_change_anomalies`, `_replica_file_fingerprints`.
+  - `generate_import_manifest`: per rèplica `files: {uib, dad}` amb `relpath` (relatiu a la
+    SEQ), `size`, `mtime`, `mtime_ns`, `sha256`; `master_file.fingerprint` (DOC Direct). En
+    tornar a desar sense reimportar es conserva l'empremta de la importació (si no, un fitxer
+    canviat quedaria acceptat en silenci); assignació nova (import o manual) → empremta nova.
+  - `import_from_manifest`: comprova les empremtes en carregar (`file_changes` +
+    `IMP_FILE_CHANGED` a `warnings_structured`); UIB i DAD es llegeixen de la ruta del
+    manifest, sense cap cerca (ni carpetes alternatives, ni `manual_file`, ni per nom). Si
+    el fitxer no hi és: sense dades + avís. Manifest antic sense empremtes → cerca com abans.
+  - `ensure_data_loaded`: també llegeix de la ruta assignada.
+- `hpsec_warnings.py` — `IMP_FILE_CHANGED` (warning).
+- `gui/widgets/process_wizard_panel.py` — `_detect_completed_stages`: Importar en "warning" si
+  algun fitxer ha canviat/desaparegut (no es pot confirmar; cal reimportar).
+- `FLUX_DADES.md` — §1b nova (emparellador únic + empremtes); §3b corregida (el continu ja no
+  busca fitxers; s'havia quedat amb la descripció del punt anterior).
+- `test_robustesa_audit.py` — `test_manifest_empremtes_309` (sobre una CÒPIA temporal de la 309).
+
+**Dades:** 309 reimportada (ja estava en etapa Importar): manifest amb 10 empremtes de
+fitxer + MasterFile. Hash dels CSV idèntic abans/després.
+
+**Tests:** `test_manifest_empremtes_309` (camps presents; còpia idèntica sense canvis; només
+mtime → no és canvi; 1 byte afegit → detectat amb «KHP2 R1 UIB»; Export3d mogut a CSV/ → «missing»
+i NO es fa servir la còpia; redesar conserva l'empremta). BP 286/295/292 amb manifests antics:
+0 canvis. Suite completa → **150/150 OK** (referència 309 inclosa).
+
+**Pendent/dubtós:**
+- Les altres SEQ no tindran empremtes fins que es reimportin (funcionen com abans).
+- L'únic que escriu el MasterFile després d'importar és «Corregir delay», que reimporta
+  després → no dona falsos positius. Si algú l'edita a mà, sortirà l'avís (és el que es vol).
+- Els fitxers dels siblings (packs) es desen amb `relpath` `../ALTRA_SEQ/...`: no provat amb
+  un pack real.

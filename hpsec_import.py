@@ -28,6 +28,7 @@ __version_date__ = "2026-01-30"
 import os
 import re
 import glob
+import hashlib
 import json
 import logging
 from datetime import datetime
@@ -2841,6 +2842,112 @@ def _validate_toc_assignments(result):
 #       només si el nom del fitxer NO és una mostra vàlida
 # Un fitxer va a la injecció amb nivell més alt; empat al mateix nivell = ambigu.
 
+# =============================================================================
+# TRAÇABILITAT DE FITXERS: empremta (ruta, mida, mtime, sha256) al manifest
+# =============================================================================
+
+def file_fingerprint(path, seq_path=None):
+    """Empremta d'un fitxer de dades: ruta relativa a la SEQ, mida, mtime i sha256.
+
+    Es desa al manifest per rèplica (UIB, DAD) i per al MasterFile (DOC). Les etapes
+    posteriors llegeixen el fitxer d'aquesta ruta (no el busquen) i
+    verify_manifest_files avisa si ha canviat després d'importar."""
+    if not path or not os.path.isfile(path):
+        return None
+    st = os.stat(path)
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    rel = path
+    if seq_path:
+        try:
+            rel = os.path.relpath(path, seq_path)
+        except ValueError:          # una altra unitat (Windows)
+            rel = os.path.abspath(path)
+    return {
+        "relpath": rel.replace("\\", "/"),
+        "size": int(st.st_size),
+        "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+        "mtime_ns": int(st.st_mtime_ns),
+        "sha256": h.hexdigest(),
+    }
+
+
+def fingerprint_path(fp, seq_path):
+    """Camí absolut del fitxer d'una empremta (relpath relatiu a la SEQ)."""
+    rel = (fp or {}).get("relpath") or ""
+    if not rel:
+        return None
+    if os.path.isabs(rel):
+        return os.path.normpath(rel)
+    return os.path.normpath(os.path.join(seq_path, rel))
+
+
+def check_file_fingerprint(fp, seq_path):
+    """None si el fitxer és el mateix que en importar; si no, dict amb l'estat.
+
+    Mida+mtime iguals → igual (barat). Si difereixen, decideix el sha256 (una còpia
+    que només toca el mtime no és un canvi)."""
+    p = fingerprint_path(fp, seq_path)
+    if not p:
+        return None
+    if not os.path.isfile(p):
+        return {"status": "missing", "relpath": fp.get("relpath"), "path": p}
+    st = os.stat(p)
+    if st.st_size == fp.get("size") and st.st_mtime_ns == fp.get("mtime_ns"):
+        return None
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() == fp.get("sha256"):
+        return None
+    return {
+        "status": "changed", "relpath": fp.get("relpath"), "path": p,
+        "size_import": fp.get("size"), "size_now": int(st.st_size),
+        "mtime_import": fp.get("mtime"),
+        "mtime_now": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+    }
+
+
+def verify_manifest_files(manifest, seq_path):
+    """Comprova totes les empremtes del manifest (MasterFile + UIB/DAD per rèplica).
+
+    Retorna llista de canvis [{status, relpath, path, used_by:[...]}] (buida si tot
+    és igual o si el manifest és antic, sense empremtes)."""
+    entries = {}
+    mf_fp = (manifest.get("master_file") or {}).get("fingerprint")
+    if mf_fp:
+        entries.setdefault(mf_fp["relpath"], [mf_fp, []])[1].append("DOC (MasterFile)")
+    for smp in manifest.get("samples", []) or []:
+        for r in smp.get("replicas", []) or []:
+            for kind, fp in (r.get("files") or {}).items():
+                if fp and fp.get("relpath"):
+                    entries.setdefault(fp["relpath"], [fp, []])[1].append(
+                        f"{smp.get('name')} R{r.get('replica')} {kind.upper()}")
+    changes = []
+    for rel, (fp, used_by) in entries.items():
+        ch = check_file_fingerprint(fp, seq_path)
+        if ch:
+            ch["used_by"] = used_by
+            changes.append(ch)
+    return changes
+
+
+def file_change_anomalies(changes):
+    """Anomalies IMP_FILE_CHANGED (una per fitxer) per a la barra d'avisos."""
+    out = []
+    for ch in changes:
+        what = "ha desaparegut" if ch["status"] == "missing" else "ha canviat"
+        msg = (f"El fitxer {ch['relpath']} {what} després d'importar "
+               f"(l'usen: {', '.join(ch.get('used_by', []))}). Reimporta la seqüència.")
+        a = create_anomaly("IMP_FILE_CHANGED", details=ch)
+        a["message"] = msg
+        out.append(a)
+    return out
+
+
 def parse_injection_file_name(path, kind):
     """(nom_mostra, rèplica) d'un fitxer. kind: 'uib' | 'dad' (Export3d) | 'dad1a'."""
     fname = os.path.basename(path)
@@ -5200,6 +5307,43 @@ def _resolve_sibling_path(source_seq, primary_seq_path, pack_sources, config=Non
 # GENERACIÓ DE MANIFEST JSON
 # =============================================================================
 
+def _abs_master_path(imported_data):
+    mf = imported_data.get("master_file", "") or ""
+    if mf and not os.path.isabs(mf):
+        mf = os.path.join(imported_data.get("seq_path", ""), mf)
+    return mf if mf and os.path.isfile(mf) else None
+
+
+def _replica_file_fingerprints(rep_data, seq_path):
+    """Empremtes dels fitxers UIB/DAD ASSIGNATS a una rèplica.
+
+    Si la rèplica ve d'un manifest (file_fingerprints) i el fitxer és el mateix
+    (mateix nom), es conserva l'empremta de la IMPORTACIÓ: tornar a desar el
+    manifest no ha d'acceptar en silenci un fitxer que ha canviat. Assignació nova
+    (importació o assignació manual) → empremta nova."""
+    carried = rep_data.get("file_fingerprints") or {}
+    files = {}
+    for kind in ("uib", "dad"):
+        d = rep_data.get(kind) or {}
+        if not isinstance(d, dict):
+            continue
+        if kind == "dad" and rep_data.get("dad_source") not in ("export3d", "csv", "dad1a"):
+            continue  # DAD del MasterFile (3-DAD_KHP): cobert per l'empremta del MasterFile
+        p = d.get("path") or d.get("file") or ""
+        if not p:
+            continue
+        old = carried.get(kind)
+        if old and os.path.basename(old.get("relpath", "")).lower() == os.path.basename(p).lower():
+            files[kind] = old
+            continue
+        if not os.path.isabs(p):
+            continue  # només nom (metadades) i sense empremta prèvia: no es pot fer
+        fp = file_fingerprint(p, seq_path)
+        if fp:
+            files[kind] = fp
+    return files
+
+
 def generate_import_manifest(imported_data, include_injection_details=True):
     """
     Genera un manifest JSON amb metadata de la importació.
@@ -5237,6 +5381,11 @@ def generate_import_manifest(imported_data, include_injection_details=True):
             "path": os.path.basename(imported_data.get("master_file", "")),
             "format": imported_data.get("master_format", ""),  # NEW o OLD
             "filename": os.path.basename(imported_data.get("master_file", "")) if imported_data.get("master_file") else "",
+            # Empremta (DOC Direct): es conserva la de la importació; només es
+            # calcula de nou quan les dades s'han importat ara (import_sequence).
+            "fingerprint": (imported_data.get("master_fingerprint")
+                            or file_fingerprint(_abs_master_path(imported_data),
+                                                imported_data.get("seq_path", ""))),
         },
 
         # Pack/siblings info (si aplica)
@@ -5380,6 +5529,11 @@ def generate_import_manifest(imported_data, include_injection_details=True):
                 if dad.get("manual_assignment"):
                     replica_entry["dad"]["manual_assignment"] = True
                     replica_entry["dad"]["manual_file"] = dad.get("manual_file") or dad.get("file", "")
+
+            # Traçabilitat: empremta de cada fitxer assignat (ruta, mida, mtime, sha256)
+            _files = _replica_file_fingerprints(rep_data, imported_data.get("seq_path", ""))
+            if _files:
+                replica_entry["files"] = _files
 
             # Suggeriments de matching (si n'hi ha)
             dad_suggestion = rep_data.get("dad_suggestion")
@@ -5717,7 +5871,16 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         "manifest_date": manifest.get("generated_at", ""),
         "orphan_warning_dismissed": manifest.get("orphan_warning_dismissed", False),
         "warnings_confirmed": manifest.get("warnings_confirmed", False),
+        "master_fingerprint": mf_info.get("fingerprint"),
     }
+
+    # Traçabilitat: algun fitxer ha canviat des de la importació?
+    _changes = verify_manifest_files(manifest, seq_path)
+    result["file_changes"] = _changes
+    if _changes:
+        _anoms = file_change_anomalies(_changes)
+        result.setdefault("warnings_structured", []).extend(_anoms)
+        result["warnings"].extend(a["message"] for a in _anoms)
 
     # Verificar que MasterFile existeix (pot ser relatiu al manifest)
     master_path = mf_info.get("path", "")
@@ -5859,6 +6022,8 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                 "dad_source": None,
                 "has_data": False,
                 "injection_info": rep_info.get("injection"),
+                # Empremtes de la importació (es conserven en tornar a desar)
+                "file_fingerprints": rep_info.get("files") or {},
             }
 
             # Traçabilitat sibling
@@ -5925,12 +6090,19 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                     "manual_assignment": uib_info.get("manual_assignment", False),
                 }
 
+                _fp_uib = (rep_info.get("files") or {}).get("uib")
                 if uib_file and load_data:
                     mode = "BP" if result["method"] == "BP" else "COLUMN"
-                    # Sibling: buscar CSV a la carpeta del sibling
-                    _uib_search_path = _resolve_sibling_path(
-                        _rep_source, seq_path, manifest.get("pack_sources", []), config)
-                    uib_result = _load_uib_csv(uib_file, _uib_search_path, mode)
+                    if _fp_uib:
+                        # Ruta ASSIGNADA a la importació (no es busca). Si no hi és,
+                        # no hi ha dades i verify_manifest_files ja n'avisa.
+                        _p = fingerprint_path(_fp_uib, seq_path)
+                        uib_result = _load_uib_csv(_p, seq_path, mode) if os.path.isfile(_p) else None
+                    else:
+                        # Manifest antic (sense empremtes): cerca per nom com abans
+                        _uib_search_path = _resolve_sibling_path(
+                            _rep_source, seq_path, manifest.get("pack_sources", []), config)
+                        uib_result = _load_uib_csv(uib_file, _uib_search_path, mode)
                     if uib_result:
                         uib_result["manual_assignment"] = uib_info.get("manual_assignment", False)
                         # Propagar timeout_info de Direct a UIB (mateix detector TOC)
@@ -5989,7 +6161,31 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                 # 1. Intentar carregar des de manual_file
                 wl_keep = config.get("wavelengths", "selected") if config else None
 
-                if manual_dad_file and not dad_loaded:
+                # 0. Ruta ASSIGNADA a la importació (empremta): es llegeix només
+                #    aquesta, sense cap cerca (ni manual_file, ni per nom).
+                _fp_dad = (rep_info.get("files") or {}).get("dad") if load_data else None
+                _assigned_tried = bool(_fp_dad) and not dad_loaded
+                if _assigned_tried:
+                    _p = fingerprint_path(_fp_dad, seq_path)
+                    if os.path.isfile(_p):
+                        try:
+                            if dad_source in ("csv", "dad1a"):
+                                df_dad, status = llegir_dad_1a(_p)
+                                _lbl = "csv"
+                            else:
+                                df_dad, status = llegir_dad_export3d(_p, wavelengths_to_keep=wl_keep)
+                                _lbl = "export3d"
+                            if df_dad is not None and status.startswith("OK"):
+                                rep_data["dad"] = {"df": df_dad, "path": _p,
+                                                   "file": os.path.basename(_p),
+                                                   "manual_assignment": bool(dad_info.get("manual_assignment"))}
+                                rep_data["dad_source"] = _lbl
+                                rep_data["has_data"] = True
+                                dad_loaded = True
+                        except Exception as e:
+                            logger.debug("DAD assignat no llegible %s: %s", _p, e)
+
+                if manual_dad_file and not dad_loaded and not _assigned_tried:
                     # Buscar el fitxer manual
                     dad_dirs = ["Export3d", "Export3D", "CSV", "csv", ""]
                     for subdir in dad_dirs:
@@ -6032,7 +6228,7 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                                     logger.debug("DAD manual dad1a load failed for %s: %s", test_path, e)
 
                 # 2. Intentar carregar des de file guardat al manifest
-                if dad_file_from_manifest and not dad_loaded:
+                if dad_file_from_manifest and not dad_loaded and not _assigned_tried:
                     dad_dirs = ["Export3d", "Export3D", "CSV", "csv", ""]
                     for subdir in dad_dirs:
                         test_path = os.path.join(seq_path, subdir, dad_file_from_manifest) if subdir else os.path.join(seq_path, dad_file_from_manifest)
@@ -6055,7 +6251,7 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                                 logger.debug("DAD manifest load failed for %s: %s", test_path, e)
 
                 # 3. Fallback: buscar per nom de mostra (comportament original, només amb load_data)
-                if load_data and not dad_loaded and dad_source == "export3d":
+                if load_data and not dad_loaded and dad_source == "export3d" and not _assigned_tried:
                     path_3d = os.path.join(seq_path, "Export3d")
                     if not os.path.isdir(path_3d):
                         path_3d = os.path.join(seq_path, "Export3D")
@@ -6339,6 +6535,10 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
             uib = rep_data.get("uib")
             if uib and uib.get("t") is None:
                 uib_file = uib.get("file", "")
+                _fp = (rep_data.get("file_fingerprints") or {}).get("uib")
+                if _fp:  # ruta assignada a la importació (no es busca)
+                    _p = fingerprint_path(_fp, seq_path)
+                    uib_file = _p if os.path.isfile(_p) else ""
                 if uib_file:
                     uib_result = _load_uib_csv(uib_file, seq_path, mode)
                     if uib_result:
@@ -6355,6 +6555,10 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
             if dad and dad.get("df") is None:
                 dad_source = rep_data.get("dad_source", "export3d")
                 dad_file = dad.get("file", "")
+                _fp = (rep_data.get("file_fingerprints") or {}).get("dad")
+                if _fp:  # ruta assignada a la importació (no es busca)
+                    _p = fingerprint_path(_fp, seq_path)
+                    dad_file = _p if os.path.isfile(_p) else ""
 
                 # Intentar des de 3-DAD_KHP per KHP
                 if dad_source == "masterfile" and master_khp_data is not None:

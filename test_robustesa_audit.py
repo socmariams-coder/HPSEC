@@ -914,6 +914,65 @@ def test_fair_sense_comodi():
     hf._MANIFEST_CACHE.clear()
 
 
+def test_manifest_empremtes_309():
+    """Traçabilitat 2/3: el manifest guarda per rèplica ruta, mida, mtime i sha256
+    de cada fitxer; la càrrega llegeix AQUESTA ruta (no busca) i avisa si un fitxer
+    ha canviat o desaparegut. Sobre una CÒPIA temporal de la 309 (Dades3 intacte)."""
+    import json
+    import shutil
+    import tempfile
+    import hpsec_import as hi
+    src = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    if not os.path.isfile(os.path.join(src, 'CHECK', 'data', 'import_manifest.json')):
+        print("\n[empremtes 309] (saltat)")
+        return
+    print("\n[empremtes 309] ruta+mida+mtime+sha256, lectura sense cerca, avís de canvi")
+    m0 = json.load(open(os.path.join(src, 'CHECK', 'data', 'import_manifest.json'), encoding='utf-8'))
+    reps = [(smp['name'], r) for smp in m0['samples'] for r in smp['replicas']]
+    claus = {'relpath', 'size', 'mtime', 'sha256'}
+    check("cada rèplica: UIB i DAD amb ruta/mida/mtime/sha256",
+          all(set(r.get('files', {})) == {'uib', 'dad'}
+              and all(claus <= set(fp) for fp in r['files'].values()) for _, r in reps))
+    check("MasterFile amb empremta", claus <= set((m0['master_file'].get('fingerprint') or {})))
+    with tempfile.TemporaryDirectory() as tmp:
+        seq = os.path.join(tmp, '309_SEQ')
+        shutil.copytree(src, seq, ignore=shutil.ignore_patterns('*ERRONI*', '*backup*', 'khp_plots'))
+        man = json.load(open(os.path.join(seq, 'CHECK', 'data', 'import_manifest.json'), encoding='utf-8'))
+        check("còpia idèntica: cap canvi", hi.verify_manifest_files(man, seq) == [])
+        # (a) només el mtime (còpia/sincronització) -> NO és canvi (decideix el sha256)
+        f_uib = os.path.join(seq, 'CSV', 'KHP2_1_UIB1B.CSV')
+        os.utime(f_uib, (1e9, 1e9))
+        check("només mtime: no és canvi", hi.verify_manifest_files(man, seq) == [])
+        # (b) contingut canviat -> canvi, amb qui l'usa
+        with open(f_uib, 'ab') as fh:
+            fh.write(b' ')
+        ch = hi.verify_manifest_files(man, seq)
+        check("contingut canviat: detectat",
+              len(ch) == 1 and ch[0]['status'] == 'changed' and ch[0]['relpath'] == 'CSV/KHP2_1_UIB1B.CSV'
+              and ch[0]['used_by'] == ['KHP2 R1 UIB'])
+        imp = hi.import_from_manifest(seq)
+        codis = [w.get('code') for w in imp.get('warnings_structured', [])]
+        check("import_from_manifest: avís IMP_FILE_CHANGED", 'IMP_FILE_CHANGED' in codis)
+        # (c) sense cerca: l'Export3d assignat desapareix i n'hi ha una còpia a CSV/
+        #     (abans la cerca per carpetes la trobava i la feia servir en silenci)
+        shutil.move(os.path.join(seq, 'Export3d', 'MQ_1.CSV'), os.path.join(seq, 'CSV', 'MQ_1.CSV'))
+        ch = hi.verify_manifest_files(man, seq)
+        check("fitxer desaparegut: detectat",
+              any(c['status'] == 'missing' and c['relpath'] == 'Export3d/MQ_1.CSV' for c in ch))
+        imp = hi.import_from_manifest(seq)
+        d = imp['samples']['MQ']['replicas']['1'].get('dad') or {}
+        check("sense cerca: no agafa la còpia de CSV/", d.get('df') is None)
+        d2 = imp['samples']['KHP2']['replicas']['1'].get('dad') or {}
+        check("la resta es llegeix de la ruta assignada",
+              d2.get('df') is not None
+              and os.path.normcase(d2.get('path', '')).endswith(os.path.normcase(r'Export3d\KHP2_1.CSV')))
+        # (d) tornar a desar NO accepta el canvi en silenci (empremta de la importació)
+        hi.save_import_manifest(imp)
+        man2 = json.load(open(os.path.join(seq, 'CHECK', 'data', 'import_manifest.json'), encoding='utf-8'))
+        check("redesar conserva l'empremta (el canvi segueix detectat)",
+              any(c['relpath'] == 'CSV/KHP2_1_UIB1B.CSV' for c in hi.verify_manifest_files(man2, seq)))
+
+
 def test_parada_no_es_mostra():
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
@@ -979,7 +1038,8 @@ if __name__ == "__main__":
               test_continu_309_emparellament_i_desplacament,
               test_emparellador_unic_309,
               test_emparellador_ambiguitat_i_prioritat,
-              test_fair_sense_comodi):
+              test_fair_sense_comodi,
+              test_manifest_empremtes_309):
         try:
             t()
         except Exception as e:

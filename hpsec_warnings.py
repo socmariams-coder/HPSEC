@@ -89,6 +89,16 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Assignar el fitxer a mà a Importar (columnes Fitxer UIB/DAD) o corregir el MasterFile",
     },
+    "IMP_FILE_CHANGED": {
+        "severity": WarningLevel.WARNING,
+        "label": "Fitxer canviat després d'importar",
+        "icon": "!",
+        "description": "Un fitxer de dades (MasterFile, UIB o DAD) té una empremta (mida/sha256) diferent de la de la importació, o ha desaparegut",
+        "stage": "import",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Reimportar la seqüència (les etapes posteriors es van calcular amb el fitxer anterior)",
+    },
     "IMP_ORPHAN_FILES": {
         "severity": WarningLevel.WARNING,
         "label": "Fitxers orfes",

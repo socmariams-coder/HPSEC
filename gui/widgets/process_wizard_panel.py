@@ -1877,6 +1877,16 @@ class ProcessWizardPanel(QWidget):
                         else:
                             states[idx] = "ok"
 
+                        # Importar: un fitxer de dades canviat/desaparegut després
+                        # d'importar és un avís NO confirmable (cal reimportar).
+                        if idx == 0:
+                            try:
+                                from hpsec_import import verify_manifest_files
+                                if verify_manifest_files(data, seq_path):
+                                    states[idx] = "warning"
+                            except Exception as _e:
+                                print(f"[WARN] verify_manifest_files: {_e}")
+
                     except Exception as e:
                         logger.warning(f"Error llegint {filename}: {e}")
                         # No assumir OK: un JSON il·legible/corrupte és un problema a

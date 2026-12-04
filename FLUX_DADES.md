@@ -38,6 +38,24 @@ Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
 - Els **tests** `test_291_doc_direct_recovered` i `test_303_analyze_ok` criden
   `import_sequence` → reescriuen el `4-TOC_CALC` de la 291 i la 303 a cada execució.
 
+## 1b. Traçabilitat fitxer ↔ injecció
+
+- **Emparellador únic** (`assign_injection_files`, `hpsec_import.py`), a la importació:
+  nivells 4 nom únic exacte > 3 nom original > 2 nom base > 1 tandes Agilent (`MQ1_n` =
+  2a tanda de «MQ»). Assignació global: un fitxer mai a dues injeccions; empat al mateix
+  nivell = **no s'assigna + BLOCKER `IMP_AMBIGUOUS_FILE`**. DAD: Export3d, si no
+  `CSV/{nom}_{n}_DAD1A.CSV` (254 nm).
+- **El manifest guarda l'empremta** de cada fitxer assignat: per rèplica
+  `files: {uib, dad} → {relpath, size, mtime, mtime_ns, sha256}` i
+  `master_file.fingerprint` (DOC). Totes les etapes posteriors (càrrega del manifest,
+  `ensure_data_loaded`, continu, FAIR) llegeixen **aquesta ruta**; no busquen. Manifests
+  antics sense empremtes → cerca per nom com abans, fins a reimportar.
+- **Canvi després d'importar** (`verify_manifest_files`): mida+mtime iguals = igual; si
+  no, decideix el sha256 (una còpia que només toca el mtime no compta). Canviat o
+  desaparegut → `IMP_FILE_CHANGED` (warning) a la barra i etapa Importar en "warning"
+  (no confirmable: cal reimportar). Tornar a desar el manifest **conserva** l'empremta de
+  la importació (no accepta el canvi en silenci).
+
 ---
 
 ## 2. Les TRES numeracions d'etapes (reconciliació)
@@ -96,11 +114,9 @@ Gràfic DOC (blau) + DAD 254 (verd) + UIB (morat) al llarg de tota la seqüènci
   per injecció. Els delays per injecció els fa servir el **bypass**
   (`reassign_bp_by_dad254`, que reassigna finestres DOC de ~11 min): **només BP**. En COLUMN
   el continu és només un overlay (reassignar-hi retallava el DOC a 11 min: regressió 04/12).
-- **Emparellament fitxer ↔ injecció EXACTE:** nom sencer normalitzat == nom del fitxer, i
-  rèplica = **ordre d'aparició del nom** a 1-HPLC-SEQ (és la numeració dels fitxers Agilent;
-  NO la columna Inj#: la PARADA de la 309 té Inj#=1 i el fitxer és `MQ1_2`). Un fitxer no
-  es reutilitza mai. DAD: `Export3d/{nom}_{n}.CSV` (columna 254) o, si no n'hi ha,
-  `CSV/{nom}_{n}_DAD1A.CSV` (= 254 nm). UIB: `CSV/{nom}_{n}_UIB*.CSV`.
+- **Fitxers:** el continu NO busca fitxers: llegeix els que va assignar la importació
+  (`samples[...]`, per número de línia del 1-HPLC-SEQ). Les línies que no són mostra
+  (PARADA) no en tenen (els seus fitxers són orfes). Vegeu §1b.
 - **Buits:** entre trams sense dades hi ha un NaN (el gràfic no els uneix amb línia).
 - **Desplaçament del DOC** (`doc_display_shift`): cada tram del TOC es desplaça pel delay
   del seu bloc (entre timeouts) si n'hi ha de mesurat; la resta, pel **delay de la
