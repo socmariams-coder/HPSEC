@@ -1788,10 +1788,14 @@ class ProcessWizardPanel(QWidget):
             if not data_path.exists():
                 return states
 
+            # IMPORTANT: incloure SEMPRE "warnings_structured" (anomalies del catàleg
+            # hpsec_warnings). Si no, un blocker/warning estructurat real (p.ex.
+            # IMP_ORPHAN_FILES) que NO és a la llista plana "warnings" passava
+            # desapercebut i l'etapa es marcava "ok" (fals "Revisat").
             json_files = {
-                0: ("import_manifest.json", ["warnings"]),
-                1: ("calibration_result.json", ["warnings", "khp_warnings"]),
-                2: ("analysis_result.json", ["warnings", "anomalies"]),
+                0: ("import_manifest.json", ["warnings", "warnings_structured"]),
+                1: ("calibration_result.json", ["warnings", "warnings_structured", "khp_warnings"]),
+                2: ("analysis_result.json", ["warnings", "warnings_structured", "anomalies"]),
                 4: ("review_result.json", []),  # v2.2.0: Exportar és tab 4
             }
 
@@ -1832,7 +1836,9 @@ class ProcessWizardPanel(QWidget):
 
                     except Exception as e:
                         logger.warning(f"Error llegint {filename}: {e}")
-                        states[idx] = "ok"  # Assumir ok si no podem llegir
+                        # No assumir OK: un JSON il·legible/corrupte és un problema a
+                        # revisar, NO una etapa validada. Marcar-ho visible.
+                        states[idx] = "warning"
 
         except Exception as e:
             logger.warning(f"Error detectant etapes: {e}")

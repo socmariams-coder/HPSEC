@@ -8,6 +8,11 @@ It is read automatically at the start of every session.
 HPSEC Suite — analytical chemistry system for HPSEC chromatogram processing (DAD-DOC).
 Python + PySide6 GUI. Test suite: `test_robustesa_audit.py` (runner propi, no pytest).
 
+**Abans de tocar etapes, estat de seqüència, avisos o resets: llegeix `FLUX_DADES.md`**
+(mapa real: què escriu cada etapa, les tres numeracions d'etapes, càrrega diferida
+`data_deferred`, com neixen/mostren els avisos, i què esborra cada reset). Un problema
+per sessió amb repro concret (plantilla al final de `FLUX_DADES.md`).
+
 ## Key commands
 
 ```bash
