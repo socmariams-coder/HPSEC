@@ -707,6 +707,41 @@ def test_delay_implausible_column():
           "is_delay_implausible" in src_apply)
 
 
+def test_parada_no_es_mostra():
+    """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
+    mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
+    importada com a mostra 'MQ11'). Només lectura del MasterFile."""
+    import pandas as pd
+    import hpsec_import as hi
+    print("\n[PARADA] mètode *PARADA* no és mostra")
+    df = pd.DataFrame({
+        "Line#": [1, 2, 3], "Inj#": [1, 1, 1],
+        "Sample  Name": ["KHP2", "AIGUA1", "MQ1"],
+        "Injection Acq Method Name": ["Aquagel_075.M", "Aquagel_075.M", "Aquagel_PARADA.M"],
+    })
+    inj, w, n = hi.parse_injections_from_masterfile({"hplc_seq": df, "info": {}}, None,
+                                                    is_bp=False, seq_path=r"X:\275_SEQ")
+    noms = [i.get("sample_name") for i in inj]
+    check("sintètic: 2 injeccions (PARADA fora)", len(inj) == 2)
+    check("sintètic: cap injecció amb línia 3", all(i.get("line_num") != 3 for i in inj))
+    check("sintètic: avís PARADA", any("PARADA" in x for x in w))
+    check("sintètic: cap 'no processada(es)' fals",
+          not any("no processada" in x for x in w))
+
+    mf = r'C:\Users\maria\Proyectos\Dades3\309_SEQ\309_SEQ_MasterFile.xlsx'
+    if not os.path.isfile(mf):
+        print("   (309 no disponible: saltat)")
+        return
+    md = hi.llegir_masterfile_nou(mf)
+    inj, w, _ = hi.parse_injections_from_masterfile(md, None, is_bp=False,
+                                                    seq_path=os.path.dirname(mf))
+    lines = sorted(i.get("line_num") for i in inj)
+    print(f"   309: línies importades {lines}; mostres {sorted({str(i.get('sample_name')) for i in inj})}")
+    check("309: 5 injeccions (línia 6 PARADA fora)", lines == [1, 2, 3, 4, 5])
+    check("309: cap mostra 'MQ11'",
+          all("MQ11" not in str(i.get(k)) for i in inj for k in ("sample_name", "unique_name")))
+
+
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
     for t in (test_atomic_write_and_cache_poisoning,
@@ -730,7 +765,8 @@ if __name__ == "__main__":
               test_revisat_confirmacio_explicita,
               test_reclassify_i_signal_cal,
               test_ref_309_column_khp,
-              test_delay_implausible_column):
+              test_delay_implausible_column,
+              test_parada_no_es_mostra):
         try:
             t()
         except Exception as e:

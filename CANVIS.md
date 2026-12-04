@@ -134,3 +134,30 @@ shift −18,75) → BLOCKER; 309 correcta (−0,82 / −2,27) → cap; BP amb �
 - La part GUI es comprova per inspecció del codi (no amb el panell instanciat).
 - Llindar 3 min: la 309 correcta dona −2,27 sobre `direct.t` (origen a l'inici de finestra,
   veure 14:41); el marge fins a 3 és petit si aquest origen canvia.
+
+---
+
+## 2026-12-04 14:49 — Injecció amb mètode *PARADA* no s'importa com a mostra (punt 4)
+
+**Tasca:** a la 309 la línia 6 (MQ1, `Aquagel_PARADA.M`, aturada de l'equip) s'importava com
+a mostra «MQ11».
+
+**Fitxers modificats:**
+- `hpsec_import.py` — `parse_injections_from_masterfile`: si la columna de mètode conté
+  «parada» (sense distingir majúscules), la línia no es converteix en injecció; es desa a
+  `parada_rows`, s'emet l'avís «Línia(es) N: mètode PARADA … no s'importa com a mostra» i no
+  compta per a l'avís «N injecció(ns) no processada(es)». `master_line_count` no canvia (és el
+  total de línies del MasterFile, informatiu).
+- `test_robustesa_audit.py` — `test_parada_no_es_mostra` (sintètic + 309 real, només lectura).
+
+**Tests:** sense l'arreglo el test falla 5/7 (la 309 dona línies [1..6] i mostra MQ11); amb
+l'arreglo 7/7. Suite completa → **112/112 OK**.
+Reimportada la 309 (reset Importar + import + manifest): mostres KHP2, MQ, MQ1 (sense MQ11).
+Tests de referència tornats a passar **després** del reimport: pic DOC KHP2_R1 22,75 min,
+|DOC−254| 0,82, delay 43,637; l'ERRONI continua detectat.
+
+**Pendent/dubtós:**
+- El filtre és per text del mètode («parada»); si l'equip fa servir un altre nom de mètode
+  d'aturada, no es detectarà.
+- Les files TOC del període de la PARADA segueixen al 2-TOC/4-TOC_CALC (no s'assignen a cap
+  mostra importada); no afecta les finestres de la resta.

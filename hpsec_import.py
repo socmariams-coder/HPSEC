@@ -1991,6 +1991,7 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
     # Comptar total de files amb dades (per validació posterior)
     total_rows_with_line = 0
     skipped_rows = []
+    parada_rows = []      # Línies amb mètode *PARADA* (aturada, no mostra)
     incomplete_rows = []  # Files amb cel·les crítiques buides
 
     # Processar cada fila
@@ -2046,6 +2047,12 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
         if prev_line > 0 and line_num != prev_line + 1:
             warnings.append(f"Injeccions no correlatives: {prev_line} -> {line_num}")
         prev_line = line_num
+
+        # Mètode *PARADA* = injecció d'aturada de l'equip (no és una mostra):
+        # no s'importa. Es registra per traçabilitat.
+        if method_col is not None and "parada" in str(row.get(method_col, "")).lower():
+            parada_rows.append(line_num)
+            continue
 
         sample_lower = sample_name.lower()
 
@@ -2245,8 +2252,12 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
             f"S'ha aplicat el valor per defecte {default_vol:g} µL ({mode_txt}).")
 
     # Validar: comparar total de files amb Line# vs injeccions processades
-    if total_rows_with_line > len(injections):
-        missing = total_rows_with_line - len(injections)
+    if parada_rows:
+        warnings.append(
+            f"Línia(es) {', '.join(str(l) for l in parada_rows)}: mètode PARADA "
+            f"(aturada de l'equip) — no s'importa com a mostra.")
+    if total_rows_with_line > len(injections) + len(parada_rows):
+        missing = total_rows_with_line - len(injections) - len(parada_rows)
         warnings.insert(0, f"ATENCIÓ: {missing} injecció(ns) no processada(es) - revisar MasterFile (files: {skipped_rows})")
 
     # Validar: files amb cel·les crítiques buides
