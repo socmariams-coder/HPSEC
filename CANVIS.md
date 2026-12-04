@@ -72,3 +72,32 @@ reescriure el 4-TOC_CALC dolent; la vaig "verificar" comptant punts, no posició
   El DAD té t=0 a la injecció. Sembla antic (és el −2,9 que donaven les SEQ de 2025 i que
   l'anàlisi compensa amb el shift del KHP), però és rellevant científicament i NO l'he tocat:
   cal decisió de la usuària/revisor.
+
+---
+
+## 2026-12-04 14:43 — Test de referència 309 amb valors reals (punt 2)
+
+**Tasca:** test que comprovi VALORS científics de la 309 (no només que no peti).
+
+**Fitxers modificats:**
+- `test_robustesa_audit.py` — `REF_309`, `_ref_309_values`, `_ref_309_failures`,
+  `test_ref_309_column_khp` (registrat al runner).
+
+**Què i per què:** els 94 tests anteriors van passar amb la 309 corrompuda perquè cap
+comprovava la posició del pic. El test nou llegeix (sense escriure; importar reescriuria el
+4-TOC_CALC) el KHP2_R1 de la 309 i exigeix: ≥1100 punts DOC, pic DOC a 22,7±1 min
+(4-TOC_CALC), |pic DOC − pic 254 nm| < 2 min (254 d'Export3d/KHP2_1.CSV), net delay
+43,6±0,5 (`read_current_delay`). A més aplica els mateixos criteris al
+`309_SEQ_MasterFile_ERRONI.xlsx` i exigeix que hi falli (prova que el test detecta l'error).
+
+**Tests:** test sol → n=1149, pic DOC 22,75, pic 254 21,93, delay 43,637: 4/4 OK.
+ERRONI → falla per 3 criteris (pic 40,68; |DOC−254| 18,75; delay 25,706): detectat.
+Suite completa → **99/99 OK**.
+
+**Pendent/dubtós:**
+- El test mesura el 4-TOC_CALC (el que es va corrompre). El `direct.t` que usa l'anàlisi té
+  origen a l'inici de finestra (+1,45 min, veure entrada 14:41); no està cobert per decisió
+  pendent.
+- `test_291_doc_direct_recovered` i `test_303_analyze_ok` criden `import_sequence` sobre dades
+  reals i per tant **reescriuen el 4-TOC_CALC dels seus MasterFiles** cada cop que corre la
+  suite. Un test no hauria de modificar dades; no tocat.

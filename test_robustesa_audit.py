@@ -579,6 +579,87 @@ def test_reclassify_i_signal_cal():
 
 
 # ---------------------------------------------------------------------------
+# REFERÈNCIA 309 (COLUMN, validada externament 2026-12-04).
+# Comprova VALORS científics, no només que no peti: posició del pic DOC del KHP,
+# distància al pic 254 nm i net delay. Només LECTURA (no importa: importar
+# reescriu el 4-TOC_CALC del MasterFile).
+REF_309 = {
+    "min_points": 1100,      # punts DOC del KHP2_R1 (78 min de columna)
+    "t_doc": 22.7, "tol_t_doc": 1.0,   # pic DOC KHP2_R1 (min, 4-TOC_CALC)
+    "max_doc_254": 2.0,      # |pic DOC - pic 254 nm| (min)
+    "delay": 43.6, "tol_delay": 0.5,   # net delay (de les hores HPLC/TOC)
+}
+
+
+def _ref_309_values(master_path, e3d_dir):
+    """Llegeix (sense escriure) els valors de referència del KHP2_R1 de la 309."""
+    import numpy as np
+    import pandas as pd
+    from hpsec_delay import read_current_delay
+    toc = pd.read_excel(master_path, sheet_name="2-TOC", header=6)
+    calc = pd.read_excel(master_path, sheet_name="4-TOC_CALC")
+    r = calc[calc["Sample"] == "KHP2_R1"]
+    # TOC_Row és fila Excel 1-indexed amb dades des de la fila 8 (com
+    # extract_doc_from_masterfile: idx = row - 8)
+    doc = toc["TOC(ppb)"].to_numpy(float)[r["TOC_Row"].to_numpy(int) - 8]
+    tr = r["Temps_Relatiu (min)"].to_numpy(float)
+    dad = pd.read_csv(os.path.join(e3d_dir, "KHP2_1.CSV"), encoding="utf-16")
+    col = [c for c in dad.columns if str(c).strip().startswith("254")][0]
+    td = dad.iloc[:, 0].to_numpy(float)
+    yd = dad[col].to_numpy(float)
+    m = (td > 5) & (td < 60)
+    return {
+        "n": int(len(r)),
+        "t_doc": float(tr[np.nanargmax(doc)]),
+        "t_254": float(td[m][np.argmax(yd[m])]),
+        "delay": float(read_current_delay(master_path)),
+    }
+
+
+def _ref_309_failures(v):
+    """Llista de criteris de referència que NO es compleixen."""
+    f = []
+    if v["n"] < REF_309["min_points"]:
+        f.append(f"punts {v['n']} < {REF_309['min_points']}")
+    if abs(v["t_doc"] - REF_309["t_doc"]) > REF_309["tol_t_doc"]:
+        f.append(f"pic DOC {v['t_doc']:.2f} fora de {REF_309['t_doc']}±{REF_309['tol_t_doc']}")
+    if abs(v["t_doc"] - v["t_254"]) >= REF_309["max_doc_254"]:
+        f.append(f"|DOC-254| = {abs(v['t_doc'] - v['t_254']):.2f} >= {REF_309['max_doc_254']}")
+    if abs(v["delay"] - REF_309["delay"]) > REF_309["tol_delay"]:
+        f.append(f"net delay {v['delay']:.3f} fora de {REF_309['delay']}±{REF_309['tol_delay']}")
+    return f
+
+
+def test_ref_309_column_khp():
+    """Referència 309 (COLUMN): pic DOC del KHP2_R1 a 22,7±1 min, a <2 min del
+    254 nm, >=1100 punts, net delay 43,6±0,5. A més, el MasterFile ERRONI
+    (override de delay 25,7 → pic a 40,7) ha de ser DETECTAT pel mateix test."""
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
+    e3d = os.path.join(seq, "Export3d")
+    if not (os.path.isfile(mf) and os.path.isdir(e3d)):
+        print("\n[ref 309] (saltat: dades no disponibles)")
+        return
+    print("\n[ref 309] valors de referència COLUMN (dades reals)")
+    v = _ref_309_values(mf, e3d)
+    print(f"   n={v['n']} pic DOC={v['t_doc']:.2f} pic 254={v['t_254']:.2f} "
+          f"delay={v['delay']:.3f}")
+    check(f"309 KHP2_R1 >= {REF_309['min_points']} punts", v["n"] >= REF_309["min_points"])
+    check("309 pic DOC a 22,7±1 min",
+          abs(v["t_doc"] - REF_309["t_doc"]) <= REF_309["tol_t_doc"])
+    check("309 |pic DOC - pic 254| < 2 min",
+          abs(v["t_doc"] - v["t_254"]) < REF_309["max_doc_254"])
+    check("309 net delay 43,6±0,5",
+          abs(v["delay"] - REF_309["delay"]) <= REF_309["tol_delay"])
+
+    err = os.path.join(seq, "309_SEQ_MasterFile_ERRONI.xlsx")
+    if os.path.isfile(err):
+        fe = _ref_309_failures(_ref_309_values(err, e3d))
+        print("   ERRONI ->", "; ".join(fe) or "(cap fallada!)")
+        check("309 ERRONI detectat pel test de referència", len(fe) > 0)
+
+
+# ---------------------------------------------------------------------------
 if __name__ == "__main__":
     for t in (test_atomic_write_and_cache_poisoning,
               test_load_manifest_corrupt,
@@ -599,7 +680,8 @@ if __name__ == "__main__":
               test_batman_symmetry_gate,
               test_wizard_reset_plan,
               test_revisat_confirmacio_explicita,
-              test_reclassify_i_signal_cal):
+              test_reclassify_i_signal_cal,
+              test_ref_309_column_khp):
         try:
             t()
         except Exception as e:
