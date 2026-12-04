@@ -501,6 +501,14 @@ class AnalyzePanel(QWidget):
         self._qc_collapsible["content_layout"].addWidget(self._qc_tab)
         results_layout.addWidget(self._qc_collapsible["frame"])
 
+        # === PROCEDÈNCIA DE FITXERS (traçabilitat fitxer ↔ injecció) ===
+        from gui.widgets.provenance_table import ProvenanceTable
+        self._prov_collapsible = self._build_collapsible_section(
+            "Procedencia de fitxers", collapsed=True)
+        self.provenance_table = ProvenanceTable()
+        self._prov_collapsible["content_layout"].addWidget(self.provenance_table)
+        results_layout.addWidget(self._prov_collapsible["frame"])
+
         layout.addWidget(self.results_frame, 1)
 
         # Completar scroll area
@@ -556,6 +564,8 @@ class AnalyzePanel(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if hasattr(self, "provenance_table"):
+            self.provenance_table.load(getattr(self.main_window, "seq_path", None))
         if not self._status_initialized or not self.samples_grouped:
             self._check_existing_analysis()
             self._update_status()

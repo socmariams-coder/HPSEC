@@ -2935,6 +2935,54 @@ def verify_manifest_files(manifest, seq_path):
     return changes
 
 
+def manifest_provenance_rows(manifest, seq_path, changes=None):
+    """Procedència fitxer ↔ injecció per rèplica, llegida del manifest (font única
+    per a results_SEC.csv i la taula de Verificar/Analitzar).
+
+    Retorna llista de dicts: sample, replica, line, doc_rows ('2-TOC:a-b' del
+    MasterFile), uib_file, dad_file (relpath), dad_source, i status_* per fitxer
+    ('ok' / 'changed' / 'missing' / '' si no n'hi ha), més les empremtes."""
+    if changes is None:
+        changes = verify_manifest_files(manifest, seq_path)
+    st = {c["relpath"]: c["status"] for c in changes}
+    mf = manifest.get("master_file") or {}
+    mf_name = mf.get("filename") or mf.get("path") or "MasterFile"
+    mf_rel = (mf.get("fingerprint") or {}).get("relpath")
+    rows = []
+    for smp in manifest.get("samples", []) or []:
+        for r in smp.get("replicas", []) or []:
+            d = r.get("direct") or {}
+            rs, re_ = d.get("row_start"), d.get("row_end")
+            doc_rows = f"{mf_name}:2-TOC:{rs}-{re_}" if rs is not None and re_ is not None else ""
+            files = r.get("files") or {}
+            uib_fp, dad_fp = files.get("uib") or {}, files.get("dad") or {}
+            # Manifest antic (sense empremtes): el nom del fitxer, sense ruta
+            uib_file = uib_fp.get("relpath") or (r.get("uib") or {}).get("file") or ""
+            dad_file = dad_fp.get("relpath") or (r.get("dad") or {}).get("file") or ""
+            def _s(fp, name):
+                if not name:
+                    return ""
+                if not fp:
+                    return "sense empremta"
+                return st.get(fp.get("relpath"), "ok")
+            inj = r.get("injection") or {}
+            rows.append({
+                "sample": smp.get("name"),
+                "replica": str(r.get("replica")),
+                "line": inj.get("line_num"),
+                "doc_rows": doc_rows,
+                "status_doc": (st.get(mf_rel, "ok") if mf_rel else "sense empremta") if doc_rows else "",
+                "uib_file": uib_file,
+                "status_uib": _s(uib_fp, uib_file),
+                "uib_fingerprint": uib_fp or None,
+                "dad_file": dad_file,
+                "dad_source": (r.get("dad") or {}).get("source", ""),
+                "status_dad": _s(dad_fp, dad_file),
+                "dad_fingerprint": dad_fp or None,
+            })
+    return rows
+
+
 def file_change_anomalies(changes):
     """Anomalies IMP_FILE_CHANGED (una per fitxer) per a la barra d'avisos."""
     out = []

@@ -216,6 +216,9 @@ def _results_columns(target_wls):
         ("injection_index", "integer", "", "Index of the injection used"),
         ("doc_replica", "string", "", "Selected DOC replica"),
         ("dad_replica", "string", "", "Selected DAD (UV) replica"),
+        ("doc_rows", "string", "", "Source of the DOC-Direct trace: MasterFile sheet and row range (from the import manifest)"),
+        ("uib_file", "string", "", "UIB (DOC) raw file assigned at import to the selected DOC replica (path relative to the sequence)"),
+        ("dad_file", "string", "", "DAD raw file (Export3d or DAD1A) assigned at import to the selected DAD replica (path relative to the sequence)"),
         ("shift_direct_min", "number", "min", "Time-shift applied to the DOC-Direct signal during alignment"),
         ("retention_shift_min", "number", "min", "KHP-anchored retention shift added to the trace time axis so all sequences share a common KHP position across the column lifetime (COLUMN only; 0 if not applied)"),
         ("retention_khp_obs_min", "number", "min", "Observed KHP apex (254 nm) in this sequence before alignment"),
@@ -249,7 +252,7 @@ def _results_columns(target_wls):
 
 
 def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
-                 config, net_delay_min):
+                 config, net_delay_min, seq_path=None):
     is_light = sample.get("analysis_type") == "light"
     rep = _sel_doc_replica(sample)
     q = sample.get("quantification") or {}
@@ -283,6 +286,7 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
     for wl in target_wls:
         row[f"a{wl}_total"] = _num((areas.get(f"A{wl}") or {}).get("total"), 3)
     row.update(_provenance(sample, config, net_delay_min))
+    row.update(_file_provenance(seq_path, sample_name, sel))
     return row
 
 
@@ -290,6 +294,42 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
 # Per-sample trace CSV
 # --------------------------------------------------------------------------- #
 _MANIFEST_CACHE = {}
+
+
+def _load_manifest(seq_path):
+    """import_manifest.json de la SEQ (cache per execució); {} si no n'hi ha."""
+    if not seq_path:
+        return {}
+    man_path = os.path.join(seq_path, "CHECK", "data", "import_manifest.json")
+    if man_path not in _MANIFEST_CACHE:
+        try:
+            with open(man_path, encoding="utf-8") as fh:
+                _MANIFEST_CACHE[man_path] = json.load(fh)
+        except Exception:
+            _MANIFEST_CACHE[man_path] = None
+    return _MANIFEST_CACHE.get(man_path) or {}
+
+
+def _file_provenance(seq_path, sample_name, sel):
+    """doc_rows / uib_file (rèplica DOC) i dad_file (rèplica DAD) del manifest."""
+    out = {"doc_rows": "", "uib_file": "", "dad_file": ""}
+    man = _load_manifest(seq_path)
+    if not man:
+        return out
+    from hpsec_import import manifest_provenance_rows
+    key = ("_prov", seq_path)
+    if key not in _MANIFEST_CACHE:
+        _MANIFEST_CACHE[key] = manifest_provenance_rows(man, seq_path, changes=[])
+    rows = {(r["sample"], r["replica"]): r for r in _MANIFEST_CACHE[key]}
+    doc_rep, dad_rep = str(sel.get("doc", "1")), str(sel.get("dad", sel.get("doc", "1")))
+    rd = rows.get((sample_name, doc_rep))
+    if rd and doc_rep != "none":
+        out["doc_rows"] = rd["doc_rows"]
+        out["uib_file"] = rd["uib_file"]
+    ra = rows.get((sample_name, dad_rep))
+    if ra and dad_rep != "none":
+        out["dad_file"] = ra["dad_file"]
+    return out
 
 
 def _assigned_dad_path(seq_path, sample_name, replica, rep=None):
@@ -302,14 +342,7 @@ def _assigned_dad_path(seq_path, sample_name, replica, rep=None):
         return p
     if not seq_path:
         return None
-    man_path = os.path.join(seq_path, "CHECK", "data", "import_manifest.json")
-    if man_path not in _MANIFEST_CACHE:
-        try:
-            with open(man_path, encoding="utf-8") as fh:
-                _MANIFEST_CACHE[man_path] = json.load(fh)
-        except Exception:
-            _MANIFEST_CACHE[man_path] = None
-    man = _MANIFEST_CACHE.get(man_path) or {}
+    man = _load_manifest(seq_path)
     for s in man.get("samples", []):
         if s.get("name") != sample_name:
             continue
@@ -594,6 +627,7 @@ def generate_data_package(samples_grouped, output_dir, mode="COLUMN",
     if not target_wls:
         target_wls = [220, 252, 254, 272, 290, 362]
 
+    _MANIFEST_CACHE.clear()   # manifest llegit de nou a cada paquet (pot haver-se reimportat)
     os.makedirs(output_dir, exist_ok=True)
     traces_dir = os.path.join(output_dir, "traces")
 
@@ -610,7 +644,7 @@ def generate_data_package(samples_grouped, output_dir, mode="COLUMN",
     for name in sorted(samples_grouped.keys()):
         sample = samples_grouped[name]
         r = _results_row(name, sample, seq_name, seq_date, mode, target_wls,
-                         config, net_delay_min)
+                         config, net_delay_min, seq_path=seq_path)
         rows.append([r.get(c, "") for c in col_names])
         n += 1
         fname = f"{name}_{date_tag}_SEC.csv"

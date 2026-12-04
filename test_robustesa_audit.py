@@ -973,6 +973,64 @@ def test_manifest_empremtes_309():
               any(c['relpath'] == 'CSV/KHP2_1_UIB1B.CSV' for c in hi.verify_manifest_files(man2, seq)))
 
 
+def test_procedencia_results_i_taula_309():
+    """Traçabilitat 3/3: results_SEC.csv porta doc_rows, uib_file i dad_file (de
+    l'assignació del manifest, rèplica DOC/DAD seleccionada) i Verificar i
+    Analitzar mostren la taula de procedència."""
+    import csv
+    import tempfile
+    from types import SimpleNamespace
+    import hpsec_fair as hf
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    if not os.path.isfile(os.path.join(seq, 'CHECK', 'data', 'import_manifest.json')):
+        print("\n[procedència 309] (saltat)")
+        return
+    print("\n[procedència 309] results_SEC.csv + taula a Verificar/Analitzar")
+    cols = [c[0] for c in hf._results_columns([254])]
+    check("results_SEC: columnes doc_rows/uib_file/dad_file",
+          all(c in cols for c in ("doc_rows", "uib_file", "dad_file")))
+    # Paquet FAIR real (temporal): MQ amb DOC de la rèplica 1 i DAD de la 2
+    sg = {"MQ": {"sample_type": "BLANK", "selected": {"doc": "1", "dad": "2"},
+                 "replicas": {"1": {}, "2": {}}}}
+    with tempfile.TemporaryDirectory() as d:
+        hf.generate_data_package(sg, d, mode="COLUMN", seq_name="309_SEQ",
+                                 seq_date="2026-11-30", seq_path=seq)
+        row = list(csv.DictReader(open(os.path.join(d, "results_SEC.csv"), encoding="utf-8")))[0]
+    print("   ", {k: row[k] for k in ("doc_rows", "uib_file", "dad_file")})
+    check("doc_rows = MasterFile 2-TOC files de MQ R1",
+          row["doc_rows"] == "309_SEQ_MasterFile.xlsx:2-TOC:103-1251")
+    check("uib_file = el de la rèplica DOC (R1)", row["uib_file"] == "CSV/MQ_1_UIB1B.CSV")
+    check("dad_file = el de la rèplica DAD (R2, DAD1A)", row["dad_file"] == "CSV/MQ_2_DAD1A.CSV")
+    # Taula als dos panells (GUI offscreen)
+    from PySide6.QtWidgets import QApplication, QWidget
+    app = QApplication.instance() or QApplication([])
+
+    class _MW(QWidget):
+        seq_path = seq
+        imported_data = None
+        sibling_imported = {}
+
+        def set_status(self, *a, **k):
+            pass
+
+        def __getattr__(self, n):
+            return None
+    mw = _MW()
+    from gui.widgets.calibrate_panel.panel import CalibratePanel
+    from gui.widgets.analyze_panel.panel import AnalyzePanel
+    for cls in (CalibratePanel, AnalyzePanel):
+        p = cls(mw)
+        n = p.provenance_table.load(seq)
+        t = p.provenance_table.table
+        fila = {t.item(i, 0).text() + "_" + t.item(i, 1).text(): [t.item(i, j).text() for j in range(t.columnCount())]
+                for i in range(t.rowCount())}
+        check(f"{cls.__name__}: taula amb les 5 rèpliques", n == 5)
+        check(f"{cls.__name__}: MQ R1 -> MQ_1_UIB1B / Export3d MQ_1",
+              fila.get("MQ_1", [])[4:6] == ["CSV/MQ_1_UIB1B.CSV", "Export3d/MQ_1.CSV"])
+        check(f"{cls.__name__}: orfe MQ1_2_UIB1B visible",
+              "MQ1_2_UIB1B.CSV" in p.provenance_table.summary_label.text())
+
+
 def test_parada_no_es_mostra():
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
@@ -1039,7 +1097,8 @@ if __name__ == "__main__":
               test_emparellador_unic_309,
               test_emparellador_ambiguitat_i_prioritat,
               test_fair_sense_comodi,
-              test_manifest_empremtes_309):
+              test_manifest_empremtes_309,
+              test_procedencia_results_i_taula_309):
         try:
             t()
         except Exception as e:

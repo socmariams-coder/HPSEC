@@ -55,6 +55,10 @@ Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
   desaparegut → `IMP_FILE_CHANGED` (warning) a la barra i etapa Importar en "warning"
   (no confirmable: cal reimportar). Tornar a desar el manifest **conserva** l'empremta de
   la importació (no accepta el canvi en silenci).
+- **On es veu:** `manifest_provenance_rows` (font única) alimenta les columnes `doc_rows`
+  (`MasterFile:2-TOC:a-b`), `uib_file` (rèplica DOC) i `dad_file` (rèplica DAD) de
+  `results_SEC.csv` (FAIR) i la taula «Procedència de fitxers» de Verificar i Analitzar
+  (`gui/widgets/provenance_table.py`: estat de cada fitxer, orfes i ambigus).
 
 ---
 

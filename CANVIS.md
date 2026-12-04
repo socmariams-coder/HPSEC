@@ -473,3 +473,43 @@ i NO es fa servir la còpia; redesar conserva l'empremta). BP 286/295/292 amb ma
   després → no dona falsos positius. Si algú l'edita a mà, sortirà l'avís (és el que es vol).
 - Els fitxers dels siblings (packs) es desen amb `relpath` `../ALTRA_SEQ/...`: no provat amb
   un pack real.
+
+---
+
+## 2026-12-04 18:20 — Traçabilitat (3/3): columnes de procedència a results_SEC.csv + taula
+
+**Tasca (revisió externa):** columnes `doc_rows`, `uib_file` i `dad_file` a `results_SEC.csv` i
+una taula de procedència visible a Verificar i Analitzar.
+
+**Fitxers modificats:**
+- `hpsec_import.py` — `manifest_provenance_rows(manifest, seq_path, changes)`: font única de
+  procedència per rèplica (línia, `MasterFile:2-TOC:a-b`, fitxer UIB, fitxer DAD + font, estat
+  de cada fitxer ok/changed/missing/«sense empremta», empremtes).
+- `hpsec_fair.py` — 3 columnes noves (amb descripció al datapackage): `doc_rows` i `uib_file`
+  de la rèplica DOC seleccionada, `dad_file` de la rèplica DAD seleccionada. `_load_manifest`
+  compartit; la cache del manifest es buida a cada paquet (en una sessió de GUI es pot haver
+  reimportat entre dos exports).
+- `gui/widgets/provenance_table.py` (nou) — `ProvenanceTable`: taula només lectura (Mostra,
+  Rèp, Línia, DOC, UIB, DAD, Font DAD); cel·la vermella si el fitxer ha canviat o no hi és,
+  groga si el manifest és antic; tooltip amb mida/mtime/sha256; capçalera amb canvis, ambigus
+  i orfes. Errors de lectura → missatge, mai excepció al panell.
+- `gui/widgets/calibrate_panel/panel.py` — grup «Procedència de fitxers» (abans de l'Històric);
+  es recarrega a cada `showEvent`.
+- `gui/widgets/analyze_panel/panel.py` — secció plegable «Procedencia de fitxers» (sota QC);
+  es recarrega a cada `showEvent`.
+- `FLUX_DADES.md` §1b, `CLAUDE.md` (Feature status: traçabilitat).
+- `test_robustesa_audit.py` — `test_procedencia_results_i_taula_309`.
+
+**Tests:** paquet FAIR real (temporal) de la 309 amb MQ DOC=R1 / DAD=R2 →
+`doc_rows=309_SEQ_MasterFile.xlsx:2-TOC:103-1251`, `uib_file=CSV/MQ_1_UIB1B.CSV`,
+`dad_file=CSV/MQ_2_DAD1A.CSV`. CalibratePanel i AnalyzePanel construïts offscreen: 5 rèpliques,
+MQ R1 → `MQ_1_UIB1B` / `Export3d/MQ_1.CSV`, orfe `MQ1_2_UIB1B` visible. 303 (manifest antic):
+columnes plenes amb el nom de fitxer. Suite completa → **160/160 OK**.
+
+**Pendent/dubtós:**
+- Les SEQ analitzades abans d'avui tenen el FAIR antic sense aquestes columnes fins que es
+  torni a exportar; amb manifest antic les columnes porten el nom (sense carpeta) i el DAD1A no
+  hi és (no s'importava) fins que es reimporti.
+- La taula no permet editar l'assignació: per resoldre una ambigüitat es fan servir les
+  columnes Fitxer UIB/DAD d'Importar (ja existents).
+- La Suite oberta (procés b1xvrmeal) té el codi vell: cal reiniciar-la per veure-ho.

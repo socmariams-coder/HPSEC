@@ -136,6 +136,9 @@ class CalibratePanel(QWidget):
         cada cop que es torna a mostrar el tab."""
         super().showEvent(event)
         seq_path = getattr(self.main_window, "seq_path", None)
+        # Procedència: sempre (barat; els fitxers poden haver canviat entre visites)
+        if hasattr(self, "provenance_table"):
+            self.provenance_table.load(seq_path)
         if seq_path == getattr(self, "_last_checked_seq_path", "__INIT__"):
             return
         self._last_checked_seq_path = seq_path
@@ -697,6 +700,14 @@ class CalibratePanel(QWidget):
 
         # Alias per backward compat
         self.calibration_line_graph = self.prominent_cal_line_graph
+
+        # === PROCEDÈNCIA DE FITXERS (traçabilitat fitxer ↔ injecció) ===
+        from gui.widgets.provenance_table import ProvenanceTable
+        self.provenance_group = QGroupBox("Procedència de fitxers")
+        _prov_layout = QVBoxLayout(self.provenance_group)
+        self.provenance_table = ProvenanceTable()
+        _prov_layout.addWidget(self.provenance_table)
+        content_layout.addWidget(self.provenance_group)
 
         # === HISTORY (amb UIB) ===
         self.history_group = QGroupBox("Hist\u00f2ric QA/QC")

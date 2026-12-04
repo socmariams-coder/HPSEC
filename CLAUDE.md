@@ -180,6 +180,11 @@ Mark features as DONE only when code is fully functional end-to-end, not when pl
   - `quantify_sample` grava `calibration_id_direct/uib`, `regime_id`, `regime_window` per mostra.
   - Consumidors: `hpsec_fair` (columnes noves a results_SEC.csv) + `_build_id_sheet` (llegeix
     provenance + files Calibration_ID/Regime_ID). Canvis additius, 66/66 OK.
+- [x] **Traçabilitat fitxer ↔ injecció** — DONE (2026-12-04, 3 commits)
+  - Emparellador únic `assign_injection_files` (import); ambigüitat = BLOCKER `IMP_AMBIGUOUS_FILE`
+  - Empremta (relpath, mida, mtime, sha256) per fitxer al manifest; etapes posteriors llegeixen
+    la ruta (no busquen); `IMP_FILE_CHANGED` si canvia. Detall a `FLUX_DADES.md` §1b
+  - `results_SEC.csv`: `doc_rows`, `uib_file`, `dad_file`; taula de procedència a Verificar/Analitzar
 - [x] **FAIR en bloc: `hpsec_fair_batch.py`** — DONE (2026-10-28)
   - Recorre SEQ ja analitzades (load_analysis_result, sense re-importar) → paquet Frictionless
     a `<SEQ>/RESULTATS/FAIR/`. `--all`, llista de SEQ, `--into`, `--zip`. Resol data/calibració/règim.
