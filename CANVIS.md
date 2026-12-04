@@ -181,3 +181,61 @@ puntos.» + punter als tests de referència.
   valor de ppm de referència quan la 309 es torni a calibrar i la usuària el validi.
 - Només hi ha 1 seqüència de referència (COLUMN). Falten BP, CAL, DUAL i una amb mostres
   reals (les ha de triar la usuària).
+
+---
+
+## 2026-12-04 14:53 — Entrades endarrerides (canvis d'avui fets abans de crear aquest diari)
+
+Registrades a posteriori; l'hora és la del commit. No són entrades noves de codi.
+
+### 13:48 — Reset: restaurar `hpsec_reset.py` (commit `ba3a233`)
+**Tasca:** «Reset des d'Importar» petava (ModuleNotFoundError `hpsec_reset`): el mòdul s'havia
+esborrat i posat al `.gitignore` (commit `1dbee46`), però la GUI en depèn.
+**Fitxers:** `hpsec_reset.py` (restaurat: `STAGE_FILES` 0-3, `reset_stage`, `reset_batch`;
+conserva `user_notes.json`), `.gitignore` (línia que l'excloïa, treta).
+**Tests:** suite de llavors OK; reset provat a mà sobre una SEQ.
+**Pendent:** el reset no toca `manual_repairs.json` ni el REGISTRY (el diàleg no ho diu).
+
+### 14:04 — Verificar: avisos estructurats i error de lectura (commit `83b394e`)
+**Tasca:** mostres amb avisos sortien sense «avisos per revisar».
+**Fitxers:** `gui/widgets/process_wizard_panel.py` — `_detect_completed_stages` inclou
+`warnings_structured` a les etapes 0-2; si el JSON no es pot llegir, estat `warning` (abans `ok`).
+`FLUX_DADES.md` (nou, mapa de dades) i punter a `CLAUDE.md`.
+**Tests:** suite de llavors OK.
+
+### 14:14 — Fase 1 del revisor: reset del Wizard, «Revisat», `signal`, informes (commit `debb4d3`)
+**Fitxers i canvis:**
+- `gui/widgets/process_wizard_panel.py`
+  - **Reset del Wizard**: `_reset_plan(stage_idx)` tradueix la numeració del Wizard (5 etapes)
+    a la del reset (4); abans «Reset des d'Exportar» donava KeyError. Reset des de Quantificar
+    → `_undo_quantification` (posa `quantification_pending=True`) en lloc d'esborrar l'anàlisi.
+  - **«Revisat»**: `_confirmation_is_positive(wc)` — només compta `True` o
+    `{"marked_as_ok": True}`; abans `is not None` donava per revisat qualsevol valor (inclòs
+    `False`, que la importació escriu per defecte).
+- `gui/widgets/global_calibration_panel.py` — `_repair_seq_cal_entry`: `signal = 'direct'`
+  (variable no definida → NameError en reparar una entrada de Cal.Global).
+- `hpsec_reports.py` — `_imp_reclassify_samples` usa `classify_reference_standard`
+  (`is_reference_standard` no existeix → ImportError).
+- `test_robustesa_audit.py` — `test_wizard_reset_plan`, `test_revisat_confirmacio_explicita`,
+  `test_reclassify_i_signal_cal` (fallen abans de l'arreglo).
+**Tests:** suite **94/94 OK**.
+**Pendent:** la caducitat de «Revisat» en reimportar depèn que la importació reescrigui
+`warnings_confirmed=False`; no hi ha fingerprint (arquitectural, Fase 2).
+
+---
+
+## 2026-12-04 14:54 — CORRECCIÓ de l'entrada de les 14:22 (MasterFile de la 309)
+
+L'entrada de les 14:22 afirma: «el MasterFile ja és correcte: `4-TOC_CALC` = flux complet 18532
+files; NO cal restaurar la còpia de les 13:51:50». **És fals.**
+
+- El MasterFile de les 14:21 tenia `Net delay (Suite) = 25.7059` al 0-INFO (escrit per «Corregir
+  delay» a partir del desfàs fals de −17,9 min) i el pic DOC del KHP2_R1 al 4-TOC_CALC era a
+  **40,68 min**, amb el 254 nm a 21,93.
+- La «verificació» es va fer comptant files i punts; això no diu res de l'alineació. A més, la
+  meva re-importació de les 14:21 va llegir l'override i va reescriure el 4-TOC_CALC erroni.
+- Sí que calia restaurar el backup de les 13:51:50. Fet a les 14:41 (entrada pròpia): fitxer
+  erroni conservat com `309_SEQ_MasterFile_ERRONI.xlsx`; pic DOC tornat a **22,75 min**, delay
+  43,637 de les hores.
+- Per evitar-ho: test de referència (14:43), BLOCKER de delay implausible (14:47) i regla a
+  `CLAUDE.md` (14:51).
