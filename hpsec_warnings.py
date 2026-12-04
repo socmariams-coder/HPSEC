@@ -79,6 +79,16 @@ ANOMALY_CATALOG = {
         "invalidates": True,
         "action": "Afegir Export3D o CSV DAD a la carpeta",
     },
+    "IMP_AMBIGUOUS_FILE": {
+        "severity": WarningLevel.BLOCKER,
+        "label": "Fitxer ambigu",
+        "icon": "!",
+        "description": "Un fitxer encaixa igual de bé amb més d'una injecció (o una injecció amb més d'un fitxer); no s'ha assignat",
+        "stage": "import",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Assignar el fitxer a mà a Importar (columnes Fitxer UIB/DAD) o corregir el MasterFile",
+    },
     "IMP_ORPHAN_FILES": {
         "severity": WarningLevel.WARNING,
         "label": "Fitxers orfes",

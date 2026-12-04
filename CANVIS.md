@@ -369,3 +369,64 @@ trams sense delay de bloc.
 
 **Pendent/dubtós:** `CLAUDE.md` «Feature status» no té entrada per a aquests canvis (són
 correccions, no funcionalitats).
+
+---
+
+## 2026-12-04 17:10 — Traçabilitat (1/3): emparellador ÚNIC fitxer ↔ injecció
+
+**Tasca (revisió externa):** hi havia almenys vuit llocs que emparellaven fitxers amb
+injeccions, cadascun amb regles pròpies (subcadena, comodí `MOSTRA_*.CSV`, `_R1_DAD1A` que no
+existeix…). Un sol emparellador, i ambigüitat = BLOCKER.
+
+**Abans de canviar, contrast amb les dades** (scripts a scratchpad, només lectura):
+- Noms 1-HPLC-SEQ vs noms de fitxer a 50 SEQ: la convenció Agilent de tandes (2a tanda de «MQ» →
+  fitxers `MQ1_n`) és REAL (283, 282B, 284), no una suposició; i hi ha noms teclejats diferent
+  (297: fitxer `KHP_2` per a `KHP2`) que cap regla estricta trobaria.
+- Assignació nova vs manifest a **49 SEQ: 41 idèntiques**. 291/299: fals empat resolt donant
+  prioritat al nom ÚNIC exacte (nivell 4) sobre l'original (3). Ambigüitats REALS que ara
+  bloquegen en reimportar: **262 i 262B** (línies amb la mateixa mostra i Inj# duplicat),
+  **282B, 283, 284** (dues tandes de MQ parsejades amb la mateixa clau: la 2a tanda ja
+  trepitjava la 1a i la UIB `MQ1_UIB1B` anava a la primera MQ que arribava). 279B: el manifest
+  vell no tenia UIB; la nova assignació (mateixa regla) sí que l'assigna.
+
+**Fitxers modificats:**
+- `hpsec_import.py`
+  - Nou: `parse_injection_file_name`, `file_match_level` (nivells 4 nom únic / 3 nom original /
+    2 nom base / 1 tandes Agilent; reprodueix la regla històrica), `assign_injection_files`
+    (assignació GLOBAL: millor nivell primer; empat al mateix nivell → no s'assigna i es
+    reporta; un fitxer mai a dues injeccions).
+  - `import_sequence`: assignació abans del bucle; `IMP_AMBIGUOUS_FILE` per cada ambigüitat;
+    `find_data_for_injection(..., assigned=...)` només llegeix l'assignat (no busca). Les dues
+    còpies de la regla (UIB i DAD) substituïdes per l'emparellador únic.
+  - DAD1A: ara `MOSTRA_N_DAD1A` (abans buscava `_R1`, no funcionava mai). 309: MQ rèp. 2 i MQ1
+    tenen DAD (DAD1A).
+  - `build_bp_continuous_dad254`: ja NO busca fitxers; llegeix l'assignació de la importació
+    (`samples[...]`, per número de línia del 1-HPLC-SEQ). Línies que no són mostra (PARADA) →
+    sense fitxers (són orfes). Eliminat `_index_continuous_files`.
+  - Càrrega des del manifest (dos llocs): lector segons la FONT (abans llegia el DAD1A com a
+    Export3d i l'etiquetava `export3d`); el fallback per subcadena (`sname in fname`) passa a
+    l'emparellador únic amb nom exacte.
+- `hpsec_warnings.py` — `IMP_AMBIGUOUS_FILE` (blocker).
+- `hpsec_fair.py` — `_read_export3d_full(dad_path)` sense comodí; `_assigned_dad_path`: ruta de
+  la rèplica o, si no n'hi ha, l'assignació del `import_manifest.json`. Llegeix la rèplica **DAD**
+  seleccionada (abans la DOC).
+- `test_robustesa_audit.py` — `test_emparellador_unic_309`, `test_emparellador_ambiguitat_i_prioritat`,
+  `test_fair_sense_comodi`; `test_continu_309_…` adaptat (PARADA sense fitxers).
+
+**Tests / verificació:**
+- 309 reimportada: `MQ_1.CSV` només a MQ rèp. 1; `MQ1_2_UIB1B.CSV` a cap mostra (orfe); cap
+  fitxer a dues mostres; tests de referència 309 OK (pic 22,75, delay 43,637).
+- BP (286, 287, 289, 292, 295, 299, 300, 304): continu vell vs nou → **0 delays canviats, 0
+  fitxers perduts, 0 moguts**.
+- FAIR a 492 mostres analitzades: **0 fitxers perduts**; 69 canvien a la rèplica DAD seleccionada
+  (abans s'exportava l'espectre complet de la rèplica DOC: error); 34 guanyen l'espectre complet
+  (noms de fitxer ≠ nom únic, p. ex. `EX2-L-25-03_1` per a `EX2L2503`, que abans no es trobaven).
+- Suite completa → **140/140 OK**.
+
+**Pendent/dubtós:**
+- En **reimportar** 262, 262B, 282B, 283 i 284 sortirà el BLOCKER (correcte: hi ha ambigüitat
+  real). A 283/282B/284 cal, a més, resoldre la col·lisió de les dues tandes de MQ (problema de
+  parseig anterior, no tocat).
+- Els fitxers DAD1A sobrants no surten a `orphan_files.dad` (la detecció d'orfes de DAD només
+  mira Export3d).
+- La part «resol-ho a Importar» depèn de les columnes editables Fitxer UIB/DAD existents.

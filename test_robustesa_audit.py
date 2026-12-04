@@ -802,15 +802,17 @@ def test_continu_309_emparellament_i_desplacament():
     uib = [(u["name"], u["rep"], u["file"]) for u in al.get("uib_files", [])]
     print("   DAD:", dad)
     print("   UIB:", uib)
+    # Fitxers = els que va ASSIGNAR la importació (emparellador únic). La PARADA
+    # (MQ1 2a, línia 6) no és mostra → cap fitxer (els seus són orfes).
     esperat_dad = [("MQ", 1, "MQ_1.CSV"), ("MQ", 2, "MQ_2_DAD1A.CSV"),
                    ("KHP2", 1, "KHP2_1.CSV"), ("KHP2", 2, "KHP2_2.CSV"),
-                   ("MQ1", 1, "MQ1_1_DAD1A.CSV"), ("MQ1", 2, "MQ1_2_DAD1A.CSV")]
+                   ("MQ1", 1, "MQ1_1_DAD1A.CSV"), ("MQ1", 2, None)]
     check("DAD: cada injecció amb el seu fitxer (Export3d o DAD1A)", dad == esperat_dad)
     fitxers_dad = [f for _, _, f in dad if f]
     check("DAD: cap fitxer repetit", len(fitxers_dad) == len(set(fitxers_dad)))
-    check("UIB: cada fitxer una vegada i a la seva injecció",
-          sorted(uib) == sorted((n, r, f"{n}_{r}_UIB1B.CSV") for n, r, _ in esperat_dad))
-    n_seg = len(dad)
+    check("UIB: cada fitxer una vegada i a la seva injecció (PARADA sense)",
+          sorted(uib) == sorted((n, r, f"{n}_{r}_UIB1B.CSV") for n, r, f in esperat_dad if f))
+    n_seg = len(fitxers_dad)
     check("DAD: buits entre trams (NaN = trams-1)",
           int(np.isnan(np.asarray(al["dad254_continuous"]["y"], float)).sum()) == n_seg - 1)
 
@@ -828,6 +830,88 @@ def test_continu_309_emparellament_i_desplacament():
     check("DOC: pic MQ_2 a 76±1 min", p_mq2 is not None and abs(p_mq2 - 76) <= 1)
     check("DOC: pic PARADA a 382±1 min", p_parada is not None and abs(p_parada - 382) <= 1)
     check("MasterFile intacte (hash)", hashlib.md5(open(mf, "rb").read()).hexdigest() == h0)
+
+
+def test_emparellador_unic_309():
+    """Emparellador únic (manifest de la 309, reimportada amb ell): MQ_1.CSV
+    només a MQ rèplica 1; MQ1_2_UIB1B.CSV (PARADA) a cap mostra; DAD1A llegit
+    (abans buscava '_R1' i no funcionava mai)."""
+    import json
+    man = r'C:\Users\maria\Proyectos\Dades3\309_SEQ\CHECK\data\import_manifest.json'
+    if not os.path.isfile(man):
+        print("\n[emparellador 309] (saltat)")
+        return
+    print("\n[emparellador 309] assignació del manifest")
+    m = json.load(open(man, encoding="utf-8"))
+    on = {}
+    for smp in m["samples"]:
+        for r in smp["replicas"]:
+            for kind in ("uib", "dad"):
+                f = (r.get(kind) or {}).get("file")
+                if f:
+                    on.setdefault(f, []).append((smp["name"], str(r["replica"])))
+    print("   ", {k: v for k, v in sorted(on.items())})
+    check("MQ_1.CSV només a MQ rèplica 1", on.get("MQ_1.CSV") == [("MQ", "1")])
+    check("MQ1_2_UIB1B.CSV a cap mostra", "MQ1_2_UIB1B.CSV" not in on)
+    check("MQ1_2_UIB1B.CSV com a orfe", "MQ1_2_UIB1B.CSV" in (m.get("orphan_files") or {}).get("uib", []))
+    check("cap fitxer a dues mostres", all(len(v) == 1 for v in on.values()))
+    check("DAD1A assignat (MQ rèp. 2)", on.get("MQ_2_DAD1A.CSV") == [("MQ", "2")])
+
+
+def test_emparellador_ambiguitat_i_prioritat():
+    """assign_injection_files: (a) dues injeccions amb la mateixa clau → el
+    fitxer NO s'assigna i surt com a ambigu (BLOCKER a Importar); (b) el nom únic
+    exacte guanya l'original (cas 291: MQ i MQ5 amb original 'MQ')."""
+    import hpsec_import as hi
+    from hpsec_warnings import ANOMALY_CATALOG
+    print("\n[emparellador] ambigüitat i prioritat")
+    def inj(name, orig, n):
+        return {"sample_name": name, "sample_name_original": orig, "inj_num": n,
+                "control_set": None, "control_rep": None}
+    # (a) Inj# duplicat (cas 262: EX6-L-25-02 línies 12 i 13, totes dues Inj#=1)
+    injs = [inj("EX6L2502", "EX6-L-25-02", 1), inj("EX6L2502", "EX6-L-25-02", 1)]
+    asg, amb = hi.assign_injection_files(injs, {"dad": [r"X:\E\EX6-L-25-02_1.csv"]},
+                                         {"ex6l2502"})
+    check("ambigu: no assignat", not asg)
+    check("ambigu: reportat", len(amb) == 1 and amb[0]["file"] == "EX6-L-25-02_1.csv")
+    check("catàleg: IMP_AMBIGUOUS_FILE és blocker",
+          str(ANOMALY_CATALOG["IMP_AMBIGUOUS_FILE"]["severity"]).lower().endswith("blocker"))
+    # (b) MQ (únic 'MQ') i MQ5 (únic 'MQ5', original 'MQ'): MQ_1 → MQ
+    injs = [inj("MQ", "MQ", 1), inj("MQ5", "MQ", 1)]
+    asg, amb = hi.assign_injection_files(injs, {"uib": [r"X:\C\MQ_1_UIB1B.CSV"]}, {"mq", "mq5"})
+    check("prioritat nom únic: MQ_1 -> MQ (no ambigu)",
+          not amb and asg.get(0, {}).get("uib", "").endswith("MQ_1_UIB1B.CSV") and 1 not in asg)
+    # (c) un fitxer mai a dues injeccions; 'MQ' i 'MQ1' no es confonen
+    injs = [inj("MQ", "MQ", 1), inj("MQ1", "MQ1", 1)]
+    asg, amb = hi.assign_injection_files(
+        injs, {"uib": [r"X:\C\MQ_1_UIB1B.CSV", r"X:\C\MQ1_1_UIB1B.CSV"]}, {"mq", "mq1"})
+    check("MQ_1 -> MQ i MQ1_1 -> MQ1",
+          asg.get(0, {}).get("uib", "").endswith("\\MQ_1_UIB1B.CSV")
+          and asg.get(1, {}).get("uib", "").endswith("\\MQ1_1_UIB1B.CSV"))
+
+
+def test_fair_sense_comodi():
+    """FAIR llegeix l'Export3d ASSIGNAT (rèplica o manifest), sense comodí: un
+    altre '{mostra}_*.CSV' a la carpeta no s'agafa mai."""
+    import json
+    import tempfile
+    import hpsec_fair as hf
+    print("\n[FAIR] Export3d assignat, sense comodí")
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "Export3d"))
+        os.makedirs(os.path.join(d, "CHECK", "data"))
+        for f in ("S1_9.CSV",):   # fitxer d'una altra injecció: NO s'ha d'agafar
+            open(os.path.join(d, "Export3d", f), "w").close()
+        json.dump({"samples": [{"name": "S1", "replicas": [
+            {"replica": 1, "dad": {"source": "csv", "file": "S1_1_DAD1A.CSV"}}]}]},
+            open(os.path.join(d, "CHECK", "data", "import_manifest.json"), "w"))
+        hf._MANIFEST_CACHE.clear()
+        p = hf._assigned_dad_path(d, "S1", "1", {})
+        check("sense Export3d assignat -> None (no comodí)", p is None)
+        check("_read_export3d_full(None) -> None", hf._read_export3d_full(None) is None)
+        p2 = hf._assigned_dad_path(d, "S1", "1", {"dad_export3d_path": os.path.join(d, "Export3d", "S1_9.CSV")})
+        check("ruta de la rèplica té prioritat", p2.endswith("S1_9.CSV"))
+    hf._MANIFEST_CACHE.clear()
 
 
 def test_parada_no_es_mostra():
@@ -892,7 +976,10 @@ if __name__ == "__main__":
               test_parada_no_es_mostra,
               test_verificar_grafics_khp_signatura,
               test_verificar_continu_column_309,
-              test_continu_309_emparellament_i_desplacament):
+              test_continu_309_emparellament_i_desplacament,
+              test_emparellador_unic_309,
+              test_emparellador_ambiguitat_i_prioritat,
+              test_fair_sense_comodi):
         try:
             t()
         except Exception as e:

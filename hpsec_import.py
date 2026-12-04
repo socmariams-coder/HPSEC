@@ -2828,13 +2828,136 @@ def _validate_toc_assignments(result):
         )
 
 
+# =============================================================================
+# EMPARELLADOR ÚNIC fitxer ↔ injecció (UIB, DAD Export3d, DAD1A)
+# =============================================================================
+# Una sola regla per a tota la Suite. La importació l'aplica UN cop (assignació
+# global) i desa el resultat al manifest; la resta d'etapes llegeixen l'assignació.
+# Nivells (de més a menys fiable):
+#   4 = nom únic exacte (el que la Suite dona a la injecció)
+#   3 = nom original exacte (del MasterFile)
+#   2 = nom base (sense dígits finals: 'NaOH 0.1mM_1' ↔ fitxer 'NAOH 0.1MM')
+#   1 = convenció Agilent de tandes repetides ('MQ' 2a tanda ↔ fitxer 'MQ1_n'),
+#       només si el nom del fitxer NO és una mostra vàlida
+# Un fitxer va a la injecció amb nivell més alt; empat al mateix nivell = ambigu.
+
+def parse_injection_file_name(path, kind):
+    """(nom_mostra, rèplica) d'un fitxer. kind: 'uib' | 'dad' (Export3d) | 'dad1a'."""
+    fname = os.path.basename(path)
+    if kind == 'uib':
+        return netejar_nom_uib(fname)
+    if kind == 'dad1a':
+        m = _CONT_FILE_RE.match(fname)
+        if m and (m.group('sig') or '').upper().startswith('DAD'):
+            return m.group('name'), m.group('rep')
+        return None, None
+    s, r, _ = dad_sample_rep_from_path(path)
+    return s, r
+
+
+def file_match_level(file_sample, file_rep, injection, valid_sample_names=None, kind='dad'):
+    """Nivell d'encaix (0-3) d'un fitxer amb una injecció. Reprodueix la regla
+    històrica de find_data_for_injection (UIB i DAD), amb nivells explícits."""
+    if not file_sample:
+        return 0
+    inj_num = injection.get("inj_num")
+    control_set = injection.get("control_set")
+    control_rep = injection.get("control_rep")
+    original_norm = normalize_key(injection.get("sample_name_original", injection.get("sample_name", "")))
+    unique_norm = normalize_key(injection.get("sample_name", ""))
+    original_base_norm = re.sub(r'\d+$', '', original_norm)
+    file_norm = normalize_key(file_sample)
+    try:
+        file_rep_int = int(file_rep) if file_rep else 1
+    except (TypeError, ValueError):
+        file_rep_int = 1
+
+    if file_norm == unique_norm:
+        return 4 if file_rep_int == inj_num else 0
+    if file_norm == original_norm:
+        return 3 if file_rep_int == inj_num else 0
+    if file_norm == original_base_norm:
+        return 2 if file_rep_int == inj_num else 0
+    if valid_sample_names and file_norm in valid_sample_names:
+        return 0
+    m = re.match(r'^(.+?)(\d+)$', file_norm)
+    if not m:
+        return 0
+    base, num = m.group(1), int(m.group(2))
+    bases = (original_norm, original_base_norm) if kind != 'uib' else (original_norm,)
+    if base not in bases:
+        return 0
+    if control_set is not None:
+        ok = (num == control_set and file_rep_int == control_rep)
+    else:
+        ok = (num == inj_num)
+    return 1 if ok else 0
+
+
+def assign_injection_files(injections, files_by_kind, valid_sample_names=None):
+    """Assignació GLOBAL fitxer ↔ injecció.
+
+    files_by_kind: {'uib': [...], 'dad': [...], 'dad1a': [...]} (camins).
+    Retorna (assigned, ambiguous):
+      assigned  = {idx_injecció: {kind: camí}}
+      ambiguous = [{'kind', 'file', 'level', 'injections': [noms]}] — fitxers que
+                  encaixen igual de bé amb >1 injecció, o injeccions amb >1 fitxer
+                  al mateix nivell. NO s'assignen (bloqueig a Importar).
+    Un fitxer mai va a dues injeccions; una injecció rep com a molt un fitxer per kind.
+    """
+    assigned = {}
+    ambiguous = []
+    for kind, paths in files_by_kind.items():
+        pairs = []  # (level, file_idx, inj_idx)
+        for fi, p in enumerate(paths or []):
+            fs, fr = parse_injection_file_name(p, kind)
+            if not fs:
+                continue
+            for ii, inj in enumerate(injections):
+                lv = file_match_level(fs, fr, inj, valid_sample_names, kind=kind)
+                if lv:
+                    pairs.append((lv, fi, ii))
+        used_f, used_i = set(), set()
+        for lv in (4, 3, 2, 1):
+            cand = [(fi, ii) for (l, fi, ii) in pairs if l == lv
+                    and fi not in used_f and ii not in used_i]
+            by_f, by_i = {}, {}
+            for fi, ii in cand:
+                by_f.setdefault(fi, []).append(ii)
+                by_i.setdefault(ii, []).append(fi)
+            for fi, iis in by_f.items():
+                if len(iis) > 1:
+                    ambiguous.append({'kind': kind, 'file': os.path.basename(paths[fi]), 'level': lv,
+                                      'injections': [f"{injections[i]['sample_name']}_R{injections[i]['inj_num']}"
+                                                     for i in iis]})
+                    used_f.add(fi)
+            for ii, fis in by_i.items():
+                fis = [f for f in fis if f not in used_f]
+                if len(fis) > 1:
+                    ambiguous.append({'kind': kind, 'level': lv,
+                                      'file': ", ".join(os.path.basename(paths[f]) for f in fis),
+                                      'injections': [f"{injections[ii]['sample_name']}_R{injections[ii]['inj_num']}"]})
+                    used_i.add(ii)
+                    used_f.update(fis)
+            for fi, ii in cand:
+                if fi in used_f or ii in used_i:
+                    continue
+                assigned.setdefault(ii, {})[kind] = paths[fi]
+                used_f.add(fi)
+                used_i.add(ii)
+    return assigned, ambiguous
+
+
 def find_data_for_injection(injection, seq_path, uib_files, dad_files, dad_csv_files,
                             master_khp_data, used_files, config=None,
                             toc_df=None, toc_calc_df=None,
                             valid_sample_names=None,
-                            seq_timeouts=None, method=None):
+                            seq_timeouts=None, method=None, assigned=None):
     """
     Busca dades per una injecció des de múltiples fonts.
+
+    assigned: dict {kind: camí} d'assign_injection_files (emparellador únic). Si es
+    dona, NO es busca: només es llegeixen els fitxers assignats.
 
     Prioritat:
     - DOC Direct: MasterFile 2-TOC via 4-TOC_CALC (SEMPRE)
@@ -2978,166 +3101,75 @@ def find_data_for_injection(injection, seq_path, uib_files, dad_files, dad_csv_f
                 }
                 result["has_data"] = True
 
+    if assigned is not None:
+        uib_files = [assigned['uib']] if assigned.get('uib') else []
+        dad_files = [assigned['dad']] if assigned.get('dad') else []
+        dad_csv_files = [assigned['dad1a']] if assigned.get('dad1a') else []
+
     # 1. Buscar UIB a CSV
     for uib_path in uib_files:
         if uib_path in used_files.get("uib", set()):
             continue
 
-        filename = os.path.basename(uib_path)
-        file_sample, file_rep = netejar_nom_uib(filename)
+        if assigned is None:
+            _fs, _fr = parse_injection_file_name(uib_path, 'uib')
+            rep_match = file_match_level(_fs, _fr, injection, valid_sample_names,
+                                         kind='uib') > 0
+        else:
+            rep_match = True  # assignat per assign_injection_files
 
-        # Match per nom original o nom únic
-        file_sample_norm = normalize_key(file_sample)
-        original_norm = normalize_key(original_name)
-        unique_norm = normalize_key(sample_name)
+        if rep_match:
+            # Llegir UIB
+            df_uib, status = llegir_doc_uib(uib_path)
+            if status.startswith("OK"):
+                used_files.setdefault("uib", set()).add(uib_path)
 
-        # També comparar amb el nom base sense sufix _1, _2, etc.
-        # (El MasterFile pot tenir "NaOH 0.1mM_1" però el fitxer "NAOH 0.1MM")
-        original_base_norm = re.sub(r'\d+$', '', original_norm)  # Treure números del final
+                t_uib = df_uib["time (min)"].values if not df_uib.empty else None
+                y_uib = df_uib["DOC"].values if not df_uib.empty else None
 
-        # Match directe
-        name_match = (file_sample_norm == original_norm or
-                      file_sample_norm == unique_norm or
-                      file_sample_norm == original_base_norm)
+                # Downsample UIB a la cadència DOC Direct (~4s/punt)
+                # UIB CSV té dt≈0.005 min (12x més dens que Direct dt≈0.067).
+                # Sense downsample, el SG i derivades es comporten diferent.
+                if t_uib is not None and len(t_uib) > 10:
+                    t_uib, y_uib = downsample_to_cadence(t_uib, y_uib)
 
-        # Match per controls amb lògica Agilent:
-        # - Set 1: unique_name="MQ", fitxers MQ_1.CSV, MQ_2.CSV
-        # - Set 2: unique_name="MQ1", fitxers MQ1_1.CSV, MQ1_2.CSV
-        # Fallback: Si no hi ha match directe, extreure base+número del fitxer
-        # IMPORTANT: No usar fallback si el nom del fitxer és una mostra vàlida
-        # (ex: no fer match MQ1 file amb MQ injection si MQ1 existeix com a mostra)
-        file_control_num = None
-        if not name_match:
-            # Verificar si el nom del fitxer és una mostra vàlida (no usar fallback)
-            file_is_valid_sample = (valid_sample_names and file_sample_norm in valid_sample_names)
-
-            if not file_is_valid_sample:
-                # Extreure base i número del nom del fitxer (fallback per dades antigues)
-                match = re.match(r'^(.+?)(\d+)$', file_sample_norm)
-                if match:
-                    file_sample_base = match.group(1)
-                    file_control_num = int(match.group(2))
-                    # Comparar base amb original
-                    if file_sample_base == original_norm:
-                        name_match = True
-
-        if name_match:
-            # Verificar rèplica
-            try:
-                file_rep_int = int(file_rep) if file_rep else 1
-            except ValueError:
-                file_rep_int = 1
-
-            # Lògica de matching rèplica:
-            # - Si tenim control_set i file_control_num (fallback): comparar ambdós
-            # - Altrament: comparar rèplica del fitxer amb inj_num
-            if control_set is not None and file_control_num is not None:
-                # Control: fitxer MQ1_R2 → set 1, rep 2
-                rep_match = (file_control_num == control_set and file_rep_int == control_rep)
-            elif file_control_num is not None:
-                # Fallback: comparar número del nom amb inj_num
-                rep_match = (file_control_num == inj_num)
-            else:
-                # Mostra normal: comparar rèplica del fitxer amb inj_num
-                rep_match = (file_rep_int == inj_num)
-
-            if rep_match:
-                # Llegir UIB
-                df_uib, status = llegir_doc_uib(uib_path)
-                if status.startswith("OK"):
-                    used_files.setdefault("uib", set()).add(uib_path)
-
-                    t_uib = df_uib["time (min)"].values if not df_uib.empty else None
-                    y_uib = df_uib["DOC"].values if not df_uib.empty else None
-
-                    # Downsample UIB a la cadència DOC Direct (~4s/punt)
-                    # UIB CSV té dt≈0.005 min (12x més dens que Direct dt≈0.067).
-                    # Sense downsample, el SG i derivades es comporten diferent.
-                    if t_uib is not None and len(t_uib) > 10:
-                        t_uib, y_uib = downsample_to_cadence(t_uib, y_uib)
-
-                    # Propagar timeout_info de Direct a UIB (mateix detector TOC)
-                    uib_timeout = (result.get("direct") or {}).get("timeout_info", {})
-                    result["uib"] = {
-                        "path": uib_path,
-                        "df": df_uib,  # df original (per referència)
-                        "t": t_uib,
-                        "y": y_uib,
-                        "timeout_info": uib_timeout,
-                        "timeout_at_boundary": uib_timeout.get("timeout_at_boundary", False),
-                    }
-                    result["has_data"] = True
-                break
+                # Propagar timeout_info de Direct a UIB (mateix detector TOC)
+                uib_timeout = (result.get("direct") or {}).get("timeout_info", {})
+                result["uib"] = {
+                    "path": uib_path,
+                    "df": df_uib,  # df original (per referència)
+                    "t": t_uib,
+                    "y": y_uib,
+                    "timeout_info": uib_timeout,
+                    "timeout_at_boundary": uib_timeout.get("timeout_at_boundary", False),
+                }
+                result["has_data"] = True
+            break
 
     # 2. Buscar DAD a Export3d (prioritat 1)
     for dad_path in dad_files:
         if dad_path in used_files.get("dad", set()):
             continue
 
-        filename = os.path.basename(dad_path)
-        file_sample, file_rep, _ = dad_sample_rep_from_path(dad_path)
+        if assigned is None:
+            _fs, _fr = parse_injection_file_name(dad_path, 'dad')
+            rep_match = file_match_level(_fs, _fr, injection, valid_sample_names,
+                                         kind='dad') > 0
+        else:
+            rep_match = True  # assignat per assign_injection_files
 
-        file_sample_norm = normalize_key(file_sample)
-        original_norm = normalize_key(original_name)
-        unique_norm = normalize_key(sample_name)
-
-        # També comparar amb el nom base sense sufix numèric
-        original_base_norm = re.sub(r'\d+$', '', original_norm)
-
-        # Match directe
-        name_match = (file_sample_norm == original_norm or
-                      file_sample_norm == unique_norm or
-                      file_sample_norm == original_base_norm)
-
-        # Match per controls amb lògica Agilent (fallback per dades antigues)
-        # IMPORTANT: No usar fallback si el nom del fitxer és una mostra vàlida
-        file_control_num = None
-        file_sample_base = None
-        if not name_match:
-            # Verificar si el nom del fitxer és una mostra vàlida (no usar fallback)
-            file_is_valid_sample = (valid_sample_names and file_sample_norm in valid_sample_names)
-
-            if not file_is_valid_sample:
-                # Extreure base i número del nom del fitxer (MQ1 → base=MQ, num=1)
-                match = re.match(r'^(.+?)(\d+)$', file_sample_norm)
-                if match:
-                    file_sample_base = match.group(1)
-                    file_control_num = int(match.group(2))
-                    # Comparar base amb original
-                    if file_sample_base == original_norm or file_sample_base == original_base_norm:
-                        name_match = True
-
-        if name_match:
-            try:
-                file_rep_int = int(file_rep) if file_rep else 1
-            except ValueError:
-                file_rep_int = 1
-
-            # Lògica de matching rèplica:
-            # - Si tenim control_set i file_control_num (fallback): comparar ambdós
-            # - Altrament: comparar rèplica del fitxer amb inj_num
-            if control_set is not None and file_control_num is not None:
-                # Control: fitxer MQ1_R2 → set 1, rep 2
-                rep_match = (file_control_num == control_set and file_rep_int == control_rep)
-            elif file_control_num is not None:
-                # Fallback: comparar número del nom amb inj_num
-                rep_match = (file_control_num == inj_num)
-            else:
-                # Mostra normal: comparar rèplica del fitxer amb inj_num
-                rep_match = (file_rep_int == inj_num)
-
-            if rep_match:
-                wl_keep = config.get("wavelengths", "selected") if config else None
-                df_dad, status = llegir_dad_export3d(dad_path, wavelengths_to_keep=wl_keep)
-                if status.startswith("OK"):
-                    used_files.setdefault("dad", set()).add(dad_path)
-                    result["dad"] = {
-                        "path": dad_path,
-                        "df": df_dad,
-                    }
-                    result["dad_source"] = "export3d"
-                    result["has_data"] = True
-                break
+        if rep_match:
+            wl_keep = config.get("wavelengths", "selected") if config else None
+            df_dad, status = llegir_dad_export3d(dad_path, wavelengths_to_keep=wl_keep)
+            if status.startswith("OK"):
+                used_files.setdefault("dad", set()).add(dad_path)
+                result["dad"] = {
+                    "path": dad_path,
+                    "df": df_dad,
+                }
+                result["dad_source"] = "export3d"
+                result["has_data"] = True
+            break
 
     # 2b. Fallback: buscar DAD a CSV (DAD1A format) si no hem trobat Export3d
     if result["dad"] is None and dad_csv_files:
@@ -3145,24 +3177,13 @@ def find_data_for_injection(injection, seq_path, uib_files, dad_files, dad_csv_f
             if dad_path in used_files.get("dad", set()):
                 continue
 
-            filename = os.path.basename(dad_path)
-            # Extreure nom mostra del fitxer CSV (format típic: MOSTRA_DAD1A.csv)
-            file_sample = filename.replace("_DAD1A", "").replace("_DAD", "")
-            file_sample = os.path.splitext(file_sample)[0]
-
-            # Intentar extreure rèplica del nom
-            match = re.match(r'^(.+?)_R(\d+)$', file_sample, re.IGNORECASE)
-            if match:
-                file_sample_base = match.group(1)
-                file_rep = int(match.group(2))
+            if assigned is None:
+                _fs, _fr = parse_injection_file_name(dad_path, 'dad1a')
+                _ok = file_match_level(_fs, _fr, injection, valid_sample_names,
+                                       kind='dad1a') > 0
             else:
-                file_sample_base = file_sample
-                file_rep = 1
-
-            file_sample_norm = normalize_key(file_sample_base)
-            original_norm = normalize_key(original_name)
-
-            if file_sample_norm == original_norm and file_rep == inj_num:
+                _ok = True  # assignat per assign_injection_files
+            if _ok:
                 df_dad, status = llegir_dad_1a(dad_path)
                 if status.startswith("OK") and not df_dad.empty:
                     used_files.setdefault("dad", set()).add(dad_path)
@@ -3224,6 +3245,9 @@ def _generate_import_warnings(result: dict) -> list:
             )
             anomaly["message"] = error
             warnings.append(anomaly)
+
+    # 1b. Fitxers ambigus (emparellador únic): encaixen igual amb >1 injecció
+    warnings.extend(result.get("warnings_structured_extra", []))
 
     # 2. Fitxers orfes
     orphan_uib = result.get("orphan_files", {}).get("uib", [])
@@ -3332,32 +3356,6 @@ def _cont_norm(name):
     """Nom normalitzat per comparar (alfanumèric, minúscules). Igualtat EXACTA:
     'MQ' != 'MQ1'."""
     return ''.join(c for c in str(name).lower() if c.isalnum())
-
-
-def _index_continuous_files(folder, kind):
-    """{(nom_norm, rep): fitxer} per a kind 'export3d' (sense senyal),
-    'uib' (senyal UIB*) o 'dad1a' (senyal DAD1A). Un fitxer = una clau."""
-    out = {}
-    if not folder or not os.path.isdir(folder):
-        return out
-    for f in sorted(os.listdir(folder)):
-        m = _CONT_FILE_RE.match(f)
-        if not m:
-            continue
-        sig = (m.group('sig') or '').upper()
-        if kind == 'export3d' and sig:
-            continue
-        if kind == 'uib' and not sig.startswith('UIB'):
-            continue
-        if kind == 'dad1a' and sig != 'DAD1A':
-            continue
-        key = (_cont_norm(m.group('name')), int(m.group('rep')))
-        if key in out:
-            logger.warning("Continu: dos fitxers per %s rèplica %d (%s, %s); es fa servir el primer",
-                           key[0], key[1], out[key], f)
-            continue
-        out[key] = f
-    return out
 
 
 def _read_tab_signal(path):
@@ -3521,13 +3519,15 @@ def build_bp_continuous_dad254(result):
     if hplc_seq is None:
         return 0
 
-    hplc_date_col = hplc_name_col = None
+    hplc_date_col = hplc_name_col = hplc_line_col = None
     for c in hplc_seq.columns:
         cl = str(c).lower()
         if hplc_date_col is None and ('acquired' in cl or ('injection' in cl and 'date' in cl)):
             hplc_date_col = c
         if hplc_name_col is None and 'sample' in cl and 'name' in cl:
             hplc_name_col = c
+        if hplc_line_col is None and cl.strip() in ('line#', 'line'):
+            hplc_line_col = c
     if hplc_date_col is None:
         return 0
 
@@ -3541,22 +3541,34 @@ def build_bp_continuous_dad254(result):
             dt_val = pd.to_datetime(row[hplc_date_col])
             t_abs = (dt_val - t0_toc).total_seconds() / 60.0
             is_ctrl = any(x in name.lower() for x in ['mq', 'naoh', 'blanc', 'blnc'])
-            injs.append({'name': name, 't_hplc': t_abs, 'is_control': is_ctrl})
+            try:
+                _line = int(row[hplc_line_col]) if hplc_line_col is not None else None
+            except (TypeError, ValueError):
+                _line = None
+            injs.append({'name': name, 't_hplc': t_abs, 'is_control': is_ctrl, 'line': _line})
         except Exception:
             pass
 
     cadence = np.median(np.diff([i['t_hplc'] for i in injs])) if len(injs) >= 2 else 11.0
 
-    # Fitxers per injecció, emparellament EXACTE (nom sencer + ordre d'aparició).
-    # DAD 254: Export3d; si una injecció no en té, el DAD1A de CSV/ (= 254 nm).
-    e3d_dir = os.path.join(seq_path, 'Export3d')
-    csv_dir = os.path.join(seq_path, 'CSV')
-    e3d_index = _index_continuous_files(e3d_dir, 'export3d')
-    dad1a_index = _index_continuous_files(csv_dir, 'dad1a')
-    uib_index = _index_continuous_files(csv_dir, 'uib')
-    if not (e3d_index or dad1a_index or uib_index):
-        return 0
-    used_files = set()
+    # Fitxers per injecció: els que va ASSIGNAR la importació (emparellador únic,
+    # assign_injection_files), llegits de samples[...] per número de línia. Aquí no
+    # es busca cap fitxer. Les línies que no són mostra (p. ex. PARADA) no en tenen.
+    by_line = {}
+    for _sd in (samples or {}).values():
+        for _rd in (_sd.get("replicas") or {}).values():
+            _ln = (_rd.get("injection_info") or {}).get("line_num")
+            if _ln is None:
+                continue
+            _u = _rd.get("uib") or {}
+            _d = _rd.get("dad") or {}
+            _src = _rd.get("dad_source")
+            by_line[int(_ln)] = {
+                "uib": _u.get("path") if isinstance(_u, dict) else None,
+                "dad": _d.get("path") if isinstance(_d, dict) and _src in ("export3d", "csv", "dad1a") else None,
+                "dad_kind": "export3d" if _src == "export3d" else "tab",
+            }
+    used_files = set()   # un fitxer mai a dues injeccions del continu
 
     # Process each injection
     dad_t_all = []
@@ -3605,15 +3617,12 @@ def build_bp_continuous_dad254(result):
         rep = name_counter[nk]
         inj['rep'] = rep
 
-        # DAD 254: Export3d exacte, si no DAD1A exacte. Mai reutilitzar un fitxer.
-        matched = None
-        src = None
-        for idx_map, folder, kind in ((e3d_index, e3d_dir, 'export3d'),
-                                      (dad1a_index, csv_dir, 'dad1a')):
-            f = idx_map.get((nk, rep))
-            if f and os.path.join(folder, f) not in used_files:
-                matched, src = os.path.join(folder, f), kind
-                break
+        # DAD 254: el fitxer assignat per la importació (Export3d o DAD1A).
+        _asg = by_line.get(inj.get('line')) or {}
+        matched = _asg.get('dad')
+        src = 'export3d' if _asg.get('dad_kind') == 'export3d' else 'dad1a'
+        if matched and matched in used_files:
+            matched = None
 
         if matched is None:
             per_injection.append({
@@ -3699,12 +3708,10 @@ def build_bp_continuous_dad254(result):
     uib_segments = []
     uib_files_used = []
     for inj in injs:
-        f = uib_index.get((_cont_norm(inj['name']), inj['rep']))
-        if not f:
+        fpath = (by_line.get(inj.get('line')) or {}).get('uib')
+        if not fpath or fpath in used_files:
             continue
-        fpath = os.path.join(csv_dir, f)
-        if fpath in used_files:
-            continue
+        f = os.path.basename(fpath)
         used_files.add(fpath)
         try:
             tr, yv = _read_tab_signal(fpath)
@@ -4443,6 +4450,21 @@ def import_sequence(seq_path, config=None, progress_callback=None):
         # Això evita que fitxer "MQ1" faci match amb injecció "MQ" quan "MQ1" és mostra vàlida
         valid_sample_names = {normalize_key(inj["sample_name"]) for inj in injections}
 
+        # Emparellador ÚNIC: assignació global fitxer ↔ injecció (un fitxer mai a
+        # dues injeccions). Empat al mateix nivell = ambigu → no s'assigna + BLOCKER.
+        file_assignment, ambiguous_files = assign_injection_files(
+            injections,
+            {"uib": uib_files, "dad": dad_files, "dad1a": dad_csv_files},
+            valid_sample_names)
+        result["ambiguous_files"] = ambiguous_files
+        for amb in ambiguous_files:
+            msg = (f"Fitxer {amb['kind'].upper()} ambigu: {amb['file']} encaixa igual de bé "
+                   f"amb {', '.join(amb['injections'])}. No s'ha assignat: resol-ho a Importar.")
+            result["warnings"].append(msg)
+            anom = create_anomaly("IMP_AMBIGUOUS_FILE", details=amb)
+            anom["message"] = msg
+            result.setdefault("warnings_structured_extra", []).append(anom)
+
         for i, inj in enumerate(injections):
             pct = 40 + int(45 * (i + 1) / max(total_inj, 1))
             report_progress(pct, f"Processant {inj['sample_name']}...")
@@ -4458,7 +4480,8 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 toc_df=toc_df, toc_calc_df=toc_calc_df,
                 valid_sample_names=valid_sample_names,
                 seq_timeouts=seq_timeouts,
-                method=result.get("method")
+                method=result.get("method"),
+                assigned=file_assignment.get(i, {}),
             )
 
             # Classificar mostra
@@ -6015,15 +6038,21 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                         test_path = os.path.join(seq_path, subdir, dad_file_from_manifest) if subdir else os.path.join(seq_path, dad_file_from_manifest)
                         if os.path.exists(test_path):
                             try:
-                                df_dad, status = llegir_dad_export3d(test_path, wavelengths_to_keep=wl_keep)
+                                # Lector segons la FONT del manifest (DAD1A ≠ Export3d)
+                                if dad_source in ("csv", "dad1a"):
+                                    df_dad, status = llegir_dad_1a(test_path)
+                                    _src_lbl = "csv"
+                                else:
+                                    df_dad, status = llegir_dad_export3d(test_path, wavelengths_to_keep=wl_keep)
+                                    _src_lbl = "export3d"
                                 if df_dad is not None and status.startswith("OK"):
                                     rep_data["dad"] = {"df": df_dad, "path": test_path, "file": dad_file_from_manifest}
-                                    rep_data["dad_source"] = "export3d"
+                                    rep_data["dad_source"] = _src_lbl
                                     rep_data["has_data"] = True
                                     dad_loaded = True
                                     break
                             except Exception as e:
-                                logger.debug("DAD manifest export3d load failed for %s: %s", test_path, e)
+                                logger.debug("DAD manifest load failed for %s: %s", test_path, e)
 
                 # 3. Fallback: buscar per nom de mostra (comportament original, només amb load_data)
                 if load_data and not dad_loaded and dad_source == "export3d":
@@ -6034,11 +6063,14 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                     if os.path.isdir(path_3d):
                         # Buscar fitxer per aquesta mostra
                         dad_files = list_dad_files(path_3d)
+                        # Emparellador únic, només nom EXACTE (nivell >= 3); abans
+                        # 'sname in fname' (subcadena: 'MQ' dins 'MQ1_...').
+                        _inj = {"sample_name": sample_name,
+                                "sample_name_original": sample_info.get("original_name", sample_name),
+                                "inj_num": int(rep_num) if str(rep_num).isdigit() else rep_num}
                         for df_path in dad_files:
-                            # Match per nom mostra
-                            fname = os.path.basename(df_path).upper()
-                            sname = sample_name.upper().replace(" ", "").replace("_", "")
-                            if sname in fname.replace(" ", "").replace("_", ""):
+                            _fs, _fr = parse_injection_file_name(df_path, 'dad')
+                            if file_match_level(_fs, _fr, _inj, kind='dad') >= 3:
                                 try:
                                     df_dad, status = llegir_dad_export3d(df_path, wavelengths_to_keep=wl_keep)
                                     if df_dad is not None and status.startswith("OK"):
@@ -6338,40 +6370,36 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
                         rep_data["has_data"] = True
                         continue
 
-                # Intentar des de fitxer DAD
+                # Intentar des de fitxer DAD (lector segons la FONT: DAD1A ≠ Export3d)
                 if dad_file:
                     dad_dirs = ["Export3d", "Export3D", "CSV", "csv", ""]
+                    _readers = [("export3d", lambda pth: llegir_dad_export3d(pth, wavelengths_to_keep=wl_keep)),
+                                ("csv", llegir_dad_1a)]
+                    if dad_source in ("csv", "dad1a"):
+                        _readers.reverse()
+                    _done = False
                     for subdir in dad_dirs:
                         test_path = os.path.join(seq_path, subdir, dad_file) if subdir else os.path.join(seq_path, dad_file)
-                        if os.path.exists(test_path):
+                        if not os.path.exists(test_path):
+                            continue
+                        for _lbl, _rd in _readers:
                             try:
-                                df_dad, status = llegir_dad_export3d(test_path, wavelengths_to_keep=wl_keep)
-                                if df_dad is not None and status.startswith("OK"):
-                                    rep_data["dad"] = {
-                                        "df": df_dad,
-                                        "path": test_path,
-                                        "file": dad_file,
-                                        "manual_assignment": dad.get("manual_assignment", False),
-                                    }
-                                    rep_data["dad_source"] = "export3d"
-                                    rep_data["has_data"] = True
-                                    break
+                                df_dad, status = _rd(test_path)
                             except Exception:
-                                pass
-                            try:
-                                df_dad, status = llegir_dad_1a(test_path)
-                                if df_dad is not None and status.startswith("OK"):
-                                    rep_data["dad"] = {
-                                        "df": df_dad,
-                                        "path": test_path,
-                                        "file": dad_file,
-                                        "manual_assignment": dad.get("manual_assignment", False),
-                                    }
-                                    rep_data["dad_source"] = "dad1a"
-                                    rep_data["has_data"] = True
-                                    break
-                            except Exception:
-                                pass
+                                continue
+                            if df_dad is not None and status.startswith("OK"):
+                                rep_data["dad"] = {
+                                    "df": df_dad,
+                                    "path": test_path,
+                                    "file": dad_file,
+                                    "manual_assignment": dad.get("manual_assignment", False),
+                                }
+                                rep_data["dad_source"] = _lbl
+                                rep_data["has_data"] = True
+                                _done = True
+                                break
+                        if _done:
+                            break
 
             # KHP fallback DAD
             if sample_type == "KHP" and rep_data.get("dad") is None and master_khp_data is not None:

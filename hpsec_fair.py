@@ -289,22 +289,52 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
 # --------------------------------------------------------------------------- #
 # Per-sample trace CSV
 # --------------------------------------------------------------------------- #
-def _read_export3d_full(seq_path, sample_name, replica):
-    """Read the full DAD spectrum (all acquired wavelengths) from the raw Export3d
-    CSV for one injection. Returns (t, [(wl_int, y_array), ...]) or None.
+_MANIFEST_CACHE = {}
 
-    Export3d files are UTF-16, named '{sample}_{replica}.CSV', first column = time,
-    remaining columns = wavelengths (nm)."""
+
+def _assigned_dad_path(seq_path, sample_name, replica, rep=None):
+    """Path of the DAD file ASSIGNED to (sample, replica) at import.
+
+    Source of truth: the replica's 'dad_export3d_path' if present, else the import
+    manifest (CHECK/data/import_manifest.json, single matcher). No search."""
+    p = (rep or {}).get("dad_export3d_path")
+    if p:
+        return p
     if not seq_path:
         return None
-    d = os.path.join(seq_path, "Export3d")
-    if not os.path.isdir(d):
+    man_path = os.path.join(seq_path, "CHECK", "data", "import_manifest.json")
+    if man_path not in _MANIFEST_CACHE:
+        try:
+            with open(man_path, encoding="utf-8") as fh:
+                _MANIFEST_CACHE[man_path] = json.load(fh)
+        except Exception:
+            _MANIFEST_CACHE[man_path] = None
+    man = _MANIFEST_CACHE.get(man_path) or {}
+    for s in man.get("samples", []):
+        if s.get("name") != sample_name:
+            continue
+        for r in s.get("replicas", []):
+            if str(r.get("replica")) != str(replica):
+                continue
+            d = r.get("dad") or {}
+            if d.get("source") == "export3d" and d.get("file"):
+                return os.path.join(seq_path, "Export3d", d["file"])
+    return None
+
+
+def _read_export3d_full(dad_path):
+    """Read the full DAD spectrum (all acquired wavelengths) from the raw Export3d
+    CSV ASSIGNED to the injection at import (single matcher; path carried in the
+    replica as 'dad_export3d_path'). Returns (t, [(wl_int, y_array), ...]) or None.
+
+    No file search here (no wildcard): without an assigned Export3d path (e.g. the
+    DAD came from DAD1A, single wavelength) the caller falls back to the in-memory
+    wavelengths. Export3d files: UTF-16, first column = time, rest = wavelengths."""
+    if not dad_path or not os.path.isfile(dad_path):
         return None
-    cands = (glob.glob(os.path.join(d, f"{sample_name}_{replica}.CSV"))
-             or glob.glob(os.path.join(d, f"{sample_name}_{replica}.csv"))
-             or glob.glob(os.path.join(d, f"{sample_name}_*.CSV")))
-    if not cands:
+    if os.path.basename(os.path.dirname(dad_path)).lower() != "export3d":
         return None
+    cands = [dad_path]
     df = None
     for enc in ("utf-16", "utf-16-le", "utf-8"):
         try:
@@ -341,7 +371,8 @@ def _write_trace(path, sample_name, sample, mode, target_wls, seq_path):
     rep = _sel_doc_replica(sample)
     sel = sample.get("selected") or {}
     dad_rep = (sample.get("replicas") or {}).get(sel.get("dad", sel.get("doc", "1")), {}) or {}
-    ex = _read_export3d_full(seq_path, sample_name, sel.get("doc", "1"))
+    _dad_rep_key = sel.get("dad", sel.get("doc", "1"))
+    ex = _read_export3d_full(_assigned_dad_path(seq_path, sample_name, _dad_rep_key, dad_rep))
 
     if mode == "BP":
         rows = [["wavelength_nm", "absorbance_mAU"]]
