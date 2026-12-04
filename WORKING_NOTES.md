@@ -6,6 +6,22 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-12-04
 
+### Traçabilitat fitxer ↔ injecció (2026-12-04 vespre; commits 553939b, 43911dd, 380e0db)
+
+Detall a `CANVIS.md` (17:10, 17:45, 18:20) i `FLUX_DADES.md` §1b.
+- **Emparellador únic** a la importació (`assign_injection_files`). Contrast amb 49 SEQ:
+  41 idèntiques. Ambigüitats REALS que faran BLOCKER en reimportar: 262 i 262B (Inj#
+  duplicat a la mateixa mostra: EX6-L-25-02, POST_O3), 282B/283/284 (dues tandes de MQ amb
+  la mateixa clau al parseig; error anterior, no resolt). 279B guanya 22 UIB que el
+  manifest vell no tenia. DAD1A abans no funcionava mai (buscava `_R1`).
+- **FAIR** exportava l'espectre complet de la rèplica DOC en lloc de la DAD (69 de 492
+  mostres) i 34 mostres amb nom de fitxer ≠ nom únic no tenien espectre: corregit.
+- **Empremtes** al manifest (relpath/mida/mtime/sha256); només la 309 en té (reimportada).
+  La resta, en reimportar.
+- **Pregunta oberta per a la usuària (del revisor):** els noms «MQ»/«MQ1» de la seqüència
+  els posa qui la llança o segueixen una convenció fixa? (Les dades mostren que Agilent
+  renombra la 2a tanda de «MQ» a fitxers `MQ1_n`.)
+
 ### 309 COLUMN: regressió de delay, registre contaminat i continu de Verificar (2026-12-04 tarda)
 
 Detall per canvi a `CANVIS.md`; mapa actualitzat a `FLUX_DADES.md` (§1, §3b, §4, §5, §6).
