@@ -3447,6 +3447,22 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             logger.warning("Etiquetes de temps BP no calculades: %s", e)
 
     # =========================================================================
+    # COMPROVACIONS DE LÍNIA BASE DOC (10/12, COLUMN i BP; només lectura)
+    # (1) blancs: tram seguit lluny de la base; (2) final vs inici; (3) previ vs
+    # posterior (COLUMN). Avisos; cap àrea ni senyal canvia. Valors per injecció a
+    # result["baseline_checks"]["rows"] (CSV: _verificacio/verifica_linia_base.py).
+    # =========================================================================
+    try:
+        from hpsec_baseline_checks import baseline_checks as _blc
+        _bc = _blc(imported_data.get("bp_alignment"), imported_data.get("method", "COLUMN"),
+                   os.path.basename(str(imported_data.get("seq_path", "") or "")))
+        if _bc.get("rows"):
+            result["baseline_checks"] = {"rows": _bc["rows"], "params": _bc["params"]}
+            result.setdefault("warnings", []).extend(_bc["warnings"])
+    except Exception as e:
+        logger.warning("Comprovacions de línia base no calculades: %s", e)
+
+    # =========================================================================
     # ESTIMAR TIMEOUTS UIB (post-processat de seqüència)
     # =========================================================================
     # Timeout UIB: ja propagat des de Direct a import (single source of truth).

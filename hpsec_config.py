@@ -171,6 +171,25 @@ DEFAULT_CONFIG = {
         "patterns": ["MQ", "BLANK", "BLK", "H2O", "WATER", "MILLI", "BLANC"],
     },
 
+    # --- COMPROVACIONS DE LÍNIA BASE DOC (hpsec_baseline_checks, 10/12) ---
+    # Eix: DOC encaixat al 254 (min 0 = injecció). Unitats del 2-TOC (ppb).
+    "baseline_checks": {
+        "pre_from_min": -2.0,          # tram previ = línia base [-2, 0) (COLUMN i BP)
+        "pre_to_min": 0.0,             # mai passat de 0: el DOC BP ja puja a 0-0,4 min
+        "tail_from_min": -4.0,         # tram [-4,-2) per veure cua del pic anterior
+        "post_from_min": 2.0,          # tram posterior (només COLUMN: en BP hi ha el pic)
+        "post_to_min": 8.0,
+        "end_window_min": 2.0,         # nivell final = darrers N min abans de la següent
+        "tol_abs": 10.0,               # "lluny de la base" = |y-base| > max(tol_abs, tol_k_noise*soroll, tol_rel*base)
+        "tol_k_noise": 5.0,
+        "tol_rel": 0.03,               # 309 (base 600): KHP/MQ1 dins ±18; 298 (base 32): tol 10
+        "blank_max_run_min": 5.0,      # (1) blanc: tram seguit lluny de la base
+        "end_abs": 20.0,               # (2) final vs inici: avís si > max(end_abs, end_rel*base)
+        "end_rel": 0.05,
+        "prepost_abs": 20.0,           # (3) previ vs posterior: avís si > max(abs, rel*base)
+        "prepost_rel": 0.03,
+    },
+
     # --- INJECCIONS CONTROL ---
     # Patrons de nom que identifiquen injeccions de control (neteja, verificació)
     # Aquestes injeccions poden tenir múltiples rèpliques/blocs i NO s'han de considerar orfes

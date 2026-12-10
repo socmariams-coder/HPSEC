@@ -1330,6 +1330,59 @@ def test_restore_original_delay_308():
         check(f"308: després de restaurar, finestres amb el seu pic {ok}/{n}", n >= 18 and ok == n)
 
 
+def test_linia_base_checks():
+    """Comprovacions de línia base DOC (10/12), còpies temporals, valors reals:
+    303 (escaló GRAD): KHP2 R2 amb el tram posterior +1.560 sobre el previ → avís (3).
+    309 (cabal constant): cap avís als KHP; tram previ [-2,0) sense cua (< 2 ppb).
+    308 (BP): MQ1 R1 (blanc després de KHP) pendent del tram previ ≈ −10 ppb/min;
+    les mostres LQ sense avisos; arrissat dels blancs reportat."""
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    from hpsec_calibrate import calibrate_from_import
+    from hpsec_baseline_checks import baseline_checks
+    if not os.path.isdir(os.path.join(DADES3, "303_SEQ")):
+        print("\n[línia base] (saltat)")
+        return
+    print("\n[línia base] 303 + 309 + 308 (còpies temporals)")
+
+    def row(rows, name, rep):
+        return next((r for r in rows if r["name"] == name and str(r["replica"]) == str(rep)), None)
+    with _SandboxSeq("303_SEQ") as seq:
+        imp = hi.import_sequence(seq)
+        r = baseline_checks(imp["bp_alignment"], imp["method"], "303_SEQ")
+        k = row(r["rows"], "KHP2", 2)
+        print(f"    303 KHP2 R2: post−base {k and k['post_minus_base']}, final−base {k and k['end_minus_base']}")
+        check("303: KHP2 R2 tram posterior ≈ +1.560 sobre el previ, avís (3)",
+              k is not None and 1400 < k["post_minus_base"] < 1700 and k["warn_prepost"])
+        check("303: l'escaló es veu als blancs (tram lluny > 20 min a MQ1 R1/R2)",
+              all((row(r["rows"], "MQ1", rp) or {}).get("longest_far_run_min", 0) > 20 for rp in (1, 2)))
+    with _SandboxSeq("309_SEQ") as seq:
+        imp = hi.import_sequence(seq)
+        r = baseline_checks(imp["bp_alignment"], imp["method"], "309_SEQ")
+        khp = [x for x in r["rows"] if x["name"].upper().startswith("KHP")]
+        print("    309 KHP:", [(x["replica"], x["tail_minus_base"], x["end_minus_base"], x["post_minus_base"]) for x in khp])
+        check("309: KHP sense cap avís i sense cua al tram previ (< 2 ppb)",
+              len(khp) == 2 and not any(x["warn_blank_run"] or x["warn_end"] or x["warn_prepost"] for x in khp)
+              and all(abs(x["tail_minus_base"]) < 2 for x in khp))
+        res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+        check("309: l'anàlisi porta baseline_checks i els seus avisos",
+              len((res.get("baseline_checks") or {}).get("rows", [])) >= 5
+              and any(w.startswith("Línia base:") for w in res.get("warnings", [])))
+    with _SandboxSeq("308_SEQ_BP") as seq:
+        imp = hi.import_sequence(seq)
+        r = baseline_checks(imp["bp_alignment"], imp["method"], "308_SEQ_BP")
+        m = row(r["rows"], "MQ1", 1)
+        lq = [x for x in r["rows"] if x["name"].startswith("LQ")]
+        print(f"    308 MQ1 R1 pendent {m and m['pre_slope_per_min']}; arrissat blancs "
+              f"{[x['ripple_p95_p5'] for x in r['rows'] if x['is_blank']]}")
+        check("308: MQ1 R1 (blanc després de KHP) pendent del tram previ −10±3 ppb/min",
+              m is not None and -13 < m["pre_slope_per_min"] < -7)
+        check("308: cap avís a les mostres LQ (16)",
+              len(lq) == 16 and not any(x["warn_end"] or x["warn_blank_run"] for x in lq))
+        check("308: tram previ acaba a 0 i el BP no té tram posterior",
+              r["params"]["pre_to_min"] == 0.0 and all(x["post_minus_base"] is None for x in r["rows"]))
+
+
 def test_vistes_alineacio_verificar_309():
     """Verificar, vistes del continu (309 real, GUI offscreen): procedència per
     injecció al bp_alignment (línia, mostra, files DOC, UIB, PARADA marcada),
@@ -1437,7 +1490,8 @@ if __name__ == "__main__":
               test_vistes_alineacio_verificar_309,
               test_bp_etiquetes_temps_254,
               test_bp_delay_idempotent_308,
-              test_restore_original_delay_308):
+              test_restore_original_delay_308,
+              test_linia_base_checks):
         try:
             t()
         except Exception as e:

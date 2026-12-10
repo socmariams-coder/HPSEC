@@ -17,7 +17,8 @@ con delay supuesto + correcciones posteriores.
    - Si el KHP mide un delay lejos del de horas (más de, por ejemplo, 2 min), aviso, pero manda el KHP.
 3. **Cortar** cada inyección del continuo ya encajado (`t − Δ`), con el **minuto 0 en la inyección** para las tres señales. Igual en COLUMN y BP.
    - Cada inyección se corta desde su inicio hasta el de la siguiente.
-   - Se añade un tramo previo de línea base, con tiempos negativos, solo para estimar la línea base. Hace falta en BP, donde el pico llega a ~1,1 min; la duración está por decidir.
+   - **Tramo previo de línea base: de −2 a 0 min exactos, igual en COLUMN y BP** (medido en la 303, 306, 309, 292, 300 y 308; ver `_verificacio/linia_base.csv`). Nunca pasa de 0: en BP el DOC ya sube entre 0 y 0,4 min (+10 a +18 ppb en la 300 y la 308). Solo sirve para la línea base; **la integración del pico puede empezar en 0**.
+   - Los blancos llevan, junto al área, el **rizado de la línea base** (p95−p5 del tramo previo): en BP es de 1–5 ppb en la 300 y de 2–19 en la 308, entre el 3 y el 10 % del pico de un blanco.
    - Los límites de integración siguen saliendo de `find_peak_boundaries`.
 4. **Nada se escribe en el MasterFile.** El delay es un resultado del import, guardado en el manifest y en `provenance`.
 
@@ -54,8 +55,12 @@ Se mantiene `hpsec_retention`, la deriva de retención entre secuencias anclada 
   - se borra lo de la tabla de arriba;
   - **después** se rehacen las calibraciones por régimen, porque las áreas de los KHP pueden cambiar. La 292 es el origen de la calibración activa de bypass.
 
+## Comprobaciones de línea base (ya implementadas, solo aviso)
+
+`hpsec_baseline_checks.py`, umbrales en la config `baseline_checks`: (1) blancos, tramo seguido más largo lejos de la base; (2) nivel al final frente al del inicio; (3) COLUMN, tramo posterior (2–8 min) frente al previo. Se mantienen en el diseño nuevo sin cambios.
+
 ## Por decidir
 
-- La duración del tramo previo de línea base en BP. Propuesta: 2 min, solapando la cola de la anterior; no entra en la integración.
+- Cadencias de BP por debajo de 10,7 min y BP del régimen antiguo distinto de la 292: no medidos; ahí la cola del pico anterior podría llegar al tramo previo (lo vigila la comprobación de cola, `tail_minus_base`).
 - Secuencias sin 254 (antiguas, solo DOC): por horas y «no medida».
 - Umbral del aviso KHP frente a horas (2 min). Y si un KHP muy lejos de horas debe bloquear (BLOCKER) en vez de solo avisar.

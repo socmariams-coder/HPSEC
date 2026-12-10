@@ -750,3 +750,46 @@ a COLUMN i BP, cap delay escrit al MasterFile. Pla, sense codi; comparació en p
 
 **Incident:** l'11:23 vaig regenerar el 4-TOC_CALC de la 308 executant una comprovació sobre
 Dades3. Regla: comprovacions sempre sobre còpia (`_SandboxSeq`).
+
+---
+
+## 2026-12-10 (4) — Comprovacions de línia base DOC (3 avisos) + tram previ −2…0 a COLUMN i BP
+
+**Tasca (revisió 10/12):** el tram −2…0 min és línia base en COLUMN (303/306/309) i en BP
+(292/300/308, mesurat per la revisora); mateixa regla als dos modes, sense passar de 0.
+Tres comprovacions amb avís, llindar com a paràmetre, valors per injecció en CSV.
+
+**Fitxers:**
+- `hpsec_baseline_checks.py` (nou) — sobre el continu DOC encaixat al 254 amb el delay KHP
+  (sense KHP: esperat + "no mesurada"). Per injecció: base (mediana −2…0), soroll, arrissat
+  (p95−p5), pendent del tram previ, cua (−4…−2 vs base), final (darrers 2 min) − base,
+  posterior (2–8 min, només COLUMN) − base, fracció a prop i tram seguit més llarg lluny.
+  tol = max(tol_abs 10, 5·soroll, 3 %·base). Avisos: (1) blanc amb tram lluny > 5 min;
+  (2) |final − base| > max(20, 5 %·base); (3) COLUMN |posterior − base| > max(20, 3 %·base).
+  Línies PARADA es registren però no avisen.
+- `hpsec_config.py` — secció `baseline_checks` (tots els llindars).
+- `hpsec_analyze.py` — `result["baseline_checks"]` + avisos "Línia base: …" (COLUMN i BP).
+  Cap àrea ni senyal canvia.
+- `_verificacio/verifica_linia_base.py` + `_verificacio/linia_base.csv` (104 injeccions:
+  303, 306, 309, 298, 292, 300, 308; sobre còpies).
+- `PLAN_CONTINUO_UNICO.md` — tram previ −2…0 als dos modes, integració pot començar a 0,
+  arrissat dels blancs al costat de l'àrea.
+- `test_robustesa_audit.py` — `test_linia_base_checks`.
+
+**Resultats (mesurats):**
+- Reprodueix els casos de la revisora: 303 KHP2 R2 posterior +1.560 (ella −1.552, signe
+  invers); 306 KHP025 R2 +92 i KHP05 R2 +63 (ella −92/−62); 308 MQ1 R1 (blanc després de
+  KHP) pendent −10,1 ppb/min (ella 10).
+- Avisos: 303 14, 306 19 (escaló GRAD: replà ~300 / ~600 ppb entre els min 40 i 70 a totes
+  les injeccions), 309 3 (només MQ R1/R2, inici de seqüència), 298 0, 292 0, 300 0, 308 3
+  (MQ3 R1/R2, inici de seqüència).
+- 298 (règim antic, base 32 ppb): replà de 6–8 ppb entre els min 40 i 70 a totes les
+  injeccions, per sota del llindar (10). No interpretat.
+- Arrissat blancs BP: 300 1–5 ppb, 308 2–19 ppb.
+- Amb tol = 5 ppb fix (primera prova) la 309 donava avisos a tots els blancs: per això el
+  terme relatiu (3 %·base).
+
+**Tests:** suite completa **196/196 OK**, guarda Dades3: 0 fitxers canviats.
+
+**Pendent:** etiqueta a Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim;
+implementar el pla de continu únic (en paral·lel) si la usuària el valida.
