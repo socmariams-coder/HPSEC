@@ -648,3 +648,57 @@ tocar senyals (àrees idèntiques, diferència zero).
 - Consumidors de temps BP: gràfics d'Analitzar i columnes de temps del FAIR han de sumar
   `t_offset_*` (ara només el continu de Verificar és al 254).
 - BLOCKER KHP fora ±25 %; calibració per règim; decisió delay 309 (hores vs KHP).
+
+---
+
+## 2026-12-10 (2) — Delay DOC amb rellotges desfasats (només etiqueta) + proposta BP idempotent + guarda de finestra
+
+**Tasca (revisió externa 10/12, punts 1–3):** (1) mesurar el delay DOC quan els rellotges
+HPLC/TOC estan desfasats, només per a l'etiqueta, sense canviar finestres; (2) taula
+d'àrees finestres nominals vs reassignades en les dues direccions; (3) 309: es queda el
+delay per hores (43,637); no s'escriu res.
+
+**CORRECCIÓ de l'entrada anterior:** la comparació «àrees i límits idèntics, 49 rèpliques,
+0 diferències» era BUIDA: llegia `area`/`area_uib`/`peak_left_idx`, camps que no existeixen
+a la rèplica BP (tot `None`). Refeta amb els camps reals (`areas`, `areas_uib` per fracció
++ `peak_info` àrea/límits): 292/300/308, 7.497 valors, **0 diferències**. El test ara
+compara 2.224 valors de la 292 (abans era trivialment cert).
+
+**Fitxers modificats:**
+- `hpsec_import.py` — `build_bp_continuous_dad254`: `delay_clock`/`t_toc_peak_clock` (cerca
+  simètrica al voltant de l'esperat, marge < mitja cadència); `delay_real` (governa
+  `reassign_bp_by_dad254`) sense canvis. `measure_doc_delay` usa `delay_clock` +
+  `physical_delay_min`. `bp_time_offsets`: sense etiqueta DOC si la finestra no conté el
+  pic de la seva injecció (`window_misses_own_peak`).
+- `hpsec_analyze.py` — avís «DELAY DEL 0-INFO INCORRECTE» (finestres afectades, vigent vs mesurat).
+- `gui/widgets/calibrate_panel/panel.py` — proposta «Corregir delay» en BP = delay net
+  mesurat en rellotge (`measure_doc_delay`); abans −shift de la finestra (no és un delay).
+- `FLUX_DADES.md` §3c, `test_robustesa_audit.py` (`test_bp_delay_idempotent_308`; 308 a
+  `test_bp_etiquetes_temps_254` amb delay escrit explícitament a la còpia).
+
+**Verificació (còpies temporals):**
+- 300: delay físic 3,15 min (revisora: 3,13–3,16). 308 (hores 43,637): mesurat 44,54;
+  KHP2 DOC 1,09 i UIB 1,11 vs 254 1,09.
+- Idempotència 308: proposta 44,542 → aplicada → 2a proposta 44,542 (Δ 0,000); finestres
+  amb el seu pic 0/18 → 18/18. Mateix resultat a la 277 (62,570; 0/22 → 22/22).
+- **Delays falsos a Dades3** (cap finestra conté el pic de la seva injecció):
+  `277_SEQ_BP` Net delay (Suite) = −0,76 (hores 62,64, mesurat 62,57) i `308_SEQ_BP`
+  = −2,45 (hores 43,637, mesurat 44,54). Origen probable: correcció per nearest-peak del
+  04/12 (aliasing). La 308 de OneDrive (05/11) no té la fila. 307 (45,36) i 287/289: OK.
+  **NO restaurat** (permís denegat): decisió de la usuària.
+- **Incident:** a les 11:23 vaig executar una comprovació directament sobre Dades3
+  (`import_from_manifest` + `ensure_data_loaded`), que va regenerar el 4-TOC_CALC del
+  `308_SEQ_MasterFile.xlsx` (amb el delay −2,45 vigent). 1-HPLC-SEQ i 2-TOC idèntics a
+  OneDrive. És la mateixa regeneració que fa la Suite en carregar.
+
+**Taula finestres nominals vs reassignades (àrea del pic DOC, `peak_info.area`):**
+- KHP: |Δ| ≤ 0,5 % excepte 292 KHP01 R2 −18,7 % i KHP025 R1 +8,6 % (pics petits).
+- Mostres 308: |Δ| mediana ~1 %, màx 3,5 % (LQ4173 R2).
+- Blancs: grans diferències. 308 MQ3 R2 3.119 → 2,7 i MQ2 R2 4.258 → 77 (la finestra
+  nominal hi posa el pic d'un KHP veí); 292 MQ2 R2 −48,7 %; 300 MQ3 R1 −24,6 %.
+- Àrea total de finestra: canvia més (±1–14 % a mostres, fins −74 % a blancs).
+
+**Tests:** suite completa **186/186 OK**, guarda Dades3: 0 fitxers canviats.
+
+**Pendent:** decisió finestres (taula); restaurar 277/308 al delay per hores; aplicar
+etiqueta a Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim.

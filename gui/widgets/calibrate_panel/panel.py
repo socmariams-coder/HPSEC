@@ -2953,7 +2953,24 @@ class CalibratePanel(QWidget):
         # delay al delay mesurat pel KHP. En COLUMN el shift respon al net delay
         # (correcció relativa clàssica).
         if is_bp:
-            khp_delay = -shift_min  # delay físic mesurat pel KHP (DAD254 -> DOC)
+            # Delay NET mesurat pel KHP en temps de RELLOTGE (pic 254 → pic DOC al
+            # continu, mediana). Abans: −shift_min, que es mesura a l'eix de la finestra
+            # i no és cap delay: va escriure −0,76 a la 277 i −2,45 a la 308 (delay real
+            # 62,6 i 44,5) → cap finestra amb el pic de la seva injecció.
+            from hpsec_import import measure_doc_delay
+            _md = measure_doc_delay(imported_data.get('bp_alignment') or {})
+            if not _md.get('measured'):
+                self.delay_shift_label.setText("No mesurat")
+                self.delay_quality_frame.setStyleSheet(
+                    "QFrame { background-color: #FEF9E7; border: 1px solid #E67E22; "
+                    "border-radius: 4px; padding: 6px; }")
+                self.delay_quality_text.setText(
+                    "ⓘ No s'ha trobat el pic TOC de cap KHP al continu: no es proposa "
+                    "cap correcció de delay.")
+                self.delay_apply_btn.setVisible(False)
+                self.delay_group.setVisible(True)
+                return
+            khp_delay = float(_md['delay_min'])
             self._delay_new_value = khp_delay
             khp_delay_sec = khp_delay * 60
             delta = current_delay - khp_delay

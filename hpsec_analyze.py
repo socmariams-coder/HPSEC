@@ -3428,6 +3428,21 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                               "directe es queda a l'eix de la finestra, no al del 254.")
                 if _ta["uib"].get("warning"):
                     _w.append(_ta["uib"]["warning"])
+                _miss = sorted("%s R%s" % k for k, v in _ta["per_replica"].items()
+                               if v.get("window_misses_own_peak"))
+                if _miss:
+                    from hpsec_delay import read_current_delay
+                    try:
+                        _cur = read_current_delay(imported_data.get("master_file"))
+                    except Exception:
+                        _cur = None
+                    _w.append("DELAY DEL 0-INFO INCORRECTE: %d finestres DOC no contenen el pic "
+                              "de la seva injecció (%s%s). Delay vigent %s min, mesurat pel KHP "
+                              "%.2f min. Les àrees DOC directe d'aquestes rèpliques no són vàlides; "
+                              "cal corregir el delay del 0-INFO i reimportar."
+                              % (len(_miss), ", ".join(_miss[:4]), "…" if len(_miss) > 4 else "",
+                                 "?" if _cur is None else "%.2f" % _cur,
+                                 _ta["delay"].get("delay_min") or float("nan")))
         except Exception as e:
             logger.warning("Etiquetes de temps BP no calculades: %s", e)
 

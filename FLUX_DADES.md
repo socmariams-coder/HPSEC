@@ -170,11 +170,20 @@ Referència única: **eix del 254 nm, 0 = injecció**. Mesura per seqüència am
   que **remostreja** (interpolació + zeros als extrems). Mesurat a la 309 (−2,27 min,
   dt 4 s): àrea del pic KHP +0,015 % / −0,001 %, màxim −0,05 %; àrea total de finestra
   +0,3…+0,8 % (entren zeros per un extrem); MQ pic −0,37 %. No tocat.
-- **Fallada coneguda (no arreglada):** a `build_bp_continuous_dad254` la cerca del pic TOC
-  es limita a `delay ≤ cadència − 1`. Amb rellotges HPLC/TOC desfasats (300: −10 min, 308:
-  +40 min) el rang queda buit → cap `delay_real` → `reassign_bp_by_dad254` no s'executa i
-  les finestres BP són les del 4-TOC_CALC per hores. Arreglar-ho canvia finestres i àrees
-  de BP: decisió pendent.
+- **Dues cerques del pic TOC (10/12):** a `build_bp_continuous_dad254`,
+  - `delay_real`: cerca antiga, `0 … cadència − 1`. Amb rellotges HPLC/TOC desfasats (300:
+    −10 min, 308: +40) queda buida → `reassign_bp_by_dad254` no s'executa i les finestres
+    són les del 4-TOC_CALC per hores. **Governa les finestres; no s'ha tocat.**
+  - `delay_clock`: cerca simètrica al voltant de l'esperat (marge < mitja cadència).
+    **Només per a l'etiqueta** (`measure_doc_delay`) i per a la proposta de delay de
+    Verificar. 300: delay físic 3,15; 308: 44,54 net (4,54 físic).
+  - Unificar finestres (nominals vs reassignades) = decisió pendent; taula a CANVIS 10/12.
+- **Guarda de finestra:** si la finestra DOC d'una rèplica no conté el pic TOC de la seva
+  injecció, no s'etiqueta (`window_misses_own_peak`) i l'anàlisi avisa «DELAY DEL 0-INFO
+  INCORRECTE». Passa quan el 0-INFO té un delay fals (277: −0,76; 308: −2,45).
+- **Proposta «Corregir delay» de Verificar en BP:** delay NET mesurat en rellotge
+  (`measure_doc_delay`), idempotent (2a mesura = vigent). Abans proposava −shift de la
+  finestra, que no és un delay (origen dels −0,76 / −2,45).
 
 ---
 

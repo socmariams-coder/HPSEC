@@ -1126,8 +1126,9 @@ def test_bp_etiquetes_temps_254():
     (KHP, rellotge) i un retard UIB mesurat; només etiquetes (t_offset_*), cap
     senyal tocat. 292 (UIB en cru, rellotges iguals): DOC i UIB a < 0,2 min del 254
     a tots els KHP excepte KHP5 R2, que es marca; àrees i límits IDÈNTICS amb i
-    sense etiquetes. 308 (UIB ja corregida): UIB a < 0,2; DOC sense etiqueta
-    («no mesurada», rellotges desfasats 40 min). Còpies temporals."""
+    sense etiquetes. 308 (rellotges +40 min) amb el delay per hores: DOC mesurat
+    (cerca simètrica) i DOC/UIB a < 0,2; amb un delay fals (−2,45) cap etiqueta DOC i
+    avís de delay incorrecte. Còpies temporals."""
     import numpy as np
     if not os.path.isdir(os.path.join(DADES3, "292_SEQ_CAL_BP")):
         print("\n[BP etiquetes 254] (saltat)")
@@ -1155,8 +1156,20 @@ def test_bp_etiquetes_temps_254():
         return out
 
     def areas(res):
-        return {f"{sn}_R{rk}": tuple(r.get(k) for k in ('area', 'area_uib', 'peak_left_idx', 'peak_right_idx'))
-                for sn, sg in res['samples_grouped'].items() for rk, r in (sg.get('replicas') or {}).items()}
+        # Camps REALS (BP): areas/areas_uib per fracció + peak_info (àrea, límits).
+        out = {}
+        for sn, sg in res['samples_grouped'].items():
+            for rk, r in (sg.get('replicas') or {}).items():
+                for blk in ('areas', 'areas_uib'):
+                    for sig, v in (r.get(blk) or {}).items():
+                        for k, x in (v.items() if isinstance(v, dict) else ()):
+                            if isinstance(x, (int, float)):
+                                out[f"{sn}_R{rk}.{blk}.{sig}.{k}"] = float(x)
+                for k in ('area', 'left_idx', 'right_idx', 'peak_idx'):
+                    x = (r.get('peak_info') or {}).get(k)
+                    if isinstance(x, (int, float)):
+                        out[f"{sn}_R{rk}.peak_info.{k}"] = float(x)
+        return out
 
     with _SandboxSeq("292_SEQ_CAL_BP") as seq:
         imp = hi.import_sequence(seq)
@@ -1184,18 +1197,94 @@ def test_bp_etiquetes_temps_254():
         finally:
             _hi.bp_time_offsets = _orig
         a1, a0 = areas(res), areas(res0)
-        check(f"292: àrees i límits idèntics amb/sense etiquetes ({len(a1)} rèpliques)",
-              a1 == a0 and len(a1) > 10)
+        print(f"    valors comparats: {len(a1)}")
+        check(f"292: àrees i límits idèntics amb/sense etiquetes ({len(a1)} valors)",
+              a1 == a0 and len(a1) > 1000)
+    import glob as _glob
+    from hpsec_delay import update_masterfile_delay
     with _SandboxSeq("308_SEQ_BP") as seq:
+        # Delay per HORES al 0-INFO (11:19 → 11:59 + flush = 43,637), independent de
+        # l'estat de Dades3. Rellotges desfasats 40 min: la cerca simètrica el mesura.
+        mf = _glob.glob(os.path.join(seq, "*_MasterFile.xlsx"))[0]
+        update_masterfile_delay(mf, 43.637)
         imp = hi.import_sequence(seq)
         res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
         pk = peaks(imp, res)
         ta = res.get("time_alignment") or {}
+        print("    308 KHP:", {k: tuple(None if x is None else round(x, 2) for x in v) for k, v in pk.items()})
         check("308: UIB ja corregida, retard mesurat < 0,5", abs(ta["uib"]["offset_min"]) < 0.5)
-        check("308: KHP2 R2 UIB a < 0,2 min del 254",
-              pk.get("KHP2_R2") and abs(pk["KHP2_R2"][2] - pk["KHP2_R2"][0]) < 0.2)
-        check("308: DOC sense etiqueta i marcat 'no mesurada'",
-              all(d is None for _, d, _u in pk.values()) and not ta["doc_delay"]["measured"])
+        check("308: DOC mesurat amb rellotges desfasats (44,5±0,1)",
+              ta["doc_delay"]["measured"] and abs(ta["doc_delay"]["delay_min"] - 44.54) < 0.1)
+        check("308: KHP2 R2 DOC i UIB a < 0,2 min del 254",
+              pk.get("KHP2_R2") and None not in pk["KHP2_R2"]
+              and abs(pk["KHP2_R2"][1] - pk["KHP2_R2"][0]) < 0.2
+              and abs(pk["KHP2_R2"][2] - pk["KHP2_R2"][0]) < 0.2)
+    with _SandboxSeq("308_SEQ_BP") as seq:
+        # Delay FALS (−2,45, aliasing de 04/12): cap finestra té el seu pic → cap
+        # etiqueta DOC i avís de delay incorrecte (no s'etiqueta el pic d'una altra injecció).
+        mf = _glob.glob(os.path.join(seq, "*_MasterFile.xlsx"))[0]
+        update_masterfile_delay(mf, -2.45)
+        imp = hi.import_sequence(seq)
+        res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+        pk = peaks(imp, res)
+        ws = " ".join(res.get("warnings", []))
+        check("308 amb −2,45: cap etiqueta DOC i avís 'DELAY DEL 0-INFO INCORRECTE'",
+              all(d is None for _, d, _u in pk.values()) and "DELAY DEL 0-INFO INCORRECTE" in ws)
+
+
+def test_bp_delay_idempotent_308():
+    """BP (10/12): el delay que proposa Verificar és el MESURAT en rellotge
+    (measure_doc_delay), no −shift de la finestra. 308 (rellotges +40 min, 0-INFO
+    amb −2,45 escrit per la Suite): cap finestra conté el pic de la seva injecció;
+    aplicant la proposta i reimportant (CÒPIA), 18/18 dins i la 2a proposta difereix
+    < 0,1 min (idempotent). La 300 mesura un delay físic de 3,0–3,3 min."""
+    import glob
+    import numpy as np
+    import hpsec_import as hi
+    from hpsec_delay import update_masterfile_delay, read_current_delay
+    if not os.path.isdir(os.path.join(DADES3, "308_SEQ_BP")):
+        print("\n[BP delay idempotent] (saltat)")
+        return
+    print("\n[BP delay idempotent] 308 + 300 (còpies temporals)")
+
+    def own(imp):
+        al = imp['bp_alignment']
+        t = np.asarray(al['toc_continuous']['t'])
+        ok = bad = 0
+        for p in al['per_injection']:
+            if p.get('is_control') or p.get('t_toc_peak_clock') is None:
+                continue
+            d = (((imp['samples'].get(p.get('sample')) or {}).get('replicas') or {})
+                 .get(str(p.get('replica'))) or {}).get('direct') or {}
+            if not d.get('row_start'):
+                continue
+            a, b = t[d['row_start'] - 8], t[min(d['row_end'] - 8, len(t) - 1)]
+            if a <= p['t_toc_peak_clock'] <= b:
+                ok += 1
+            else:
+                bad += 1
+        return ok, bad
+
+    with _SandboxSeq("308_SEQ_BP") as seq:
+        mf = glob.glob(os.path.join(seq, "*_MasterFile.xlsx"))[0]
+        update_masterfile_delay(mf, -2.45)   # el valor fals de 04/12, explícit a la còpia
+        imp = hi.import_sequence(seq)
+        d1 = hi.measure_doc_delay(imp['bp_alignment'])
+        o1 = own(imp)
+        check("308: delay mesurat 44,54±0,1 (rellotge)", abs(d1['delay_min'] - 44.54) < 0.1)
+        check("308: amb −2,45 cap finestra té el seu pic", o1[0] == 0 and o1[1] >= 18)
+        update_masterfile_delay(mf, d1['delay_min'])
+        imp2 = hi.import_sequence(seq)
+        d2 = hi.measure_doc_delay(imp2['bp_alignment'])
+        o2 = own(imp2)
+        print(f"    proposta 1 {d1['delay_min']:.3f} → 2 {d2['delay_min']:.3f}; finestres {o1} → {o2}")
+        check("308: 2a proposta < 0,1 min de la vigent (idempotent)",
+              abs(d2['delay_min'] - read_current_delay(mf)) < 0.1)
+        check("308: després d'aplicar, totes les finestres amb el seu pic", o2[1] == 0 and o2[0] >= 18)
+    with _SandboxSeq("300_SEQ_BP") as seq:
+        d = hi.measure_doc_delay(hi.import_sequence(seq)['bp_alignment'])
+        check("300: delay físic mesurat 3,0–3,3 min (rellotges −10 min)",
+              d.get('measured') and 3.0 <= (d.get('physical_delay_min') or 0) <= 3.3)
 
 
 def test_vistes_alineacio_verificar_309():
@@ -1303,7 +1392,8 @@ if __name__ == "__main__":
               test_manifest_empremtes_309,
               test_procedencia_results_i_taula_309,
               test_vistes_alineacio_verificar_309,
-              test_bp_etiquetes_temps_254):
+              test_bp_etiquetes_temps_254,
+              test_bp_delay_idempotent_308):
         try:
             t()
         except Exception as e:

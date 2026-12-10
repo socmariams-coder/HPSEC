@@ -3567,11 +3567,18 @@ def measure_doc_delay(alignment):
     rellotge (pic 254 → pic DOC). Mediana; rèpliques a > 0,3 min marcades. Sense
     KHP → delay esperat (0-INFO/hores) i measured=False."""
     per = alignment.get('per_injection') or []
-    vals = [(p, p['delay_real']) for p in per
-            if _is_khp_name(p.get('name')) and p.get('delay_real') is not None]
+    # delay_clock: cerca simètrica al voltant de l'esperat (funciona amb rellotges
+    # desfasats); delay_real com a reserva per a alineacions antigues sense el camp.
+    vals = [(p, p['delay_clock'] if p.get('delay_clock') is not None else p['delay_real'])
+            for p in per if _is_khp_name(p.get('name'))
+            and (p.get('delay_clock') is not None or p.get('delay_real') is not None)]
     if vals:
         med = float(np.median([v for _, v in vals]))
-        return {'delay_min': med, 'measured': True, 'n': len(vals),
+        # Delay FÍSIC = net − desfàs de rellotges (esperat per hores = 3,637 + desfàs)
+        phys = None
+        if alignment.get('delay_expected_source') == 'hores' and alignment.get('delay_expected') is not None:
+            phys = med - (float(alignment['delay_expected']) - UIB_FLUSH_EXPECTED_MIN)
+        return {'delay_min': med, 'physical_delay_min': phys, 'measured': True, 'n': len(vals),
                 'source': 'KHP (mediana de %d, rellotge)' % len(vals),
                 'outliers': [{'name': p.get('sample') or p.get('name'),
                               'rep': p.get('replica') or p.get('rep'), 'value_min': round(v, 3)}
@@ -3612,7 +3619,16 @@ def bp_time_offsets(imported_data):
         # 308: 43,64): sense mesura, el DOC es queda a l'eix de la finestra.
         if delay.get('measured') and rs is not None and len(t_toc):
             k = int(np.clip(int(rs) - 8, 0, len(t_toc) - 1))
-            entry['t_offset_direct_min'] = float(t_toc[k] - p['t_hplc'] - delay['delay_min'])
+            re_ = d.get('row_end')
+            k2 = int(np.clip(int(re_) - 8, 0, len(t_toc) - 1)) if re_ else len(t_toc) - 1
+            t_pk = p.get('t_toc_peak_clock')
+            if t_pk is not None and not (t_toc[k] <= t_pk <= t_toc[k2]):
+                # La finestra NO conté el pic de la seva injecció: delay del 0-INFO
+                # erroni (277: −0,76 vs 62,6 mesurat; 308: −2,45 vs 44,5). Etiquetar
+                # seria posar a l'eix del 254 el pic d'una altra injecció.
+                entry['window_misses_own_peak'] = True
+            else:
+                entry['t_offset_direct_min'] = float(t_toc[k] - p['t_hplc'] - delay['delay_min'])
         if uib.get('offset_min') is not None and uib.get('source') != 'sense UIB':
             entry['t_offset_uib_min'] = float(-(uib.get('offset_min') or 0.0))
         if entry:
@@ -3905,6 +3921,12 @@ def build_bp_continuous_dad254(result):
     SEARCH_MARGIN = 5.0  # min
     search_min = max(0, expected_delay - SEARCH_MARGIN)
     search_max = min(expected_delay + SEARCH_MARGIN, cadence - 1.0)  # never reach next injection
+    # Cerca SIMÈTRICA al voltant de l'esperat (per a l'etiqueta de temps, 10/12): el
+    # delay net inclou el desfàs entre rellotges HPLC/TOC (300: −10 min, 308: +40), i
+    # la cerca de dalt (0 … cadència−1) hi queda buida. Marge < mitja cadència: mai
+    # arriba al pic de la injecció veïna. Resultat a 'delay_clock' (NO a delay_real,
+    # que governa reassign_bp_by_dad254: les finestres no canvien amb això).
+    clock_margin = min(SEARCH_MARGIN, max(cadence / 2.0 - 0.5, 1.0))
 
     for j, inj in enumerate(injs):
         nk = _cont_norm(inj['name'])
@@ -3972,6 +3994,20 @@ def build_bp_continuous_dad254(result):
                         t_toc_peak = float(t_toc[toc_peak_row])
                         delay_real = t_toc_peak - t_dad_peak_abs
 
+            delay_clock = None
+            t_toc_peak_clock = None
+            if not inj['is_control']:
+                m_c = ((t_toc >= t_dad_peak_abs + expected_delay - clock_margin)
+                       & (t_toc <= t_dad_peak_abs + expected_delay + clock_margin))
+                ic = np.where(m_c)[0]
+                if len(ic) > 5:
+                    y_c = y_toc_clean[ic]
+                    bl_c = np.percentile(y_c, 20)
+                    k_c = int(np.argmax(y_c - bl_c))
+                    if y_c[k_c] - bl_c > 5:
+                        t_toc_peak_clock = float(t_toc[int(ic[k_c])])
+                        delay_clock = t_toc_peak_clock - t_dad_peak_abs
+
             per_injection.append({
                 'name': inj['name'], 'rep': rep, 'inj_idx': j,
                 't_hplc': inj['t_hplc'], 'is_control': inj['is_control'],
@@ -3982,6 +4018,8 @@ def build_bp_continuous_dad254(result):
                 't_toc_peak': t_toc_peak,
                 'toc_peak_row': toc_peak_row,
                 'delay_real': delay_real,
+                'delay_clock': delay_clock,
+                't_toc_peak_clock': t_toc_peak_clock,
                 'file': os.path.basename(matched),
                 'dad_source': src,
             })
