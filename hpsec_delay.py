@@ -375,42 +375,12 @@ def update_masterfile_delay(mf_path, net_delay_min, pre_margin_min=None,
 
         ws_info.cell(row=suite_row, column=2, value=round(net_delay_min, 4))
 
-        # Llegir timestamps
-        hplc_times, hplc_samples = _read_hplc_timestamps(wb)
-        toc_rows = _read_toc_timestamps(wb)
-
-        if not hplc_times or not toc_rows:
+        n_ass, n_tot = _rewrite_toc_calc(wb, net_delay_min, pre_margin_min)
+        if n_tot is None:
             logger.warning("No s'han trobat timestamps HPLC o TOC")
             wb.close()
             return result
-
-        # Recalcular 4-TOC_CALC
-        if '4-TOC_CALC' in wb.sheetnames:
-            del wb['4-TOC_CALC']
-        ws_calc = wb.create_sheet('4-TOC_CALC')
-
-        ws_calc['A1'] = 'TOC_Row'
-        ws_calc['B1'] = 'Sample'
-        ws_calc['C1'] = 'Temps_Relatiu (min)'
-        ws_calc['D1'] = 'Inj_Index'
-
-        assignments = _assign_toc_rows(hplc_times, toc_rows, net_delay_min, pre_margin_min)
-        result['n_total'] = len(assignments)
-
-        for i, a in enumerate(assignments):
-            excel_row = i + 2
-            ws_calc.cell(row=excel_row, column=1, value=a['toc_row'])
-
-            inj_idx = a['inj_index']
-            if 0 < inj_idx <= len(hplc_samples):
-                ws_calc.cell(row=excel_row, column=2, value=hplc_samples[inj_idx - 1])
-                if a['temps_rel_min'] is not None:
-                    ws_calc.cell(row=excel_row, column=3, value=round(a['temps_rel_min'], 3))
-                ws_calc.cell(row=excel_row, column=4, value=inj_idx)
-                result['n_assigned'] += 1
-            else:
-                ws_calc.cell(row=excel_row, column=2, value='')
-                ws_calc.cell(row=excel_row, column=4, value=0)
+        result['n_assigned'], result['n_total'] = n_ass, n_tot
 
         wb.save(str(mf_path))
         wb.close()
@@ -424,3 +394,73 @@ def update_masterfile_delay(mf_path, net_delay_min, pre_margin_min=None,
         result['error'] = str(e)
 
     return result
+
+
+def _rewrite_toc_calc(wb, net_delay_min, pre_margin_min=None):
+    """Regenera el full 4-TOC_CALC d'un workbook openpyxl obert amb el delay donat.
+    Retorna (n_assignades, n_total) o (0, None) si falten timestamps. No desa."""
+    hplc_times, hplc_samples = _read_hplc_timestamps(wb)
+    toc_rows = _read_toc_timestamps(wb)
+    if not hplc_times or not toc_rows:
+        return 0, None
+    if '4-TOC_CALC' in wb.sheetnames:
+        del wb['4-TOC_CALC']
+    ws_calc = wb.create_sheet('4-TOC_CALC')
+    ws_calc['A1'] = 'TOC_Row'
+    ws_calc['B1'] = 'Sample'
+    ws_calc['C1'] = 'Temps_Relatiu (min)'
+    ws_calc['D1'] = 'Inj_Index'
+    assignments = _assign_toc_rows(hplc_times, toc_rows, net_delay_min, pre_margin_min)
+    n_ass = 0
+    for i, a in enumerate(assignments):
+        excel_row = i + 2
+        ws_calc.cell(row=excel_row, column=1, value=a['toc_row'])
+        inj_idx = a['inj_index']
+        if 0 < inj_idx <= len(hplc_samples):
+            ws_calc.cell(row=excel_row, column=2, value=hplc_samples[inj_idx - 1])
+            if a['temps_rel_min'] is not None:
+                ws_calc.cell(row=excel_row, column=3, value=round(a['temps_rel_min'], 3))
+            ws_calc.cell(row=excel_row, column=4, value=inj_idx)
+            n_ass += 1
+        else:
+            ws_calc.cell(row=excel_row, column=2, value='')
+            ws_calc.cell(row=excel_row, column=4, value=0)
+    return n_ass, len(assignments)
+
+
+def restore_original_delay(mf_path, backup_suffix='_ERRONI_delay'):
+    """Desfà una correcció de delay de la Suite: copia el MasterFile com
+    <stem><backup_suffix>.xlsx, esborra la fila 'Net delay (Suite)' del 0-INFO i
+    regenera 4-TOC_CALC amb el delay ORIGINAL (B12 o hores HPLC/TOC + flush).
+    No toca 1-HPLC-SEQ ni 2-TOC. Retorna dict amb old/new delay i backup."""
+    import openpyxl
+    mf_path = Path(mf_path)
+    res = {'success': False, 'old_delay': read_current_delay(str(mf_path)),
+           'new_delay': None, 'backup_path': None, 'rows_removed': 0}
+    bk = mf_path.parent / (mf_path.stem + backup_suffix + mf_path.suffix)
+    if bk.exists():
+        bk = mf_path.parent / (mf_path.stem + backup_suffix
+                               + datetime.now().strftime('_%Y%m%d_%H%M%S') + mf_path.suffix)
+    shutil.copy2(str(mf_path), str(bk))
+    res['backup_path'] = str(bk)
+    wb = openpyxl.load_workbook(str(mf_path))
+    ws = wb['0-INFO']
+    rows = [r for r in range(1, ws.max_row + 1)
+            if ws.cell(row=r, column=1).value
+            and 'net delay (suite)' in str(ws.cell(row=r, column=1).value).lower()]
+    for r in reversed(rows):
+        ws.delete_rows(r)
+    res['rows_removed'] = len(rows)
+    wb.save(str(mf_path))
+    wb.close()
+    new_delay = read_current_delay(str(mf_path))
+    res['new_delay'] = new_delay
+    if new_delay is None:
+        return res
+    wb = openpyxl.load_workbook(str(mf_path))
+    n_ass, n_tot = _rewrite_toc_calc(wb, float(new_delay))
+    wb.save(str(mf_path))
+    wb.close()
+    res['n_assigned'], res['n_total'] = n_ass, n_tot
+    res['success'] = n_tot is not None
+    return res

@@ -1287,6 +1287,49 @@ def test_bp_delay_idempotent_308():
               d.get('measured') and 3.0 <= (d.get('physical_delay_min') or 0) <= 3.3)
 
 
+def test_restore_original_delay_308():
+    """restore_original_delay (10/12): desfà una correcció de delay de la Suite.
+    Còpia de la 308 amb el −2,45 fals escrit: copia _ERRONI_delay, treu la fila
+    'Net delay (Suite)', delay per hores 43,637, 4-TOC_CALC regenerat (totes les
+    finestres amb el seu pic) i 1-HPLC-SEQ / 2-TOC amb la mateixa empremta."""
+    import glob, hashlib
+    import numpy as np
+    import pandas as pd
+    import hpsec_import as hi
+    from hpsec_delay import update_masterfile_delay, restore_original_delay, read_current_delay
+    if not os.path.isdir(os.path.join(DADES3, "308_SEQ_BP")):
+        print("\n[restore delay] (saltat)")
+        return
+    print("\n[restore delay] 308 (còpia temporal)")
+
+    def fp(mf):
+        return {sh: hashlib.sha256(pd.read_excel(mf, sheet_name=sh, header=None)
+                                   .to_csv(index=False).encode()).hexdigest()
+                for sh in ("1-HPLC-SEQ", "2-TOC")}
+    with _SandboxSeq("308_SEQ_BP") as seq:
+        mf = glob.glob(os.path.join(seq, "*_MasterFile.xlsx"))[0]
+        update_masterfile_delay(mf, -2.45, backup=False)
+        f0 = fp(mf)
+        r = restore_original_delay(mf)
+        check("308: −2,45 → 43,637 (hores), 1 fila treta, còpia _ERRONI_delay",
+              abs(r["old_delay"] + 2.45) < 1e-6 and abs(read_current_delay(mf) - 43.637) < 1e-3
+              and r["rows_removed"] == 1 and os.path.exists(r["backup_path"])
+              and r["backup_path"].endswith("_ERRONI_delay.xlsx"))
+        check("308: 1-HPLC-SEQ i 2-TOC amb la mateixa empremta", fp(mf) == f0)
+        imp = hi.import_sequence(seq)
+        al = imp["bp_alignment"]
+        t = np.asarray(al["toc_continuous"]["t"])
+        ok = n = 0
+        for p in al["per_injection"]:
+            d = (((imp["samples"].get(p.get("sample")) or {}).get("replicas") or {})
+                 .get(str(p.get("replica"))) or {}).get("direct") or {}
+            if p.get("t_toc_peak_clock") is None or not d.get("row_start"):
+                continue
+            n += 1
+            ok += t[d["row_start"] - 8] <= p["t_toc_peak_clock"] <= t[min(d["row_end"] - 8, len(t) - 1)]
+        check(f"308: després de restaurar, finestres amb el seu pic {ok}/{n}", n >= 18 and ok == n)
+
+
 def test_vistes_alineacio_verificar_309():
     """Verificar, vistes del continu (309 real, GUI offscreen): procedència per
     injecció al bp_alignment (línia, mostra, files DOC, UIB, PARADA marcada),
@@ -1393,7 +1436,8 @@ if __name__ == "__main__":
               test_procedencia_results_i_taula_309,
               test_vistes_alineacio_verificar_309,
               test_bp_etiquetes_temps_254,
-              test_bp_delay_idempotent_308):
+              test_bp_delay_idempotent_308,
+              test_restore_original_delay_308):
         try:
             t()
         except Exception as e:

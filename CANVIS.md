@@ -702,3 +702,51 @@ compara 2.224 valors de la 292 (abans era trivialment cert).
 
 **Pendent:** decisió finestres (taula); restaurar 277/308 al delay per hores; aplicar
 etiqueta a Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim.
+
+---
+
+## 2026-12-10 (3) — Barrit de delays escrits, restauració 277/308, canvi d'enfocament
+
+**Tests:** suite completa 189/189 OK, guarda Dades3: 0 fitxers canviats.
+
+**Barrit (només lectura, 54 MasterFiles de Dades3; 257 il·legible):** 6 amb fila
+`Net delay (Suite)`:
+
+| SEQ | Suite | hores | dif | fitxer |
+|---|---|---|---|---|
+| 277_SEQ_BP | −0,76 | 62,637 | −63,40 | 04/12 12:03 |
+| 287_SEQ_BP | 6,5206 | 3,637 | +2,88 | 04/12 09:36 |
+| 288_SEQ | 5,0659 | 2,637 | +2,43 | 03/12 18:25 |
+| 289_SEQ_BP | 6,546 | 3,637 | +2,91 | 04/12 09:36 |
+| 307_SEQ_BP | 45,36 | 44,637 | +0,72 | 04/12 13:40 |
+| 308_SEQ_BP | −2,45 | 43,637 | −46,09 | 10/12 11:23 (escrit 04/12) |
+
+Mesurat pel KHP (còpies): 277 62,57; 287 3,58; 288 3,62; 289 3,41; 307 44,31; 308 44,54.
+277 i 308: cap finestra amb el seu pic. 287/289/307: totes les finestres amb el seu pic
+(en BP la reassignació ho compensa). 288 (COLUMN): 5,07 = mesurat 3,62 + 1,45 (marge
+previ sumat dues vegades, com el 45,9 de la 309). NO tocats.
+
+**Restauració (permís de la usuària, només 277 i 308):** `hpsec_delay.restore_original_delay`
+(nova): còpia `<stem>_ERRONI_delay.xlsx`, esborra la fila `Net delay (Suite)`, regenera
+4-TOC_CALC amb el delay original. 277: −0,76 → 62,637 (B12); 308: −2,45 → 43,637 (hores).
+Empremta 1-HPLC-SEQ / 2-TOC idèntica abans/després (277 9449414e7d2d / 832937d8881c;
+308 3882bdcc6c5d / 97504b70cdee). Provat abans en còpia: finestres amb el seu pic 22/22 i
+18/18. Refactor: el bloc de 4-TOC_CALC d'`update_masterfile_delay` passa a
+`_rewrite_toc_calc` (comportament igual). Test `test_restore_original_delay_308`.
+
+**Provat i DESFET (no commitejat):** ancoratge únic de finestres BP per KHP. Canvis ±1
+fila a quasi tot; 292 KHP5 R2/MQ2 +8 files; 308 MQ3 R2 de 26 files a 165 (el seu "pic 254"
+era a 14,9 min = injecció següent). Desfet per canvi d'enfocament (revisora): no més
+arranjaments al retall per finestres.
+
+**Correcció:** a l'entrada (2) vaig dir que la finestra nominal de 308 MQ3 R2 recollia el
+pic d'un KHP veí. No verificat i fals: el TOC no té cap pic prominent en aquella finestra;
+el 2,7 venia d'una finestra reassignada de 26 files.
+
+**Canvi d'enfocament:** `PLAN_CONTINUO_UNICO.md` — continu únic en hora real, un
+desplaçament per seqüència (KHP vs 254) per DOC i UIB, tall amb minut 0 a la injecció igual
+a COLUMN i BP, cap delay escrit al MasterFile. Pla, sense codi; comparació en paral·lel a
+292/300/308/309 abans de substituir.
+
+**Incident:** l'11:23 vaig regenerar el 4-TOC_CALC de la 308 executant una comprovació sobre
+Dades3. Regla: comprovacions sempre sobre còpia (`_SandboxSeq`).
