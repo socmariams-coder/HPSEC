@@ -3467,28 +3467,62 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                 if _ar:
                     _khp[_c] = (_sn, float(np.median(_ar)))
         _ref = None
+        _cal_per_ppm = None   # àrea d'1 ppm segons la calibració activa (rf·vol/1000)
+        try:
+            from hpsec_calibrate import get_rf_mass_cal as _grf
+            _rf = _grf(signal="direct", mode="bp" if is_bp else "column")
+            _vols = [(_r.get("inj_volume") or 0) for _sg in (result.get("samples_grouped") or {}).values()
+                     for _r in (_sg.get("replicas") or {}).values() if isinstance(_r, dict)]
+            _vol = float(np.median([v for v in _vols if v])) if any(_vols) else None
+            if _rf and _vol:
+                _cal_per_ppm = float(_rf) * _vol / 1000.0
+        except Exception:
+            _cal_per_ppm = None
         if _khp:
             _c = min(_khp)
             _ref = {"area": _khp[_c][1], "label": "%s (%.2f ppm, àrea %.0f)" % (_khp[_c][0], _c, _khp[_c][1])}
-        else:
-            try:
-                from hpsec_calibrate import get_rf_mass_cal as _grf
-                _ppm = _blp()["blank_ref_ppm_fallback"]
-                _mk = "bp" if is_bp else "column"
-                _rf = _grf(signal="direct", mode=_mk)
-                _vols = [(_r.get("inj_volume") or 0) for _sg in (result.get("samples_grouped") or {}).values()
-                         for _r in (_sg.get("replicas") or {}).values() if isinstance(_r, dict)]
-                _vol = float(np.median([v for v in _vols if v])) if any(_vols) else None
-                if _rf and _vol:
-                    _ref = {"area": _ppm * float(_rf) * _vol / 1000.0,
-                            "label": "calibració (%.1f ppm, rf %.0f, %.0f µL)" % (_ppm, _rf, _vol)}
-            except Exception:
-                _ref = None
-        _bc = _blc(imported_data.get("bp_alignment"), imported_data.get("method", "COLUMN"),
+        elif _cal_per_ppm:
+            _ppm = _blp()["blank_ref_ppm_fallback"]
+            _ref = {"area": _ppm * _cal_per_ppm,
+                    "label": "calibració (%.1f ppm, %.0f per ppm)" % (_ppm, _cal_per_ppm)}
+        _method = imported_data.get("method", "COLUMN")
+        _bc = _blc(imported_data.get("bp_alignment"), _method,
                    os.path.basename(str(imported_data.get("seq_path", "") or "")), khp_ref=_ref)
         if _bc.get("rows"):
             result["baseline_checks"] = {"rows": _bc["rows"], "params": _bc["params"]}
             result.setdefault("warnings", []).extend(_bc["warnings"])
+            # Salt de línia base (COLUMN): mesurat als blancs, en ppm equivalents.
+            # KHP per a l'àrea per ppm: pic vàlid, rèplica vàlida per al delay (pic 254
+            # de patró) i sense avís previ/posterior (base del pic contaminada).
+            from hpsec_baseline_checks import measure_baseline_step as _mbs
+            _inval = {(str(x["name"]), str(x["rep"])) for x in (_bc.get("delay") or {}).get("replicas", [])
+                      if not x.get("valid")}
+            _pp = {(str(r["name"]), str(r["replica"])) for r in _bc["rows"] if r.get("warn_prepost")}
+            _pts = []
+            for _sn, _sg in (result.get("samples_grouped") or {}).items():
+                _c = _kc(_sn) if "KHP" in str(_sn).upper() else 0.0
+                if not _c or _c <= 0:
+                    continue
+                for _rk, _r in (_sg.get("replicas") or {}).items():
+                    _pi = (_r.get("peak_info") or {}) if isinstance(_r, dict) else {}
+                    if _pi.get("valid") and (_pi.get("area") or 0) > 0 \
+                            and (str(_sn), str(_rk)) not in _inval:
+                        _pts.append({"conc": _c, "area": float(_pi["area"]), "name": _sn, "rep": _rk,
+                                     "marked": (str(_sn), str(_rk)) in _pp})
+            # Sense cap KHP net, els marcats abans que la calibració (que pot ser d'un
+            # altre règim: 303 → recta del règim inicial, ×8 fora)
+            _pts = [x for x in _pts if not x["marked"]] or _pts
+            _st = _mbs(imported_data.get("bp_alignment"), _bc["rows"], _method,
+                       khp_points=_pts, cal_area_per_ppm=_cal_per_ppm)
+            if _st.get("applicable"):
+                result["baseline_step"] = _st
+                _per_sample = {"flag_salt_linia_base": _st["flag"], "salt_area": _st["salt_area"],
+                               "salt_ppm_eq": _st["salt_ppm_eq"], "from_min": _st["from_min"],
+                               "to_min": _st["to_min"], "note": _st["note"]}
+                for _sg in (result.get("samples_grouped") or {}).values():
+                    _sg["baseline_step"] = dict(_per_sample)
+                if _st["flag"]:
+                    result.setdefault("warnings", []).append(_st["note"])
     except Exception as e:
         logger.warning("Comprovacions de línia base no calculades: %s", e)
 
@@ -4037,6 +4071,8 @@ def save_analysis_result(analysis_data, output_path=None):
                 if tc:
                     grouped_entry["timeout_composability"] = tc
 
+            if sample_data.get("baseline_step") is not None:
+                grouped_entry["baseline_step"] = sample_data.get("baseline_step")
             result["samples_grouped"][sample_name] = grouped_entry
 
     # --- Preservar anotacions manuals (P1) ---------------------------------
@@ -4044,6 +4080,10 @@ def save_analysis_result(analysis_data, output_path=None):
     # no era al dict de sortida → es perdia a cada desat. El persistim.
     if analysis_data.get("warnings_structured") is not None:
         result["warnings_structured"] = analysis_data.get("warnings_structured")
+    # Línia base: comprovacions per injecció + salt de la SEQ (viatja als lliuraments)
+    for _k in ("baseline_checks", "baseline_step"):
+        if analysis_data.get(_k) is not None:
+            result[_k] = analysis_data.get(_k)
     # Notes i revisions d'avisos NO són del pipeline: les escriu el wizard
     # directament al JSON (user_notes / warnings_confirmed / warnings_reviews).
     # En reconstruir el dict es perdien a cada re-anàlisi o reparació. Les

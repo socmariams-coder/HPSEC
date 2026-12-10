@@ -1,7 +1,8 @@
 """Comprovacions de línia base DOC per injecció, sobre CÒPIES temporals de les SEQ.
 
 Ús:  python _verificacio/verifica_linia_base.py [SEQ ...]
-Sortida: _verificacio/linia_base.csv (una fila per injecció) + resum per pantalla.
+Sortida: _verificacio/linia_base.csv (una fila per injecció), _verificacio/salt_linia_base.csv
+(una fila per SEQ COLUMN: salt_area, àrea KHP per ppm, salt_ppm_eq, minuts) + resum per pantalla.
 Mai escriu a Dades3: import i anàlisi sobre _SandboxSeq; guarda de mtimes al final.
 """
 import os
@@ -32,7 +33,7 @@ def _q(v):
 
 def main():
     m0 = T._mtimes_dades3()
-    rows = []
+    rows, salts = [], []
     for s in SEQS:
         try:
             with T._SandboxSeq(s) as seq:
@@ -42,7 +43,8 @@ def main():
                 r = {"rows": bc.get("rows", []),
                      "warnings": [w for w in res.get("warnings", []) if w.startswith("Línia base")]
                      + [w for w in imp.get("warnings", []) if w.startswith("Delay DOC no fiable")],
-                     "delay": hi.measure_doc_delay(imp.get("bp_alignment") or {})}
+                     "delay": hi.measure_doc_delay(imp.get("bp_alignment") or {}),
+                     "step": res.get("baseline_step") or {}}
         except Exception as e:  # una SEQ no ha d'aturar les altres
             print("%-16s ERROR %s" % (s, e))
             continue
@@ -64,7 +66,26 @@ def main():
                  len(r["warnings"])))
         for w in r["warnings"]:
             print("      ! " + w)
+        st = r["step"]
+        if st.get("applicable"):
+            salts.append({"seq": s, "salt_source": st.get("source"), "n_ref": st.get("n_ref"),
+                          "ref_injections": "; ".join(st.get("ref_injections") or []),
+                          "ref_area_32_77": st.get("ref_area_32_77"), "ref_ppm_eq": st.get("ref_ppm_eq"),
+                          "salt_area": st.get("salt_area"), "detected": st.get("detected"),
+                          "from_min": st.get("from_min"), "to_min": st.get("to_min"),
+                          "height": st.get("height"), "khp_area_per_ppm": st.get("khp_area_per_ppm"),
+                          "khp_area_per_ppm_source": st.get("khp_area_per_ppm_source"),
+                          "salt_ppm_eq": st.get("salt_ppm_eq"),
+                          "flag_salt_linia_base": st.get("flag")})
+            print("      SALT: %s" % {k: salts[-1][k] for k in ("salt_area", "khp_area_per_ppm", "salt_ppm_eq",
+                                                               "from_min", "to_min", "flag_salt_linia_base")})
     out = write_csv(rows, os.path.join(HERE, "linia_base.csv"))
+    if salts:
+        import csv
+        with open(os.path.join(HERE, "salt_linia_base.csv"), "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(salts[0].keys()))
+            w.writeheader()
+            w.writerows(salts)
     changed = [k for k, v in T._mtimes_dades3().items() if m0.get(k) != v]
     print("\nCSV: %s (%d injeccions)   Dades3 canviats: %s" % (out, len(rows), changed or "cap"))
 

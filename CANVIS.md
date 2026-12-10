@@ -869,3 +869,49 @@ regla, botons «Usar la rèplica seleccionada per al delay» / «Treure la tria�
 
 **Pendent:** decisió sobre l'àrea de les mostres de COLUMN GRAD (pic vs total); etiqueta a
 Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim; pla de continu únic.
+
+---
+
+## 2026-12-10 (7) — Salt de línia base: mesurat als blancs, en ppm equivalents, exportat amb nota
+
+**Tasca (revisió 10/12):** exportar LMW i DOC total amb nota (no buidar). Salt mesurat als
+blancs, en ppm equivalents, llindar configurable; marca i columnes a tots els lliuraments.
+
+**Mesura (`measure_baseline_step`, hpsec_baseline_checks; COLUMN):**
+- Blancs vàlids: no PARADA i àrea 32–77 a ≤ 25 % de la mediana dels blancs de la SEQ
+  (`salt_blank_agree_pct`). 298: MQ inicial (186) fora; MQ1 266,5 i MQ2 259,2 (revisora 267 i
+  259). Sense blancs vàlids: KHP (zona 32–77, fora del pic), dit a la nota.
+- `salt_area` = mitjana de l'àrea 32–77 sobre la base dels vàlids.
+- Minuts X–Y mesurats per SEQ: tram seguit més llarg (≥ 10 min) del perfil mitjà suavitzat
+  per sobre del punt mig p10–p90 de la finestra; salt detectat si p90 − p10 > tol.
+- Àrea del KHP per ppm: pendent dels KHP vàlids (≥ 2 conc.) o mediana/conc. (1 conc.). Fora
+  els KHP sense pic de patró; fora els d'avís previ/posterior si n'hi ha de nets (si no, es
+  fan servir marcats); sense KHP, calibració activa (rf·vol/1000).
+- `flag_salt_linia_base` = salt detectat i `salt_ppm_eq` > 0,1 (`salt_ppm_eq_max`).
+- Nota: «Salt de línia base entre els minuts X i Y (canvi de cabal del mètode): LMW i DOC
+  total inclouen un fons equivalent a Z ppm.»
+
+**Resultat (`_verificacio/salt_linia_base.csv`):**
+| SEQ | blancs vàlids | salt_area | minuts | àrea KHP/ppm | salt_ppm_eq | marca |
+|---|---|---|---|---|---|---|
+| 293_SEQ_CAL | MQ R2, MQ2 R1/R2 | 297,8 | 44–72 | 300,5 (pendent 12 KHP) | 0,99 | sí |
+| 298 | MQ1, MQ2 | 262,9 | 44–74 | 319,1 (KHP2) | 0,82 | sí |
+| 303 | MQ1 R1/R2, MQ2 R2 | 8.895,6 | 43–72 | 5.984 (KHP2 R2, amb avís) | 1,49 | sí |
+| 306_SEQ_CAL | MQ R2, MQ2 R1/R2, MQ3 R2 | 17.047,1 | 43–72 | 3.339,7 (pendent 8 KHP) | 5,10 | sí |
+| 309 | MQ1 R1 | — (sense salt) | — | 1.586 | — | no |
+303: l'únic KHP vàlid (R2) té avís previ/posterior; sense ell quedaria la recta del règim
+inicial (318/ppm → 28 ppm, no creïble). 309: la seva àrea 32–77 (228 = 0,14 ppm) és desplaçament
+de base, sense salt (perfil pla, p90−p10 < tol) → reportat com a `ref_area_32_77`, no com a salt.
+
+**On viatja:** `analysis_result.json` (`baseline_step` de SEQ + per mostra; ara també
+`baseline_checks`), `results_SEC.csv` (salt_area, salt_ppm_eq, flag_salt_linia_base,
+salt_note just després de doc_lmw_pct), `Samples_Index.json` (per aparició), PDF († a A_DOC i
+ppm + nota al peu; nota a la pàgina de fraccions; no al KHP, que mostra el pic sol).
+`Samples_History.json` no l'escriu cap codi; la Suite no genera Excel (FAIR + PDF).
+
+**Fitxers:** hpsec_baseline_checks.py, hpsec_config.py (4 paràmetres `salt_*`),
+hpsec_analyze.py, hpsec_fair.py, hpsec_samples_db.py, hpsec_reports.py,
+_verificacio/verifica_linia_base.py, FLUX_DADES.md, test_robustesa_audit.py
+(`test_salt_linia_base`: 298 i 309 d'anàlisi a JSON, FAIR, índex i PDF).
+
+**Tests:** suite **220/220 OK**, guarda Dades3: 0 fitxers canviats.

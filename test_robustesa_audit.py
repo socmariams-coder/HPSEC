@@ -1330,6 +1330,75 @@ def test_restore_original_delay_308():
         check(f"308: després de restaurar, finestres amb el seu pic {ok}/{n}", n >= 18 and ok == n)
 
 
+def test_salt_linia_base():
+    """Salt de línia base (COLUMN, revisió 10/12): mesurat als blancs vàlids, en ppm
+    equivalents; marca + 3 columnes a l'analysis_result, results_SEC.csv (FAIR),
+    Samples_Index i PDF. 298: 262,9 / 319,1 per ppm = 0,82 ppm (revisora 259/267, 318,
+    0,8), minuts ~44–74. 309 (cabal constant): sense salt → sense marca. Còpies."""
+    print("\n[salt de línia base] (còpies temporals)")
+    import csv as _csv
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    from hpsec_calibrate import calibrate_from_import
+    from hpsec_fair import generate_data_package
+    from hpsec_samples_db import _create_appearance
+    for name in ("298_SEQ", "309_SEQ"):
+        if not os.path.isdir(os.path.join(DADES3, name)):
+            print("    (saltat %s)" % name)
+            continue
+        with _SandboxSeq(name) as seq:
+            imp = hi.import_sequence(seq)
+            res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+            st = res.get("baseline_step") or {}
+            print("    %s: %s" % (name, {k: st.get(k) for k in ("ref_injections", "salt_area", "khp_area_per_ppm",
+                                                              "salt_ppm_eq", "from_min", "to_min", "flag")}))
+            if name == "298_SEQ":
+                check("298: blancs vàlids MQ1 i MQ2 (MQ inicial fora, -28 % de la mediana)",
+                      st.get("ref_injections") == ["MQ1 R1", "MQ2 R1"])
+                check("298: salt_area 263±5, KHP 319±3 per ppm, 0,82±0,03 ppm eq, marca",
+                      abs(st["salt_area"] - 263) < 5 and abs(st["khp_area_per_ppm"] - 319) < 3
+                      and abs(st["salt_ppm_eq"] - 0.82) < 0.03 and st["flag"] is True)
+                check("298: minuts mesurats ~44–74 (inici 40–47, final 70–76)",
+                      40 <= st["from_min"] <= 47 and 70 <= st["to_min"] <= 76)
+                check("298: avís amb minuts i ppm", any(w.startswith("Salt de línia base entre els minuts 44")
+                                                       and "0.82 ppm" in w for w in res.get("warnings", [])))
+            else:
+                check("309: sense salt detectat, sense marca ni salt_area",
+                      st.get("applicable") and not st["detected"] and not st["flag"]
+                      and st["salt_area"] is None)
+            sg = res["samples_grouped"]
+            check("%s: marca a totes les mostres" % name,
+                  all((v.get("baseline_step") or {}).get("flag_salt_linia_base") is st["flag"] for v in sg.values()))
+            # persistència
+            res["seq_path"] = seq
+            pj = ha.save_analysis_result(res, os.path.join(seq, "CHECK", "_t_analysis.json"))
+            dj = json.load(open(pj, encoding="utf-8"))
+            check("%s: baseline_step persistit (SEQ i mostres)" % name,
+                  dj.get("baseline_step", {}).get("flag") is st["flag"]
+                  and all("baseline_step" in v for v in dj["samples_grouped"].values()))
+            # FAIR
+            out = os.path.join(seq, "RESULTATS", "_t_fair")
+            generate_data_package(dj["samples_grouped"], out, mode="COLUMN", seq_name=name,
+                                  seq_date="2026-01-01", seq_path=seq)
+            rows = list(_csv.DictReader(open(os.path.join(out, "results_SEC.csv"), encoding="utf-8")))
+            cols = list(rows[0].keys())
+            i_lmw = cols.index("doc_lmw_pct")
+            check("%s: results_SEC.csv amb salt_area/salt_ppm_eq/flag_salt_linia_base al costat de LMW" % name,
+                  cols[i_lmw + 1:i_lmw + 4] == ["salt_area", "salt_ppm_eq", "flag_salt_linia_base"]
+                  and all(r["flag_salt_linia_base"] == str(st["flag"]) for r in rows))
+            if st["flag"]:
+                check("%s: results_SEC.csv valors i nota" % name,
+                      all(abs(float(r["salt_ppm_eq"]) - st["salt_ppm_eq"]) < 1e-3 and "0.82 ppm" in r["salt_note"]
+                          for r in rows))
+            app = _create_appearance(name, seq, next(iter(dj["samples_grouped"].values())), "COLUMN")
+            check("%s: Samples_Index porta la marca i les àrees" % name,
+                  app["flag_salt_linia_base"] is st["flag"] and app["salt_ppm_eq"] == st["salt_ppm_eq"])
+            if st["flag"]:
+                from hpsec_reports import generate_analysis_report
+                pdf = generate_analysis_report(seq, os.path.join(seq, "RESULTATS", "_t_pdf"), analysis_data=dj)
+                check("%s: PDF generat amb la nota" % name, bool(pdf) and os.path.getsize(pdf) > 10000)
+
+
 def test_linia_base_checks():
     """Comprovacions de línia base DOC (10/12), còpies temporals, valors reals:
     303 (escaló GRAD): KHP2 R2 amb el tram posterior +1.560 sobre el previ → avís (3);
@@ -1579,7 +1648,8 @@ if __name__ == "__main__":
               test_bp_delay_idempotent_308,
               test_restore_original_delay_308,
               test_linia_base_checks,
-              test_delay_khp_validesa_303):
+              test_delay_khp_validesa_303,
+              test_salt_linia_base):
         try:
             t()
         except Exception as e:

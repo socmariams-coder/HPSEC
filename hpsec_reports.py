@@ -2482,6 +2482,12 @@ def _ana_draw_results_pages(pdf, data, page_start=2):
         anomalies = doc_rep.get("anomalies", [])
         status = _ana_status_text(anomalies, sample_valid)
         color = _ana_get_status_color(anomalies)
+        # Salt de línia base: l'àrea total i la ppm el porten a dins (marca †)
+        # (no al KHP: s'hi mostra l'àrea del pic sol; no a les àrees nul·les)
+        salt = bool((sg.get("baseline_step") or {}).get("flag_salt_linia_base")) \
+            and not (is_khp(sample_name) and peak_info.get("area")) and bool(area_direct)
+        if salt:
+            area_label = f"{area_label}†"
 
         return {
             "row": [
@@ -2489,7 +2495,7 @@ def _ana_draw_results_pages(pdf, data, page_start=2):
                 f"R{doc_sel}" if doc_sel != "none" else "Cap",
                 f"R{dad_sel}" if dad_sel != "none" else "Cap",
                 area_label,
-                format_value(ppm_d, ".2f") if sample_valid and ppm_d else "-",
+                (format_value(ppm_d, ".2f") + ("†" if salt else "")) if sample_valid and ppm_d else "-",
                 format_value(snr_d, ".0f"),
                 format_value(area_254, ".1f"),
                 format_value(snr_254, ".0f"),
@@ -2546,6 +2552,10 @@ def _ana_draw_results_pages(pdf, data, page_start=2):
         draw_minimal_table(ax, table_data, col_widths=col_widths,
                            row_colors=row_colors, font_size=7.5)
 
+        _salt_note = (data.get("baseline_step") or {}).get("note")
+        if _salt_note and any("†" in str(c) for e in page_rows for c in e["row"]):
+            fig.text(0.03, 0.052, "† " + _salt_note, fontsize=6.5,
+                     color=COLORS["danger"], style='italic')
         # Nota al peu per KHP area_peak
         if has_khp_star:
             fig.text(0.03, 0.03,
@@ -3290,6 +3300,10 @@ def _ana_draw_doc_areas_page(pdf, data, page_num):
     fig.patch.set_facecolor('white')
     fig.text(0.5, 0.97, "ÀREES DOC PER FRACCIÓ", ha='center', va='top',
              fontsize=14, fontweight='bold', color=COLORS["primary"])
+    _salt_note = (data.get("baseline_step") or {}).get("note")
+    if _salt_note:
+        fig.text(0.5, 0.915, _salt_note, ha='center', va='top', fontsize=8,
+                 color=COLORS["danger"], style='italic')
     fig.text(0.5, 0.94, f"{seq_name} — {len(samples_grouped)} mostres",
              ha='center', va='top', fontsize=9, color=COLORS["text_secondary"])
 

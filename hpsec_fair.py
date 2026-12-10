@@ -205,6 +205,19 @@ def _results_columns(target_wls):
                      f"DOC area of the {FRACTION_LABEL[fr]} fraction"))
         cols.append((f"doc_{fr.lower()}_pct", "number", "%",
                      f"DOC {FRACTION_LABEL[fr]} as percent of total DOC area"))
+    cols += [
+        ("salt_area", "number", "a.u.*min",
+         "Baseline step (salt de linia base) of the sequence: mean DOC area 32-77 min above the "
+         "pre-injection baseline in the valid blanks. It is INCLUDED in doc_area_total, "
+         "doc_lmw_area and conc_ppm_doc (COLUMN only; BioP/HS/BB/SB end before 32 min)"),
+        ("salt_ppm_eq", "number", "mg C/L",
+         "salt_area expressed as equivalent DOC: salt_area / KHP area per ppm of the sequence "
+         "(or of the active calibration if the sequence has no KHP)"),
+        ("flag_salt_linia_base", "boolean", "",
+         "True if a baseline step was detected and salt_ppm_eq exceeds the configured threshold: "
+         "LMW and total DOC include that background"),
+        ("salt_note", "string", "", "Baseline-step note (minutes measured in this sequence)"),
+    ]
     for fr in FRACTIONS:
         cols.append((f"a254_{fr.lower()}_area", "number", "mAU*min",
                      f"UV254 area of the {FRACTION_LABEL[fr]} fraction"))
@@ -281,6 +294,11 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
         if pct is None and total_doc and doc.get(fr) is not None:
             pct = 100.0 * doc.get(fr) / total_doc
         row[f"doc_{fr.lower()}_pct"] = _num(pct, 2)
+    st = sample.get("baseline_step") or {}
+    row["salt_area"] = _num(st.get("salt_area"), 1)
+    row["salt_ppm_eq"] = _num(st.get("salt_ppm_eq"), 3)
+    row["flag_salt_linia_base"] = "" if not st else bool(st.get("flag_salt_linia_base"))
+    row["salt_note"] = st.get("note") or ""
     for fr in FRACTIONS:
         row[f"a254_{fr.lower()}_area"] = _num(a254.get(fr), 3)
     for wl in target_wls:

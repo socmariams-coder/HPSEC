@@ -192,6 +192,11 @@ DEFAULT_CONFIG = {
         "end_rel": 0.05,
         "prepost_abs": 20.0,           # (3) previ vs posterior: avís si > max(abs, rel*base)
         "prepost_rel": 0.03,
+        # Salt de línia base (COLUMN): es mesura als blancs i s'expressa en ppm equivalents
+        "salt_ppm_eq_max": 0.1,        # marca flag_salt_linia_base si el fons > N ppm equivalents
+        "salt_blank_agree_pct": 25.0,  # blanc vàlid = àrea 32-77 a <= X % de la mediana dels blancs
+        "salt_min_run_min": 10.0,      # el salt ha de ser un tram seguit d'almenys N min
+        "salt_smooth_min": 2.0,        # mediana mòbil del perfil mitjà (min)
     },
 
     # --- INJECCIONS CONTROL ---

@@ -26,6 +26,17 @@ Comprovacions (avís; llindars a config 'baseline_checks'):
       blank_ref_ppm_fallback ppm). Sense referència: no s'avisa (es reporta el tram).
   (2) totes: |final − base| > max(end_abs, end_rel·base)
   (3) COLUMN: |posterior − base| > max(prepost_abs, prepost_rel·base)
+
+Salt de línia base (measure_baseline_step, COLUMN; afecta LMW i DOC total, no BioP/HS/BB/SB):
+  blancs vàlids = blancs (no PARADA) amb àrea 32–77 a ≤ salt_blank_agree_pct % de la mediana
+  dels blancs de la SEQ; sense blancs vàlids, els KHP (zona 32–77, fora del pic).
+  salt_area   = mitjana de l'àrea 32–77 sobre la base dels vàlids (None si no hi ha salt;
+                l'àrea es reporta igualment com a ref_area_32_77 / ref_ppm_eq)
+  minuts X–Y  = tram seguit més llarg (≥ salt_min_run_min) del perfil mitjà suavitzat per sobre
+                del punt mig entre el p10 i el p90 de la finestra; salt detectat si p90 − p10 > tol
+  salt_ppm_eq = salt_area / àrea del KHP per ppm (SEQ: pendent dels KHP vàlids; sense KHP:
+                calibració rf·vol/1000)
+  flag_salt_linia_base = salt detectat i salt_ppm_eq > salt_ppm_eq_max
 """
 import csv
 import os
@@ -39,6 +50,9 @@ _DEFAULTS = {
     "area_win_from_min": 32.0, "area_win_to_min": 77.0, "blank_area_max_pct": 25.0,
     "blank_ref_ppm_fallback": 1.0, "blank_max_run_min": 5.0,
     "end_abs": 20.0, "end_rel": 0.05, "prepost_abs": 20.0, "prepost_rel": 0.03,
+    # Salt de línia base (COLUMN): mesurat als blancs; marca en ppm equivalents
+    "salt_ppm_eq_max": 0.1, "salt_blank_agree_pct": 25.0, "salt_min_run_min": 10.0,
+    "salt_smooth_min": 2.0,
 }
 
 CSV_FIELDS = ["seq", "mode", "line", "name", "replica", "is_blank", "is_parada", "t_inj_min", "duration_min",
@@ -194,3 +208,114 @@ def write_csv(rows, path):
         for r in rows:
             w.writerow({k: r.get(k) for k in CSV_FIELDS})
     return path
+
+
+def _runs(t, mask):
+    """Trams seguits [(t_ini, t_fi)] on mask és True."""
+    out, start = [], None
+    for i in range(len(t)):
+        if mask[i] and start is None:
+            start = t[i]
+        if (not mask[i] or i == len(t) - 1) and start is not None:
+            out.append((start, t[i] if mask[i] else t[i - 1]))
+            start = None
+    return out
+
+
+def khp_area_per_ppm(points, cal_area_per_ppm=None):
+    """points: [{'conc', 'area'}] de KHP vàlids. ≥ 2 concentracions → pendent (mínims
+    quadrats); 1 → mediana(àrea)/conc; cap → calibració. Retorna (valor, font)."""
+    pts = [(float(x["conc"]), float(x["area"])) for x in points or []
+           if x.get("conc") and x.get("area") and x["area"] > 0]
+    concs = sorted({c for c, _ in pts})
+    if len(concs) >= 2:
+        sl = float(np.polyfit([c for c, _ in pts], [a for _, a in pts], 1)[0])
+        if sl > 0:
+            return sl, "pendent de %d KHP (%s ppm)" % (len(pts), "/".join("%g" % c for c in concs))
+    if len(concs) == 1:
+        c = concs[0]
+        return (float(np.median([a for cc, a in pts if cc == c])) / c,
+                "KHP %g ppm (mediana de %d)" % (c, len(pts)))
+    if cal_area_per_ppm:
+        return float(cal_area_per_ppm), "calibració activa"
+    return None, "sense referència"
+
+
+def measure_baseline_step(alignment, rows, method="COLUMN", params=None, khp_points=None,
+                          cal_area_per_ppm=None):
+    """Salt de línia base de la SEQ (COLUMN) mesurat als blancs. Veure capçalera."""
+    p = get_params(params)
+    out = {"applicable": False, "detected": False, "flag": False, "salt_area": None,
+           "ref_area_32_77": None, "ref_ppm_eq": None,
+           "salt_ppm_eq": None, "from_min": None, "to_min": None, "height": None,
+           "source": None, "n_ref": 0, "ref_injections": [], "khp_area_per_ppm": None,
+           "khp_area_per_ppm_source": None, "note": None, "params": {
+               k: p[k] for k in ("salt_ppm_eq_max", "salt_blank_agree_pct", "salt_min_run_min",
+                                 "area_win_from_min", "area_win_to_min")}}
+    if str(method).upper() == "BP" or not rows:
+        return out
+    out["applicable"] = True
+
+    def _agree(cands):
+        if not cands:
+            return []
+        med = float(np.median([r["area_32_77"] for r in cands]))
+        lim = p["salt_blank_agree_pct"] / 100.0 * abs(med)
+        return [r for r in cands if abs(r["area_32_77"] - med) <= lim]
+    usable = [r for r in rows if not r.get("is_parada") and r.get("area_32_77") is not None]
+    ref = _agree([r for r in usable if r.get("is_blank")])
+    out["source"] = "blancs"
+    if not ref:
+        ref = _agree([r for r in usable if str(r.get("name", "")).upper().startswith("KHP")])
+        out["source"] = "KHP (zona 32–77, fora del pic)"
+    if not ref:
+        out["source"] = None
+        return out
+    out["n_ref"] = len(ref)
+    out["ref_injections"] = ["%s R%s" % (r["name"], r["replica"]) for r in ref]
+    # Àrea 32–77 dels de referència (diagnòstic); és «salt» només si hi ha salt detectat
+    out["ref_area_32_77"] = round(float(np.mean([r["area_32_77"] for r in ref])), 1)
+    # Perfil mitjà (y − base) dels de referència, per situar el salt
+    tc = (alignment or {}).get("toc_continuous") or {}
+    t_toc = np.asarray(tc.get("t", []), float)
+    y_toc = np.asarray(tc.get("y", []), float)
+    dur = min(r["duration_min"] for r in ref)
+    grid = np.arange(0.0, dur, 0.05)
+    profs = []
+    for r in ref:
+        tr = t_toc - r["delay_min"] - r["t_inj_min"]
+        m = (tr >= -1) & (tr <= dur + 1)
+        if m.sum() > 10:
+            profs.append(np.interp(grid, tr[m], y_toc[m] - r["base"]))
+    if profs:
+        z = np.mean(profs, axis=0)
+        k = max(1, int(round(p["salt_smooth_min"] / 0.05)))
+        zs = np.array([np.median(z[max(0, i - k // 2):i + k // 2 + 1]) for i in range(len(z))])
+        w = (grid >= p["area_win_from_min"]) & (grid < min(p["area_win_to_min"], dur - p["end_window_min"]))
+        lo, hi = float(np.percentile(zs[w], 10)), float(np.percentile(zs[w], 90))
+        tol = float(np.median([r["tol"] for r in ref]))
+        runs = [(a, b) for a, b in _runs(grid[w], zs[w] > (lo + hi) / 2.0)
+                if b - a >= p["salt_min_run_min"]]
+        if hi - lo > tol and runs:
+            a, b = max(runs, key=lambda ab: ab[1] - ab[0])
+            out.update(detected=True, from_min=round(float(a), 1), to_min=round(float(b), 1),
+                       height=round(hi - lo, 2))
+    v, src = khp_area_per_ppm(khp_points, cal_area_per_ppm)
+    if v and khp_points and any(x.get("marked") for x in khp_points):
+        src += " — KHP amb avís de línia base (no n'hi ha cap de net)"
+    out["khp_area_per_ppm"] = None if v is None else round(v, 1)
+    out["khp_area_per_ppm_source"] = src
+    if v:
+        out["ref_ppm_eq"] = round(out["ref_area_32_77"] / v, 3)
+    if out["detected"]:
+        out["salt_area"] = out["ref_area_32_77"]
+        out["salt_ppm_eq"] = out.get("ref_ppm_eq")
+    out["flag"] = bool(out["detected"] and out["salt_ppm_eq"] is not None
+                       and out["salt_ppm_eq"] > p["salt_ppm_eq_max"])
+    if out["flag"]:
+        out["note"] = ("Salt de línia base entre els minuts %.0f i %.0f (canvi de cabal del mètode): "
+                       "LMW i DOC total inclouen un fons equivalent a %.2f ppm."
+                       % (out["from_min"], out["to_min"], out["salt_ppm_eq"]))
+        if out["source"] != "blancs":
+            out["note"] += " Mesurat als KHP (sense blancs vàlids)."
+    return out

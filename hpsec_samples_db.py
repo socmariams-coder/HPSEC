@@ -309,6 +309,10 @@ def _create_appearance(
         "has_bp_paired": bp_paired,
         "bp_seq_name": bp_seq,
         "warnings": sample_data.get("warnings", []),
+        # Salt de línia base (COLUMN): inclòs a LMW i DOC total; la marca viatja amb el valor
+        "salt_area": (sample_data.get("baseline_step") or {}).get("salt_area"),
+        "salt_ppm_eq": (sample_data.get("baseline_step") or {}).get("salt_ppm_eq"),
+        "flag_salt_linia_base": bool((sample_data.get("baseline_step") or {}).get("flag_salt_linia_base")),
     }
 
 
