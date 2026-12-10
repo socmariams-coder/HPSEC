@@ -119,5 +119,8 @@ class ProvenanceTable(QWidget):
         if n_orf:
             noms = ", ".join(f for v in orphans.values() for f in (v or []))
             parts.append(f"orfes (no assignats a cap mostra): {noms}")
+        parada = [f for v in (man.get("parada_files") or {}).values() for f in (v or [])]
+        if parada:
+            parts.append(f"de la PARADA (no s'importen): {', '.join(parada)}")
         self.summary_label.setText(" · ".join(parts))
         return len(rows)

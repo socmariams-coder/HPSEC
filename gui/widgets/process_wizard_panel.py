@@ -2133,6 +2133,12 @@ class ProcessWizardPanel(QWidget):
     _INFORMATIONAL_PREFIXES = (
         'fitxers uib orfes',
         'suggerits',
+        'fitxers de la parada',
+    )
+    # Fragments de warnings informatius (fets registrats, no cal decisió)
+    _INFORMATIONAL_SUBSTRINGS = (
+        'mètode parada',
+        '4-toc_calc recalculat',
     )
 
     def _check_has_warnings(self, data: dict, warning_fields: list) -> bool:
@@ -2150,7 +2156,8 @@ class ProcessWizardPanel(QWidget):
                         elif isinstance(w, str):
                             wl = w.strip().lower()
                             if wl not in self._TRIVIAL_WARNINGS and \
-                               not any(wl.startswith(p) for p in self._INFORMATIONAL_PREFIXES):
+                               not any(wl.startswith(p) for p in self._INFORMATIONAL_PREFIXES) and \
+                               not any(p in wl for p in self._INFORMATIONAL_SUBSTRINGS):
                                 return True
                 # Si és un dict (com orphan_files), comprovar si té contingut
                 elif isinstance(value, dict):

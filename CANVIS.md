@@ -554,3 +554,53 @@ injecció + hora real.
   (a la 309 COLUMN coincideix). El dibuix de la UIB no ha canviat; cal mirar si és
   l'origen de temps dels CSV UIB en BP.
 - La Suite oberta té el codi vell: cal reiniciar-la.
+
+---
+
+## 2026-12-10 — 309: delay erroni restaurat; COLUMN sense «Corregir delay»; PARADA; tests fora de Dades3
+
+**Incident (09:13):** en COLUMN, el diagnòstic de delay de Verificar oferia «Corregir delay»
+amb `delay − shift_direct`. `shift_direct` es mesura a l'eix de la finestra DOC (comença
+~1,45 min abans de la injecció): a la 309 donava −2,27 en lloc de −0,82. La usuària va
+acceptar la proposta → `Net delay (Suite) = 45,906` al 0-INFO i 4-TOC_CALC regenerat →
+pic DOC del KHP a 20,48 (1,45 min ABANS del 254). El llindar implausible (3 min) no saltava.
+
+**Dades restaurades:**
+- `309_SEQ_MasterFile.xlsx` ← `…_backup_20261210_091332.xlsx` (estat just abans del clic);
+  l'erroni guardat com `309_SEQ_MasterFile_ERRONI2.xlsx`. Delay vigent 43,637 (hores).
+  Referència 309: pic DOC 22,75 / 254 21,93 / 1149 punts / delay 43,637 → OK; ERRONI2 falla
+  (DOC 20,48, delay 45,906). 309 reimportada (manifest nou).
+- `REGISTRY/QC_History.json`: tretes 4 entrades 309 escrites per les MEVES proves
+  (09/12 20:33, 20:34; 10/12 08:52 ×2). Còpia: `QC_History.json.bak_20261210_proves_claude`.
+  L'entrada de les 09:12:40 (GUI de la usuària, abans del clic) es conserva.
+- També escrit per les meves proves del 09–10/12 (no restaurat, recalculat igual):
+  `292_SEQ_CAL_BP/CHECK/data/calibration_result.json` i `khp_measured_delay.json` (08:54),
+  `KHP_History.json` (mateixes entrades 292/309 reescrites, sense duplicats),
+  `Samples_Index.json`. `Calibration_Reference.json` no s'ha tocat.
+
+**Fitxers modificats:**
+- `gui/widgets/calibrate_panel/panel.py` — `_update_delay_diagnostic`: en COLUMN mai botó
+  d'escriure delay; mostra delay del MasterFile, mesurat pel KHP en rellotge (continu) i
+  diferència. El BLOCKER implausible es manté. BP sense canvis.
+- `hpsec_import.py` — `split_parada_files`: els fitxers d'una línia PARADA ({NOM}_{N}, N =
+  ordre d'aparició incloent la PARADA) surten dels orfes (i del matching de suggeriments)
+  a `parada_files` (resultat + manifest) + avís informatiu. `parse_injections_from_masterfile`
+  deixa `master_data["parada_lines"]`.
+- `gui/widgets/process_wizard_panel.py` — avisos informatius (no demanen nota): «mètode
+  PARADA», «4-TOC_CALC recalculat», «Fitxers de la PARADA». Abans la 309 (0 mostres amb
+  avisos) obligava a escriure una nota en avançar.
+- `gui/widgets/provenance_table.py` — resum mostra els fitxers de la PARADA a part.
+- `test_robustesa_audit.py` — `_SandboxSeq` (còpia temporal SEQ + REGISTRY, registre de la
+  config redirigit en memòria); 303, 291 i vistes d'alineació hi passen; **guarda global**:
+  la suite falla si canvia l'mtime de qualsevol fitxer de Dades3 (abans: 291 i 303 MasterFile
+  + Samples_Index reescrits a cada execució). Tests de l'orfe MQ1_2 → fitxer de la PARADA.
+
+**Tests:** suite completa → **173/173 OK**, guarda Dades3: 0 fitxers canviats.
+
+**Pendent:**
+- Alineació UIB/DOC per mesura amb el KHP (regla de la revisió del 10/12: mesurar, no
+  suposar; origen del CSV només per avisar; un ajust una vegada; sense KHP → «alineació no
+  mesurada»). 292: UIB 3,6 min tard al continu.
+- Marcar rèpliques amb delay > 0,3 min de la mediana (292 KHP5 R2 3,42; KHP05 R1 −0,64 a
+  khp_measured_delay.json). BLOCKER KHP fora ±25 %. Calibració per règim.
+- Decisió de la usuària: 309 delay per hores (43,64, DOC +0,82 del 254) o mesurat (44,46).

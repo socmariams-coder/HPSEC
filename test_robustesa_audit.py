@@ -170,7 +170,8 @@ def test_303_analyze_ok():
     print("\n[303] analyze_sequence OK (dades reals)")
     from hpsec_import import import_sequence
     from hpsec_analyze import analyze_sequence
-    res = analyze_sequence(import_sequence(seq), None, do_quantify=False)
+    with _SandboxSeq("303_SEQ") as tseq:   # import/anàlisi escriuen: mai a Dades3
+        res = analyze_sequence(import_sequence(tseq), None, do_quantify=False)
     check("analyze success", (res or {}).get("success") is True)
     check("sense errors a la llista", not (res or {}).get("errors"))
 
@@ -464,7 +465,8 @@ def test_291_doc_direct_recovered():
         return
     print("\n[291] DOC Direct recuperat (dades reals)")
     from hpsec_import import import_sequence
-    imp = import_sequence(seq)
+    with _SandboxSeq("291_SEQ") as tseq:   # import reescriu el 4-TOC_CALC: còpia
+        imp = import_sequence(tseq)
     ws = " ".join(str(w) for w in (imp.get("warnings") or []))
     check("import OK", imp.get("success") is True)
     check("cap avís 'DOC Direct no disponible'", "DOC Direct no disponible" not in ws)
@@ -853,7 +855,10 @@ def test_emparellador_unic_309():
     print("   ", {k: v for k, v in sorted(on.items())})
     check("MQ_1.CSV només a MQ rèplica 1", on.get("MQ_1.CSV") == [("MQ", "1")])
     check("MQ1_2_UIB1B.CSV a cap mostra", "MQ1_2_UIB1B.CSV" not in on)
-    check("MQ1_2_UIB1B.CSV com a orfe", "MQ1_2_UIB1B.CSV" in (m.get("orphan_files") or {}).get("uib", []))
+    # És el fitxer de la PARADA (línia 6): no és orfe, va a parada_files (10/12)
+    check("MQ1_2_UIB1B.CSV com a fitxer de la PARADA (no orfe)",
+          "MQ1_2_UIB1B.CSV" in (m.get("parada_files") or {}).get("uib", [])
+          and "MQ1_2_UIB1B.CSV" not in (m.get("orphan_files") or {}).get("uib", []))
     check("cap fitxer a dues mostres", all(len(v) == 1 for v in on.values()))
     check("DAD1A assignat (MQ rèp. 2)", on.get("MQ_2_DAD1A.CSV") == [("MQ", "2")])
 
@@ -1027,7 +1032,7 @@ def test_procedencia_results_i_taula_309():
         check(f"{cls.__name__}: taula amb les 5 rèpliques", n == 5)
         check(f"{cls.__name__}: MQ R1 -> MQ_1_UIB1B / Export3d MQ_1",
               fila.get("MQ_1", [])[4:6] == ["CSV/MQ_1_UIB1B.CSV", "Export3d/MQ_1.CSV"])
-        check(f"{cls.__name__}: orfe MQ1_2_UIB1B visible",
+        check(f"{cls.__name__}: MQ1_2_UIB1B visible (fitxer de la PARADA)",
               "MQ1_2_UIB1B.CSV" in p.provenance_table.summary_label.text())
 
 
@@ -1067,18 +1072,72 @@ def test_parada_no_es_mostra():
 
 
 # ---------------------------------------------------------------------------
+DADES3 = r'C:\Users\maria\Proyectos\Dades3'
+
+
+def _mtimes_dades3():
+    """{ruta: mtime} de tots els fitxers de Dades3 (guarda: cap test hi escriu)."""
+    out = {}
+    for root, _dirs, files in os.walk(DADES3):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                out[p] = os.path.getmtime(p)
+            except OSError:
+                pass
+    return out
+
+
+class _SandboxSeq:
+    """Còpia temporal d'una SEQ + REGISTRY, amb el registre de la config apuntant
+    a la còpia mentre dura el bloc. Per a tests que criden funcions que escriuen
+    (calibrate_from_import, import_sequence...): mai sobre Dades3.
+    Ús: with _SandboxSeq('309_SEQ') as seq: ..."""
+
+    _SKIP = ('_backup_', 'ERRONI', '.bak', '.pdf')
+
+    def __init__(self, seq_name):
+        self.src = os.path.join(DADES3, seq_name)
+        self.name = seq_name
+
+    def __enter__(self):
+        import shutil
+        from hpsec_config import get_config
+        self.tmp = tempfile.mkdtemp(prefix="hpsec_test_")
+        ign = lambda d, names: [n for n in names if any(s in n for s in self._SKIP)]  # noqa: E731
+        seq = os.path.join(self.tmp, self.name)
+        shutil.copytree(self.src, seq, ignore=ign)
+        reg = os.path.join(self.tmp, "REGISTRY")
+        shutil.copytree(os.path.join(DADES3, "REGISTRY"), reg, ignore=ign)
+        self.cfg = get_config()
+        self.old_reg = self.cfg.get("paths", "registry_folder")
+        self.cfg.set("paths", "registry_folder", reg)   # en memòria, no es desa
+        return seq
+
+    def __exit__(self, *exc):
+        import shutil
+        self.cfg.set("paths", "registry_folder", self.old_reg)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        return False
+
+
 def test_vistes_alineacio_verificar_309():
     """Verificar, vistes del continu (309 real, GUI offscreen): procedència per
     injecció al bp_alignment (línia, mostra, files DOC, UIB, PARADA marcada),
     origen del delay, taula KHP (pic 254 = pic DOC amb el delay aplicat, +0,82
     amb el delay per hores), límits d'integració KHP al voltant del pic i les
-    vistes dibuixen sense error. Només lectura."""
-    import hpsec_import as hi
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
-    if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
+    vistes dibuixen sense error. Sobre una CÒPIA temporal (la calibració escriu
+    resultats i històrics: mai a Dades3)."""
+    if not os.path.isfile(os.path.join(DADES3, "309_SEQ", "CHECK", "data", "import_manifest.json")):
         print("\n[vistes alineació 309] (saltat)")
         return
-    print("\n[vistes alineació 309] continu / KHP / injecció + taula KHP")
+    print("\n[vistes alineació 309] continu / KHP / injecció + taula KHP (còpia temporal)")
+    with _SandboxSeq("309_SEQ") as seq:
+        _vistes_alineacio_309(seq)
+
+
+def _vistes_alineacio_309(seq):
+    import hpsec_import as hi
     from hpsec_calibrate import calibrate_from_import
     imp = hi.import_from_manifest(seq, load_data=False)
     imp["data_deferred"] = True
@@ -1134,6 +1193,7 @@ def test_vistes_alineacio_verificar_309():
 
 
 if __name__ == "__main__":
+    _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
     for t in (test_atomic_write_and_cache_poisoning,
               test_load_manifest_corrupt,
               test_volume_assumed_anomaly,
@@ -1173,6 +1233,16 @@ if __name__ == "__main__":
             _FAIL.append(t.__name__ + " (excepció)")
             print(" FALLA (excepció):", e)
             traceback.print_exc()
+
+    # Guarda: cap test pot escriure a Dades3 (dades reals). Fitxers nous,
+    # modificats o esborrats = FALLA, amb la llista.
+    if _mt0:
+        print("\n[guarda Dades3] cap test escriu a les dades reals")
+        _mt1 = _mtimes_dades3()
+        _canv = sorted(p for p in set(_mt0) | set(_mt1) if _mt0.get(p) != _mt1.get(p))
+        for p in _canv[:30]:
+            print("    canviat:", os.path.relpath(p, DADES3))
+        check(f"Dades3 intacte ({len(_canv)} fitxers canviats)", not _canv)
 
     print("\n" + "=" * 50)
     print(f"PASSATS: {len(_PASS)}   FALLATS: {len(_FAIL)}")

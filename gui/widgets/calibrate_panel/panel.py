@@ -2980,10 +2980,30 @@ class CalibratePanel(QWidget):
                         "a corregir. Revisa les finestres TOC i el 0-INFO.")
                 show_btn = False
             else:
-                color, bg, icon = "#E67E22", "#FEF9E7", "⚠"
-                text = (f"{icon} Shift KHP gran per COLUMN ({shift_sec:.1f}s). "
-                        "Normalment no afecta l'analisi pero pot indicar un problema.")
-                show_btn = shift_abs > 2.0
+                # En COLUMN NO s'ofereix escriure cap delay. shift_direct es mesura a
+                # l'eix de la finestra DOC (comença ~1,45 min abans de la injecció), no
+                # des de la injecció: a la 309 donava −2,27 quan el desfàs real és
+                # −0,82, i el botó va escriure 45,906 (DOC 1,45 min ABANS del 254).
+                # Es mostra el delay mesurat pel KHP en temps de rellotge (continu,
+                # mateixa font que la taula KHP); la decisió de corregir és manual.
+                meas = [p.get('delay_real') for p in
+                        ((imported_data.get('bp_alignment') or {}).get('per_injection') or [])
+                        if 'khp' in str(p.get('name', '')).lower()
+                        and p.get('delay_real') is not None]
+                color, bg, icon = "#E67E22", "#FEF9E7", "ⓘ"
+                if meas:
+                    med = float(np.median(meas))
+                    self.delay_shift_label.setText(
+                        f"KHP mesura {med:.2f} min (mediana de {len(meas)}, rellotge)")
+                    text = (f"{icon} Delay del MasterFile {current_delay:.2f} min; mesurat "
+                            f"pel KHP (pic 254 → pic DOC) {med:.2f} min; diferència "
+                            f"{med - current_delay:+.2f} min. En columna no es corregeix "
+                            "automàticament: mira la taula KHP de l'alineació.")
+                else:
+                    text = (f"{icon} Shift DOC↔254 del KHP {shift_min:+.2f} min a l'eix de la "
+                            "finestra (inclou el marge previ a la injecció). Sense pics KHP "
+                            "mesurats al continu per comparar.")
+                show_btn = False
 
         self.delay_quality_frame.setStyleSheet(
             f"QFrame {{ background-color: {bg}; border: 1px solid {color}; "

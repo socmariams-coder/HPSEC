@@ -1993,6 +1993,8 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
     total_rows_with_line = 0
     skipped_rows = []
     parada_rows = []      # Línies amb mètode *PARADA* (aturada, no mostra)
+    parada_lines = []     # [{line, name, occurrence}] per reconèixer els seus fitxers
+    name_appear = {}      # ordre d'aparició del nom (inclou PARADA) = N del fitxer Agilent
     incomplete_rows = []  # Files amb cel·les crítiques buides
 
     # Processar cada fila
@@ -2051,8 +2053,12 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
 
         # Mètode *PARADA* = injecció d'aturada de l'equip (no és una mostra):
         # no s'importa. Es registra per traçabilitat.
+        _nk = _cont_norm(sample_name)
+        name_appear[_nk] = name_appear.get(_nk, 0) + 1
         if method_col is not None and "parada" in str(row.get(method_col, "")).lower():
             parada_rows.append(line_num)
+            parada_lines.append({"line": line_num, "name": sample_name,
+                                 "occurrence": name_appear[_nk]})
             continue
 
         sample_lower = sample_name.lower()
@@ -2281,6 +2287,9 @@ def parse_injections_from_masterfile(master_data, config=None, is_bp=False, seq_
 
     # Afegir errors de validació MasterFile al principi dels warnings
     # Retornar també el total de línies del MasterFile per validació posterior
+    # Les línies PARADA no són mostra, però Agilent en desa fitxers ({NOM}_{N}_*.CSV):
+    # la importació els separa dels orfes (veure parada_files a import_sequence).
+    master_data["parada_lines"] = parada_lines
     return injections, warnings, total_rows_with_line
 
 
@@ -3505,6 +3514,23 @@ def _generate_import_warnings(result: dict) -> list:
 # (no la columna Inj#: a la 309 la PARADA 'MQ1' té Inj#=1 però és MQ1_2).
 _CONT_FILE_RE = re.compile(r'^(?P<name>.+)_(?P<rep>\d+)(?:_(?P<sig>[A-Za-z]{2,}\w*))?\.csv$',
                            re.IGNORECASE)
+
+
+def split_parada_files(paths, parada_lines):
+    """Separa dels camins els fitxers que pertanyen a una línia PARADA
+    ({NOM}_{N}[_SENYAL].CSV amb N = ordre d'aparició del nom, mateixa regla que el
+    continu). Retorna (resta, de_parada)."""
+    keys = {(_cont_norm(p["name"]), int(p["occurrence"])) for p in (parada_lines or [])}
+    if not keys:
+        return list(paths or []), []
+    rest, par = [], []
+    for f in paths or []:
+        m = _CONT_FILE_RE.match(os.path.basename(f))
+        if m and (_cont_norm(m.group('name')), int(m.group('rep'))) in keys:
+            par.append(f)
+        else:
+            rest.append(f)
+    return rest, par
 
 
 def _cont_norm(name):
@@ -4749,6 +4775,19 @@ def import_sequence(seq_path, config=None, progress_callback=None):
         orphan_uib = [f for f in uib_files if f not in used_files["uib"]]
         orphan_dad = [f for f in dad_files if f not in used_files["dad"]]
 
+        # Fitxers de línies PARADA (aturada, no mostra): no són orfes ni s'han de
+        # suggerir a cap mostra. Es registren a part (informatiu).
+        orphan_uib, par_uib = split_parada_files(
+            orphan_uib, result["master_data"].get("parada_lines"))
+        orphan_dad, par_dad = split_parada_files(
+            orphan_dad, result["master_data"].get("parada_lines"))
+        result["parada_files"] = {"uib": [os.path.basename(f) for f in par_uib],
+                                  "dad": [os.path.basename(f) for f in par_dad]}
+        if par_uib or par_dad:
+            result["warnings"].append(
+                "Fitxers de la PARADA (no s'importen): "
+                + ", ".join(os.path.basename(f) for f in par_uib + par_dad))
+
 
         # 7. Matching intel·ligent: suggerir assignacions per orfes
         report_progress(92, "Calculant suggeriments de matching...")
@@ -5483,6 +5522,9 @@ def generate_import_manifest(imported_data, include_injection_details=True):
             "uib": [os.path.basename(f) for f in imported_data.get("orphan_files", {}).get("uib", [])],
             "dad": [os.path.basename(f) for f in imported_data.get("orphan_files", {}).get("dad", [])],
         },
+
+        # Fitxers de línies PARADA (no són mostra ni orfes; traçabilitat)
+        "parada_files": imported_data.get("parada_files", {"uib": [], "dad": []}),
 
         # Suggeriments de matching (orfes → mostres)
         "orphan_suggestions": imported_data.get("orphan_suggestions", {"dad": {}, "uib": {}}),
