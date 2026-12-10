@@ -1332,7 +1332,8 @@ def test_restore_original_delay_308():
 
 def test_linia_base_checks():
     """Comprovacions de línia base DOC (10/12), còpies temporals, valors reals:
-    303 (escaló GRAD): KHP2 R2 amb el tram posterior +1.560 sobre el previ → avís (3).
+    303 (escaló GRAD): KHP2 R2 amb el tram posterior +1.560 sobre el previ → avís (3);
+    KHP en desacord → delay no mesurat + BLOCKER. 298 (règim antic): blancs per àrea.
     309 (cabal constant): cap avís als KHP; tram previ [-2,0) sense cua (< 2 ppb).
     308 (BP): MQ1 R1 (blanc després de KHP) pendent del tram previ ≈ −10 ppb/min;
     les mostres LQ sense avisos; arrissat dels blancs reportat."""
@@ -1356,13 +1357,35 @@ def test_linia_base_checks():
               k is not None and 1400 < k["post_minus_base"] < 1700 and k["warn_prepost"])
         check("303: l'escaló es veu als blancs (tram lluny > 20 min a MQ1 R1/R2)",
               all((row(r["rows"], "MQ1", rp) or {}).get("longest_far_run_min", 0) > 20 for rp in (1, 2)))
+        # KHP2 R1 sense pic de patró (−8,92) i R2 (−6,52) no coincideixen: no es
+        # promitgen (abans −7,72 «mesurat»); s'aparten de les hores (−7,36) → BLOCKER
+        dl = hi.measure_doc_delay(imp["bp_alignment"])
+        print(f"    303 delay: {dl['source']}; rèpliques {dl.get('replicas')}")
+        check("303: KHP en desacord → delay no mesurat (= hores −7,363) i BLOCKER",
+              not dl["measured"] and abs(dl["delay_min"] + 7.363) < 1e-3 and dl["blocker"]
+              and any(a.get("code") == "IMP_KHP_DELAY_DISAGREE" and a.get("severity") == "blocker"
+                      for a in imp.get("warnings_structured", [])))
+    with _SandboxSeq("298_SEQ") as seq:
+        # Règim antic (base 32 ppb): escaló de 6–8 ppb que integra ~260 (32–77 min) ≈
+        # 1 ppm de KHP. Sense el sòl de 10 ppb, els 3 blancs avisen per àrea.
+        imp = hi.import_sequence(seq)
+        res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+        rows = (res.get("baseline_checks") or {}).get("rows", [])
+        bl = [x for x in rows if x["is_blank"]]
+        a3277 = sorted(x["area_32_77"] for x in rows if x["area_32_77"] is not None)
+        print(f"    298 ref {bl and bl[0]['khp_ref_area']}; blancs %KHP {[x['blank_area_pct_khp'] for x in bl]}; "
+              f"àrea 32–77 mediana {a3277[len(a3277)//2] if a3277 else None}")
+        check("298: àrea 32–77 min mediana 200–420 i referència KHP2 ≈ 640",
+              a3277 and 200 < a3277[len(a3277) // 2] < 420 and bl and 550 < bl[0]["khp_ref_area"] < 730)
+        check("298: els 3 blancs avisen per àrea (> 25 % del KHP de menor conc.)",
+              len(bl) == 3 and all(x["warn_blank_area"] for x in bl))
     with _SandboxSeq("309_SEQ") as seq:
         imp = hi.import_sequence(seq)
         r = baseline_checks(imp["bp_alignment"], imp["method"], "309_SEQ")
         khp = [x for x in r["rows"] if x["name"].upper().startswith("KHP")]
         print("    309 KHP:", [(x["replica"], x["tail_minus_base"], x["end_minus_base"], x["post_minus_base"]) for x in khp])
         check("309: KHP sense cap avís i sense cua al tram previ (< 2 ppb)",
-              len(khp) == 2 and not any(x["warn_blank_run"] or x["warn_end"] or x["warn_prepost"] for x in khp)
+              len(khp) == 2 and not any(x["warn_blank_area"] or x["warn_end"] or x["warn_prepost"] for x in khp)
               and all(abs(x["tail_minus_base"]) < 2 for x in khp))
         res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
         check("309: l'anàlisi porta baseline_checks i els seus avisos",
@@ -1378,7 +1401,7 @@ def test_linia_base_checks():
         check("308: MQ1 R1 (blanc després de KHP) pendent del tram previ −10±3 ppb/min",
               m is not None and -13 < m["pre_slope_per_min"] < -7)
         check("308: cap avís a les mostres LQ (16)",
-              len(lq) == 16 and not any(x["warn_end"] or x["warn_blank_run"] for x in lq))
+              len(lq) == 16 and not any(x["warn_end"] or x["warn_blank_area"] for x in lq))
         check("308: tram previ acaba a 0 i el BP no té tram posterior",
               r["params"]["pre_to_min"] == 0.0 and all(x["post_minus_base"] is None for x in r["rows"]))
 

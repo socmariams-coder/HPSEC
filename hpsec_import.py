@@ -3519,6 +3519,7 @@ _CONT_FILE_RE = re.compile(r'^(?P<name>.+)_(?P<rep>\d+)(?:_(?P<sig>[A-Za-z]{2,}\
 UIB_FLUSH_EXPECTED_MIN = 3.637   # retard intern dels CSV UIB exportats en cru (t0 ≈ 0)
 ALIGN_OUTLIER_MIN = 0.3          # rèplica KHP que s'aparta de la mediana → marcada
 UIB_EXPECTED_TOL_MIN = 0.5       # mesura UIB vs esperat per origen del CSV → avís
+DELAY_HOURS_TOL_MIN = 0.5        # KHP sense acord i rèplica a > 0,5 min de les hores → BLOCKER
 
 
 def _is_khp_name(name):
@@ -3564,27 +3565,51 @@ def measure_uib_offset(per_injection):
 
 def measure_doc_delay(alignment):
     """Delay DOC directe (TOC) de la seqüència, mesurat amb els KHP en temps de
-    rellotge (pic 254 → pic DOC). Mediana; rèpliques a > 0,3 min marcades. Sense
-    KHP → delay esperat (0-INFO/hores) i measured=False."""
+    rellotge (pic 254 → pic DOC).
+
+    Regla d'ACORD (10/12): les rèpliques NO es promitgen si no coincideixen. Es
+    queden les que són a ≤ 0,3 min de la mediana; cal que n'hi hagi ≥ 2 i almenys la
+    meitat (una sola rèplica KHP també val). Sense acord → no hi ha delay «mesurat»:
+    s'usa l'esperat (0-INFO/hores) i, si alguna rèplica s'aparta de les hores més de
+    DELAY_HOURS_TOL_MIN, 'blocker' = True (303: KHP2 R1 sense pic de patró −8,92,
+    R2 −6,52, hores −7,36; la mitjana −7,72 sortia com a «mesurada»).
+    Sense KHP → esperat i measured=False."""
     per = alignment.get('per_injection') or []
     # delay_clock: cerca simètrica al voltant de l'esperat (funciona amb rellotges
     # desfasats); delay_real com a reserva per a alineacions antigues sense el camp.
     vals = [(p, p['delay_clock'] if p.get('delay_clock') is not None else p['delay_real'])
             for p in per if _is_khp_name(p.get('name'))
             and (p.get('delay_clock') is not None or p.get('delay_real') is not None)]
-    if vals:
-        med = float(np.median([v for _, v in vals]))
-        # Delay FÍSIC = net − desfàs de rellotges (esperat per hores = 3,637 + desfàs)
-        phys = None
-        if alignment.get('delay_expected_source') == 'hores' and alignment.get('delay_expected') is not None:
-            phys = med - (float(alignment['delay_expected']) - UIB_FLUSH_EXPECTED_MIN)
-        return {'delay_min': med, 'physical_delay_min': phys, 'measured': True, 'n': len(vals),
-                'source': 'KHP (mediana de %d, rellotge)' % len(vals),
-                'outliers': [{'name': p.get('sample') or p.get('name'),
-                              'rep': p.get('replica') or p.get('rep'), 'value_min': round(v, 3)}
-                             for p, v in vals if abs(v - med) > ALIGN_OUTLIER_MIN]}
     exp = alignment.get('delay_expected')
-    return {'delay_min': exp, 'measured': False, 'n': 0, 'outliers': [],
+
+    def _rep(p, v):
+        return {'name': p.get('sample') or p.get('name'),
+                'rep': p.get('replica') or p.get('rep'), 'value_min': round(float(v), 3)}
+    if vals:
+        allv = [v for _, v in vals]
+        med_all = float(np.median(allv))
+        agree = [(p, v) for p, v in vals if abs(v - med_all) <= ALIGN_OUTLIER_MIN]
+        need = 1 if len(vals) == 1 else max(2, int(np.ceil(len(vals) / 2.0)))
+        if len(agree) >= need:
+            med = float(np.median([v for _, v in agree]))
+            # Delay FÍSIC = net − desfàs de rellotges (esperat per hores = 3,637 + desfàs)
+            phys = None
+            if alignment.get('delay_expected_source') == 'hores' and exp is not None:
+                phys = med - (float(exp) - UIB_FLUSH_EXPECTED_MIN)
+            return {'delay_min': med, 'physical_delay_min': phys, 'measured': True,
+                    'n': len(agree), 'n_khp': len(vals), 'blocker': False,
+                    'source': 'KHP (mediana de %d/%d, rellotge)' % (len(agree), len(vals)),
+                    'replicas': [_rep(p, v) for p, v in vals],
+                    'outliers': [_rep(p, v) for p, v in vals if abs(v - med) > ALIGN_OUTLIER_MIN]}
+        blocker = exp is not None and any(abs(v - float(exp)) > DELAY_HOURS_TOL_MIN for v in allv)
+        return {'delay_min': exp, 'physical_delay_min': None, 'measured': False,
+                'n': 0, 'n_khp': len(vals), 'blocker': bool(blocker),
+                'source': 'esperat (%s) — KHP en desacord (%s): alineació no mesurada'
+                          % (alignment.get('delay_expected_source') or '?',
+                             ', '.join('%.2f' % v for v in allv)),
+                'replicas': [_rep(p, v) for p, v in vals], 'outliers': []}
+    return {'delay_min': exp, 'measured': False, 'n': 0, 'n_khp': 0, 'outliers': [],
+            'replicas': [], 'blocker': False,
             'source': 'esperat (%s) — alineació no mesurada'
                       % (alignment.get('delay_expected_source') or '?')}
 
@@ -5243,6 +5268,20 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     result["master_data"]["toc"] = toc_df
                 n_dad = build_bp_continuous_dad254(result)
                 if n_dad > 0:
+                    # Delay DOC: KHP en desacord i contradient les hores → BLOCKER
+                    _md = measure_doc_delay(result.get("bp_alignment") or {})
+                    if _md.get("blocker"):
+                        _msg = ("Delay DOC no fiable: les rèpliques KHP no coincideixen (%s min) i "
+                                "s'aparten del delay per hores (%.2f). No es promitgen. Revisar "
+                                "el KHP (pic de patró) abans de continuar."
+                                % (", ".join("%s R%s %.2f" % (r["name"], r["rep"], r["value_min"])
+                                             for r in _md.get("replicas", [])),
+                                   float((result.get("bp_alignment") or {}).get("delay_expected") or 0)))
+                        result.setdefault("warnings", []).append(_msg)
+                        from hpsec_warnings import create_anomaly as _mk_anom
+                        _an = _mk_anom("IMP_KHP_DELAY_DISAGREE", details=_md)
+                        _an["message"] = _msg
+                        result.setdefault("warnings_structured_extra", []).append(_an)
                     align = result.get("bp_alignment", {})
                     logger.info("BP alignment: %d/%d inj amb DAD, delay med=%.1f drift=%.1f",
                                 align.get('n_with_dad', 0), align.get('n_injections', 0),

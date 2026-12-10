@@ -793,3 +793,47 @@ Tres comprovacions amb avís, llindar com a paràmetre, valors per injecció en 
 
 **Pendent:** etiqueta a Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim;
 implementar el pla de continu únic (en paral·lel) si la usuària el valida.
+
+---
+
+## 2026-12-10 (5) — Delay KHP sense acord = BLOCKER; blancs per àrea; àrees de fons al CSV
+
+**Tasca (revisió 10/12, verificació externa del CSV):** 292/300/306/308/309 coincideixen
+amb les mesures crues; la 303 no (−7,724 vs −6,46).
+
+**(1) 303 — rèpliques KHP en desacord.** Per rèplica: KHP2 R1 −8,92 (pic 254 a 15,42 min,
+alçada 2,4: sense pic de patró), KHP2 R2 −6,52 (revisora −6,46); hores −7,363. El −7,724
+era la mitjana de les dues. `measure_doc_delay`: regla d'acord — es queden les rèpliques a
+≤ 0,3 min de la mediana; cal ≥ 2 i la meitat (una sola rèplica val). Sense acord: delay
+esperat, `measured=False`, i si alguna rèplica s'aparta > 0,5 min (`DELAY_HOURS_TOL_MIN`)
+de les hores → BLOCKER a l'import (`IMP_KHP_DELAY_DISAGREE`, hpsec_warnings). 292: 11/12
+(KHP5 R2 fora) → 3,975 sense canvi; 309 2/2 → 44,461 sense canvi.
+Bug meu corregit abans del commit: `create_anomaly` dins `import_sequence` quedava com a
+nom local (import posterior a la mateixa funció) → l'anàlisi BP de la 303 petava.
+
+**(2) Sense sòl de 10 ppb; blancs per àrea.** `tol_abs` 2 ppb (llindar de l'altra versió,
+recollit). Comprovació (1) ara en àrea: |àrea lluny de la base| d'un blanc > 25 %
+(`blank_area_max_pct`) de l'àrea del KHP de menor concentració de la SEQ (mediana de
+rèpliques amb pic vàlid); sense KHP, l'àrea de `blank_ref_ppm_fallback` (1 ppm) per la
+calibració activa. 298: els 3 blancs avisen (37–51 % del KHP2, àrea 638).
+
+**(3) CSV:** `area_total`, `area_32_77` (COLUMN), `area_far`, `khp_ref_area`,
+`blank_area_pct_khp` per injecció. `_verificacio/verifica_linia_base.py` ara passa per
+l'anàlisi (mateixa referència que la Suite); 8 SEQ (+293_SEQ_CAL), 120 injeccions.
+
+**Pes del fons (àrea 32–77 min / àrea total, mediana):**
+| SEQ | àrea 32–77 | mostres | KHP |
+|---|---|---|---|
+| 303 | 9.239 | 68 % | 49 % |
+| 306 | 18.765 | — | 79 % |
+| 309 | 118 | — | 0 % |
+| 298 (règim antic) | 263 | 27 % | 36 % |
+| 293_SEQ_CAL (règim antic) | 319 | — | 56 % |
+298 LQ0468: total 1.100 / 32–77 293 (revisora 425 / 1.100 pic/total). KHP2 298: 319 per
+ppm (revisora ~300). Confirma la correcció de la revisora: l'escaló també pesa en el
+règim antic (DOC total i LMW de COLUMN GRAD).
+
+**Neteja:** worktree `baseline-checks` + branca `worktree-baseline-checks` (c696576) i els
+seus CSV a `_verificacio/` eliminats; queda la carpeta buida (bloquejada pel procés).
+
+**Tests:** suite **199/199 OK**, guarda Dades3: 0 fitxers canviats.

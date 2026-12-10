@@ -89,6 +89,16 @@ ANOMALY_CATALOG = {
         "invalidates": False,
         "action": "Assignar el fitxer a mà a Importar (columnes Fitxer UIB/DAD) o corregir el MasterFile",
     },
+    "IMP_KHP_DELAY_DISAGREE": {
+        "severity": WarningLevel.BLOCKER,
+        "label": "Delay DOC: KHP en desacord",
+        "icon": "!",
+        "description": "Les rèpliques KHP donen delays DOC que difereixen > 0,3 min i s'aparten del delay per hores; no es promitgen",
+        "stage": "import",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Revisar el KHP (pic de patró a 254) i el 0-INFO; excloure la rèplica dolenta",
+    },
     "IMP_FILE_CHANGED": {
         "severity": WarningLevel.WARNING,
         "label": "Fitxer canviat després d'importar",

@@ -3453,9 +3453,39 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     # result["baseline_checks"]["rows"] (CSV: _verificacio/verifica_linia_base.py).
     # =========================================================================
     try:
-        from hpsec_baseline_checks import baseline_checks as _blc
+        from hpsec_baseline_checks import baseline_checks as _blc, get_params as _blp
+        from hpsec_import import extract_khp_conc as _kc
+        # Referència per als blancs: àrea del KHP de MENOR concentració de la SEQ
+        # (mediana de les rèpliques amb pic vàlid); sense KHP, la de la calibració.
+        _khp = {}
+        for _sn, _sg in (result.get("samples_grouped") or {}).items():
+            _c = _kc(_sn) if "KHP" in str(_sn).upper() else 0.0
+            if _c and _c > 0:
+                _ar = [(_r.get("peak_info") or {}).get("area") for _r in (_sg.get("replicas") or {}).values()
+                       if isinstance(_r, dict) and (_r.get("peak_info") or {}).get("valid")]
+                _ar = [a for a in _ar if a and a > 0]
+                if _ar:
+                    _khp[_c] = (_sn, float(np.median(_ar)))
+        _ref = None
+        if _khp:
+            _c = min(_khp)
+            _ref = {"area": _khp[_c][1], "label": "%s (%.2f ppm, àrea %.0f)" % (_khp[_c][0], _c, _khp[_c][1])}
+        else:
+            try:
+                from hpsec_calibrate import get_rf_mass_cal as _grf
+                _ppm = _blp()["blank_ref_ppm_fallback"]
+                _mk = "bp" if is_bp else "column"
+                _rf = _grf(signal="direct", mode=_mk)
+                _vols = [(_r.get("inj_volume") or 0) for _sg in (result.get("samples_grouped") or {}).values()
+                         for _r in (_sg.get("replicas") or {}).values() if isinstance(_r, dict)]
+                _vol = float(np.median([v for v in _vols if v])) if any(_vols) else None
+                if _rf and _vol:
+                    _ref = {"area": _ppm * float(_rf) * _vol / 1000.0,
+                            "label": "calibració (%.1f ppm, rf %.0f, %.0f µL)" % (_ppm, _rf, _vol)}
+            except Exception:
+                _ref = None
         _bc = _blc(imported_data.get("bp_alignment"), imported_data.get("method", "COLUMN"),
-                   os.path.basename(str(imported_data.get("seq_path", "") or "")))
+                   os.path.basename(str(imported_data.get("seq_path", "") or "")), khp_ref=_ref)
         if _bc.get("rows"):
             result["baseline_checks"] = {"rows": _bc["rows"], "params": _bc["params"]}
             result.setdefault("warnings", []).extend(_bc["warnings"])

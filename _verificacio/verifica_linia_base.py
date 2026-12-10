@@ -17,9 +17,11 @@ logging.disable(logging.WARNING)
 import numpy as np  # noqa: E402
 import test_robustesa_audit as T  # noqa: E402
 import hpsec_import as hi  # noqa: E402
-from hpsec_baseline_checks import baseline_checks, write_csv  # noqa: E402
+import hpsec_analyze as ha  # noqa: E402
+from hpsec_calibrate import calibrate_from_import  # noqa: E402
+from hpsec_baseline_checks import write_csv  # noqa: E402
 
-SEQS = sys.argv[1:] or ["303_SEQ", "306_SEQ_CAL", "309_SEQ", "298_SEQ",
+SEQS = sys.argv[1:] or ["303_SEQ", "306_SEQ_CAL", "309_SEQ", "298_SEQ", "293_SEQ_CAL",
                         "292_SEQ_CAL_BP", "300_SEQ_BP", "308_SEQ_BP"]
 
 
@@ -35,7 +37,12 @@ def main():
         try:
             with T._SandboxSeq(s) as seq:
                 imp = hi.import_sequence(seq)
-                r = baseline_checks(imp.get("bp_alignment"), imp.get("method", "COLUMN"), s)
+                res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+                bc = res.get("baseline_checks") or {}
+                r = {"rows": bc.get("rows", []),
+                     "warnings": [w for w in res.get("warnings", []) if w.startswith("Línia base")]
+                     + [w for w in imp.get("warnings", []) if w.startswith("Delay DOC no fiable")],
+                     "delay": hi.measure_doc_delay(imp.get("bp_alignment") or {})}
         except Exception as e:  # una SEQ no ha d'aturar les altres
             print("%-16s ERROR %s" % (s, e))
             continue
@@ -43,7 +50,7 @@ def main():
         rr = r["rows"]
         dl = r["delay"] or {}
         print("%-16s %-6s n=%2d delay %s (%s)  base %s  arrissat %s  cua %s  final %s  post %s  "
-              "a prop %s  tram lluny %s min  avisos %d"
+              "a prop %s  tram lluny %s min  | ref KHP %s  àrea total %s  àrea 32-77 %s  blancs %%KHP %s  avisos %d"
               % (s, rr[0]["mode"] if rr else "?", len(rr),
                  "—" if dl.get("delay_min") is None else "%.2f" % dl["delay_min"],
                  "KHP" if dl.get("measured") else "esperat",
@@ -51,6 +58,9 @@ def main():
                  _q([x["tail_minus_base"] for x in rr]), _q([x["end_minus_base"] for x in rr]),
                  _q([x["post_minus_base"] for x in rr]),
                  _q([x["frac_near_base"] for x in rr]), _q([x["longest_far_run_min"] for x in rr]),
+                 _q([x["khp_ref_area"] for x in rr]), _q([x["area_total"] for x in rr]),
+                 _q([x["area_32_77"] for x in rr]),
+                 _q([x["blank_area_pct_khp"] for x in rr if x["is_blank"]]),
                  len(r["warnings"])))
         for w in r["warnings"]:
             print("      ! " + w)

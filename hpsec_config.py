@@ -180,10 +180,14 @@ DEFAULT_CONFIG = {
         "post_from_min": 2.0,          # tram posterior (només COLUMN: en BP hi ha el pic)
         "post_to_min": 8.0,
         "end_window_min": 2.0,         # nivell final = darrers N min abans de la següent
-        "tol_abs": 10.0,               # "lluny de la base" = |y-base| > max(tol_abs, tol_k_noise*soroll, tol_rel*base)
-        "tol_k_noise": 5.0,
-        "tol_rel": 0.03,               # 309 (base 600): KHP/MQ1 dins ±18; 298 (base 32): tol 10
-        "blank_max_run_min": 5.0,      # (1) blanc: tram seguit lluny de la base
+        "tol_abs": 2.0,                # "lluny de la base" = |y-base| > max(tol_abs, tol_k_noise*soroll, tol_rel*base)
+        "tol_k_noise": 5.0,            # sense sòl de 10 ppb: a la 298 (base 32) amagava un escaló de 6-8 ppb
+        "tol_rel": 0.03,
+        "blank_max_run_min": 5.0,      # només informatiu (tram seguit lluny de la base)
+        "area_win_from_min": 32.0,     # àrea del replà/escaló GRAD (COLUMN)
+        "area_win_to_min": 77.0,
+        "blank_area_max_pct": 25.0,    # (1) blanc: àrea lluny de la base > X % de l'àrea del KHP de menor conc.
+        "blank_ref_ppm_fallback": 1.0, # sense KHP a la seqüència: àrea de N ppm segons la calibració
         "end_abs": 20.0,               # (2) final vs inici: avís si > max(end_abs, end_rel*base)
         "end_rel": 0.05,
         "prepost_abs": 20.0,           # (3) previ vs posterior: avís si > max(abs, rel*base)
