@@ -125,6 +125,9 @@ class CalibratePanel(QWidget):
             self._toc_align_canvas.draw_idle()
         if hasattr(self, '_toc_align_table'):
             self._toc_align_table.setText("")
+        if hasattr(self, '_toc_khp_table'):
+            self._toc_khp_table.setRowCount(0)
+            self._toc_delay_summary.setText("")
         if hasattr(self, '_toc_align_info'):
             self._toc_align_info.setText("")
 
@@ -580,6 +583,20 @@ class CalibratePanel(QWidget):
         self._bp_delay_original = None  # delay from MasterFile
         self._bp_delay_current = None
 
+        # Selector de vista: continu / KHP en panells / una injecció
+        view_row = QHBoxLayout()
+        view_row.addWidget(QLabel("<b>Vista:</b>"))
+        self._toc_view_combo = QComboBox()
+        self._toc_view_combo.setMinimumWidth(260)
+        self._toc_view_combo.setToolTip(
+            "Continu: tota la seqüència (un desfàs d'1 min no s'hi veu).\n"
+            "KHP: un panell per rèplica, 0 = injecció, per jutjar l'alineació.\n"
+            "Injecció: qualsevol injecció sola.")
+        self._toc_view_combo.currentIndexChanged.connect(lambda _i: self._draw_toc_alignment_chart())
+        view_row.addWidget(self._toc_view_combo)
+        view_row.addStretch()
+        toc_align_layout.addLayout(view_row)
+
         # Chart (primer) + slider (a sota) + taula (final)
         try:
             from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -599,6 +616,26 @@ class CalibratePanel(QWidget):
 
         # Slider a sota del gràfic (compacte, mateixa amplada)
         toc_align_layout.addLayout(slider_row)
+
+        # Taula KHP: pic 254, pic DOC (amb el delay aplicat), diferència, delay mesurat
+        self._toc_khp_table = QTableWidget(0, 9)
+        self._toc_khp_table.setHorizontalHeaderLabels([
+            "Mostra", "Rèp", "Línia", "Pic 254 (min)", "Pic DOC (min)",
+            "DOC−254 (min)", "DOC−254 amb delay esperat", "Delay mesurat (min)",
+            "Fitxer DAD / UIB"])
+        self._toc_khp_table.verticalHeader().setVisible(False)
+        self._toc_khp_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._toc_khp_table.setToolTip(
+            "Temps en minuts des de la injecció. Pic DOC = amb el delay que s'aplica ara.\n"
+            "Si l'alineació és bona, DOC−254 és petit i igual a totes les rèpliques.\n"
+            "Quan el delay aplicat surt d'aquests mateixos KHP, DOC−254 ≈ 0 per construcció:\n"
+            "la columna 'amb delay esperat' diu quant s'allunyaria amb el delay per hores/0-INFO.")
+        self._toc_khp_table.horizontalHeader().setStretchLastSection(True)
+        self._toc_khp_table.setMaximumHeight(170)
+        toc_align_layout.addWidget(self._toc_khp_table)
+        self._toc_delay_summary = QLabel()
+        self._toc_delay_summary.setStyleSheet("font-size: 11px; padding: 2px 4px;")
+        toc_align_layout.addWidget(self._toc_delay_summary)
 
         # Delay per injection table
         self._toc_align_table = QLabel()
@@ -2548,14 +2585,11 @@ class CalibratePanel(QWidget):
         per_inj = align.get("per_injection", [])
         inj_list = []
         for p in per_inj:
-            inj_list.append({
-                'name': p.get('name', '?'),
-                't_hplc': p.get('t_hplc', 0),
-                'is_control': p.get('is_control', False),
-                'delay_real': p.get('delay_real'),
-                'y_dad_peak': p.get('y_dad_peak', 0),
-                't_dad_peak_rel': p.get('t_dad_peak_rel'),
-            })
+            d = dict(p)
+            d.setdefault('name', '?')
+            d.setdefault('t_hplc', 0)
+            d.setdefault('is_control', False)
+            inj_list.append(d)
         inj_list.sort(key=lambda x: x['t_hplc'])
 
         delay_blocks = align.get('delay_blocks', [])
@@ -2571,6 +2605,10 @@ class CalibratePanel(QWidget):
             'toc_timeouts': align.get('toc_timeouts', []),
             'delay_blocks': delay_blocks,
             'delay_sequence': align.get('delay_sequence', align.get('delay_median')),
+            'delay_sequence_source': align.get('delay_sequence_source'),
+            'delay_expected': align.get('delay_expected'),
+            'delay_expected_source': align.get('delay_expected_source'),
+            't0_clock': align.get('t0_clock'),
             'cadence': align.get('cadence', 11.0),
             'mf_path': mf_path,
             'n_matched': n_matched,
@@ -2590,6 +2628,26 @@ class CalibratePanel(QWidget):
         self._toc_delay_slider.setValue(0)
         self._toc_delay_spin.blockSignals(False)
         self._toc_delay_slider.blockSignals(False)
+
+        # Límits d'integració dels KHP (de la calibració) en temps de rellotge
+        self._bp_align_cache['integ_limits'] = self._khp_integration_limits(
+            result, imported, self._bp_align_cache)
+
+        # Selector de vista (conserva la selecció si encara existeix)
+        prev = self._toc_view_combo.currentData()
+        self._toc_view_combo.blockSignals(True)
+        self._toc_view_combo.clear()
+        self._toc_view_combo.addItem("Continu (tota la seqüència)", "continu")
+        khp_idx = [i for i, p in enumerate(inj_list) if 'khp' in str(p.get('name', '')).lower()]
+        if khp_idx:
+            self._toc_view_combo.addItem(f"KHP — un panell per rèplica ({len(khp_idx)})", "khp")
+        for i, p in enumerate(inj_list):
+            nm = p.get('sample') or p.get('name', '?')
+            rp = p.get('replica') or p.get('rep') or ''
+            self._toc_view_combo.addItem(f"#{i + 1}  {nm}  R{rp}", f"inj:{i}")
+        j = self._toc_view_combo.findData(prev) if prev else -1
+        self._toc_view_combo.setCurrentIndex(j if j >= 0 else (1 if khp_idx else 0))
+        self._toc_view_combo.blockSignals(False)
 
         # Apply button hidden unless offset ≠ 0
         self._toc_delay_apply_btn.setVisible(False)
@@ -2623,155 +2681,105 @@ class CalibratePanel(QWidget):
                 table_lines.append("  |  ".join(parts))
             self._toc_align_table.setText("\n".join(table_lines))
 
-    def _draw_toc_alignment_chart(self):
-        """Draw TOC+DAD chart with per-block delay alignment.
+    def _khp_integration_limits(self, result, imported, cache):
+        """{(mostra, rèplica): (t_ini, t_fi)} en rellotge del TOC, a partir dels
+        índexs de pic de la calibració (peak_left_idx/peak_right_idx sobre el
+        senyal DOC de la rèplica) i de l'inici de la seva finestra de files."""
+        from gui.widgets.calibrate_panel.alignment_view import doc_window_clock
+        out = {}
+        try:
+            khp = (result or {}).get("khp_data_direct") or (result or {}).get("khp_data") or {}
+            reps = khp.get("replicas", [khp]) if khp else []
+            samples = (imported or {}).get("samples", {})
+            by_key = {(p.get('sample'), str(p.get('replica'))): p
+                      for p in cache['per_injection'] if p.get('sample')}
+            for r in reps:
+                fn = str(r.get('filename', ''))
+                if '_R' not in fn:
+                    continue
+                sname, rnum = fn.rsplit('_R', 1)
+                li, ri = r.get('peak_left_idx'), r.get('peak_right_idx')
+                inj = by_key.get((sname, rnum))
+                if inj is None or li is None or ri is None or ri <= li:
+                    continue
+                direct = ((samples.get(sname) or {}).get('replicas', {}).get(rnum) or {}).get('direct') or {}
+                t = direct.get('t')
+                if t is None:
+                    t = r.get('t_doc')
+                w = doc_window_clock(cache, inj)
+                if t is None or w is None:
+                    continue
+                t = np.asarray(t, float)
+                if ri >= len(t):
+                    continue
+                out[(sname, rnum)] = (w[0] + float(t[li] - t[0]), w[0] + float(t[ri] - t[0]))
+        except Exception as e:
+            logger.debug("Límits d'integració KHP no disponibles: %s", e)
+        return out
 
-        Mode: per-bloc (defecte) — cada segment TOC entre timeouts es desplaça
-        pel delay del seu bloc. El slider afegeix un offset global addicional.
-        """
+    def _fill_toc_khp_table(self, offset):
+        from gui.widgets.calibrate_panel.alignment_view import khp_rows, delay_summary
+        cache = self._bp_align_cache
+        rows = khp_rows(cache, offset)
+        tbl = self._toc_khp_table
+        tbl.setRowCount(len(rows))
+        f = lambda v: "—" if v is None else f"{v:.2f}"  # noqa: E731
+        for i, r in enumerate(rows):
+            vals = [str(r['name']), str(r['rep'] or ''), str(r['line'] or ''),
+                    f(r['t254']), f(r['tdoc']),
+                    "—" if r['diff'] is None else f"{r['diff']:+.2f}",
+                    "—" if r['diff_expected'] is None else f"{r['diff_expected']:+.2f}",
+                    f(r['delay_meas']),
+                    f"{r['dad_file'] or 'SENSE DAD'} / {r['uib_file'] or '—'}"]
+            for c, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                if c in (3, 4, 5, 6, 7):
+                    it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if c == 8 and not r['dad_file']:
+                    it.setForeground(QColor('#B91C1C'))
+                tbl.setItem(i, c, it)
+        tbl.resizeColumnsToContents()
+        tbl.setVisible(bool(rows))
+        exp, src, med, n = delay_summary(cache)
+        parts = []
+        if exp is not None:
+            parts.append(f"<b>Delay esperat</b> ({src or '?'}): {exp:.2f} min")
+        if med is not None:
+            parts.append(f"<b>Mesurat</b> (mediana de {n} KHP): {med:.2f} min")
+        if exp is not None and med is not None:
+            parts.append(f"<b>Diferència</b>: {med - exp:+.2f} min")
+        if not parts:
+            parts.append("Sense KHP amb pic DOC i 254 mesurats.")
+        self._toc_delay_summary.setText("  |  ".join(parts))
+
+    def _draw_toc_alignment_chart(self):
+        """Dibuixa la vista triada (continu, KHP en panells o una injecció)
+        amb el delay aplicat + l'offset del slider. Lògica a alignment_view."""
         if not self._has_toc_align_chart or self._bp_align_cache is None:
             return
-
-        import numpy as np
+        from gui.widgets.calibrate_panel import alignment_view as av
         cache = self._bp_align_cache
-        t_toc = cache['t_toc']
-        y_toc = cache['y_toc']
-        t_dad = cache['t_dad']
-        y_dad = cache['y_dad']
-        global_offset = (self._bp_delay_current or 0) - (cache.get('_base_delay') or self._bp_delay_current or 0)
-        inj_list = cache['per_injection']
-        cadence = cache['cadence']
-        toc_timeouts = cache.get('toc_timeouts', [])
-        delay_blocks = cache.get('delay_blocks', [])
-
-        if not inj_list:
+        offset = self._bp_delay_current or 0.0
+        if not cache['per_injection']:
             return
-
-        # Window
-        first_t = inj_list[0]['t_hplc']
-        last_t = inj_list[-1]['t_hplc']
-        win_start = max(0, first_t - 2)
-        win_end = last_t + cadence + 10
-
-        self._toc_align_figure.clear()
-        ax = self._toc_align_figure.add_subplot(111)
-
-        # --- TOC: TOT desplaçat (delay del bloc si n'hi ha de mesurat, si no el
-        #     de la seqüència; mai 0) + offset del slider. Font única: doc_display_shift.
-        from hpsec_import import doc_display_shift
-        _al = {'toc_continuous': {'t': t_toc}, 'toc_timeouts': toc_timeouts,
-               'delay_blocks': delay_blocks, 'delay_sequence': cache.get('delay_sequence')}
-        toc_shift = doc_display_shift(_al, global_offset) if len(t_toc) else np.array([])
-        if len(t_toc) > 0:
-            t_shifted = np.asarray(t_toc, float) - toc_shift
-            y_plot = np.asarray(y_toc, float).copy()
-            # Tall on canvia el desplaçament (frontera de bloc): no unir amb línia
-            brk = np.where(np.diff(toc_shift) != 0)[0] + 1
-            if len(brk):
-                t_shifted = np.insert(t_shifted, brk, np.nan)
-                y_plot = np.insert(y_plot, brk, np.nan)
-            vis = ~np.isfinite(t_shifted) | ((t_shifted >= win_start) & (t_shifted <= win_end))
-            if vis.any():
-                ax.plot(t_shifted[vis], y_plot[vis], 'b-', lw=0.5, alpha=0.7)
-            ax.set_ylabel('DOC (ppb)', color=_SIG['DOC'])
-
-        # DAD fix (eix HPLC)
-        if len(t_dad) > 0:
-            ax2 = ax.twinx()
-            mask_d = (t_dad >= win_start) & (t_dad <= win_end)
-            if mask_d.any():
-                ax2.plot(t_dad[mask_d], y_dad[mask_d], 'g-', lw=0.5,
-                         alpha=0.6, label='DAD 254 (mAU)')
-            ax2.set_ylabel('DAD 254 (mAU)', color='green')
-
-        # UIB inline (DOC, SENSE delay): al temps HPLC directe, igual que el DAD.
-        # Si el delay és correcte, el DOC (TOC desplaçat) i la UIB coincideixen en
-        # temps. Eix propi desplaçat cap a fora per no trepitjar el del DAD.
-        t_uib = cache.get('t_uib')
-        y_uib = cache.get('y_uib')
-        if t_uib is not None and len(t_uib) > 0:
-            mask_u = (t_uib >= win_start) & (t_uib <= win_end)
-            if mask_u.any():
-                ax3 = ax.twinx()
-                ax3.plot(t_uib[mask_u], y_uib[mask_u], '-', color='#8E44AD',
-                         lw=0.5, alpha=0.55, zorder=2)
-                ax3.set_ylabel('UIB (DOC inline)', color='#8E44AD', fontsize=7)
-                ax3.tick_params(axis='y', labelsize=6, colors='#8E44AD')
-                ax3.spines['right'].set_position(('outward', 38))
-                ax3.spines['top'].set_visible(False)
-
-        # Timeouts: línies verticals vermelles (al temps HPLC equivalent)
-        for i_to, to in enumerate(toc_timeouts):
-            # Mateix desplaçament que el TOC en aquell punt (doc_display_shift)
-            if len(t_toc) == 0:
-                continue
-            k = int(np.clip(np.searchsorted(t_toc, to['t_min']), 0, len(t_toc) - 1))
-            t_to_hplc = to['t_min'] - toc_shift[k]
-            if win_start <= t_to_hplc <= win_end:
-                ax.axvline(t_to_hplc, color='#E74C3C', ls='--', lw=0.8,
-                           alpha=0.5, zorder=5)
-                # Etiqueta només cada 3 timeouts per no saturar
-                if i_to % 3 == 0:
-                    ax.annotate(f"TO",
-                                (t_to_hplc + 0.3, ax.get_ylim()[1] * 0.02),
-                                fontsize=5, color='#E74C3C', alpha=0.6)
-
-        # Bandes d'injecció HPLC
-        cmap = __import__('matplotlib').colormaps['tab20']
-        y_lims = ax.get_ylim()
-        y_top = y_lims[1] if y_lims[1] > 0 else 100
-
-        for i, inj in enumerate(inj_list):
-            t_start = inj['t_hplc']
-            t_end = (inj_list[i + 1]['t_hplc'] if i + 1 < len(inj_list)
-                     else t_start + cadence)
-
-            if t_end < win_start or t_start > win_end:
-                continue
-
-            is_ctrl = inj['is_control']
-            is_khp = 'khp' in inj['name'].lower()
-
-            if is_ctrl:
-                color, alpha = '#95A5A6', 0.04
-            elif is_khp:
-                color, alpha = '#E74C3C', 0.12
-            else:
-                color, alpha = cmap(i % 20), 0.07
-
-            ax.axvspan(max(t_start, win_start), min(t_end, win_end),
-                       alpha=alpha, color=color, zorder=0)
-
-            t_mid = (t_start + t_end) / 2
-            if win_start <= t_mid <= win_end:
-                sname = inj['name'][:6]
-                label = f"{i+1}:{sname}"
-                lc = ('#E74C3C' if is_khp else '#95A5A6' if is_ctrl else '#333')
-                ax.annotate(label, (t_mid, y_top * 0.97),
-                            fontsize=5, rotation=90, va='top', ha='center',
-                            color=lc, alpha=0.8,
-                            fontweight='bold' if is_khp else 'normal')
-
-        ax.set_xlim(win_start, win_end)
-        ax.set_xlabel('min (temps HPLC)')
-
-        # Títol amb info de blocs
-        n_blocks = len(delay_blocks)
-        if delay_blocks:
-            d_range = f"{min(db['delay_median'] for db in delay_blocks):.1f}–{max(db['delay_median'] for db in delay_blocks):.1f}"
+        view = self._toc_view_combo.currentData() if hasattr(self, '_toc_view_combo') else 'continu'
+        lim = cache.get('integ_limits') or {}
+        n_panels = 1
+        if view == 'khp':
+            idx = [i for i, p in enumerate(cache['per_injection']) if av.is_khp(p)]
+            n_panels = len(idx)
+            av.draw_injections(self._toc_align_figure, cache, idx, offset, lim)
+        elif view and str(view).startswith('inj:'):
+            av.draw_injections(self._toc_align_figure, cache, [int(view[4:])], offset, lim)
         else:
-            d_range = "?"
-        ax.set_title(
-            f'Blau=DOC (desplaçat: delay seq. {(cache.get("delay_sequence") or 0):.1f} min, '
-            f'o del bloc si mesurat) | Verd=DAD 254 | Morat=UIB (inline) | '
-            f'{n_blocks} blocs, delay {d_range} min',
-            fontsize=8)
-        ax.spines['top'].set_visible(False)
-
+            av.draw_continuous(self._toc_align_figure, cache, offset, lim)
+        ncols = 1 if n_panels == 1 else (2 if n_panels <= 4 else 3)
+        nrows = int(np.ceil(n_panels / ncols))
+        self._toc_align_canvas.setMinimumHeight(max(340, 230 * nrows + 60))
         try:
-            self._toc_align_figure.tight_layout()
-        except Exception:
-            pass
+            self._fill_toc_khp_table(offset)
+        except Exception as e:
+            logger.debug("Taula KHP d'alineació: %s", e)
         self._toc_align_canvas.draw_idle()
 
     # --- Slider event handlers ---

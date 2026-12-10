@@ -3710,18 +3710,24 @@ def build_bp_continuous_dad254(result):
     # assign_injection_files), llegits de samples[...] per número de línia. Aquí no
     # es busca cap fitxer. Les línies que no són mostra (p. ex. PARADA) no en tenen.
     by_line = {}
-    for _sd in (samples or {}).values():
-        for _rd in (_sd.get("replicas") or {}).values():
+    for _sk, _sd in (samples or {}).items():
+        for _rk, _rd in (_sd.get("replicas") or {}).items():
             _ln = (_rd.get("injection_info") or {}).get("line_num")
             if _ln is None:
                 continue
             _u = _rd.get("uib") or {}
             _d = _rd.get("dad") or {}
             _src = _rd.get("dad_source")
+            _dir = _rd.get("direct") or {}
             by_line[int(_ln)] = {
                 "uib": _u.get("path") if isinstance(_u, dict) else None,
                 "dad": _d.get("path") if isinstance(_d, dict) and _src in ("export3d", "csv", "dad1a") else None,
                 "dad_kind": "export3d" if _src == "export3d" else "tab",
+                # Procedència per a la vista de Verificar (només lectura)
+                "sample": _sk, "replica": str(_rk),
+                "doc_rows": ((int(_dir["row_start"]), int(_dir["row_end"]))
+                             if isinstance(_dir, dict) and _dir.get("row_start") and _dir.get("row_end")
+                             else None),
             }
     used_files = set()   # un fitxer mai a dues injeccions del continu
 
@@ -3733,12 +3739,14 @@ def build_bp_continuous_dad254(result):
     # Delay esperat: del 0-INFO o calculat des de hores HPLC/TOC
     info = master_data.get("info", {})
     expected_delay = None
+    expected_source = None
     for key, val in info.items():
         if 'net delay' in str(key).lower() and 'suite' not in str(key).lower():
             try:
                 v = float(val)
                 if not np.isnan(v):
                     expected_delay = v
+                    expected_source = '0-INFO'
             except (ValueError, TypeError):
                 pass
     if expected_delay is None:
@@ -3754,10 +3762,12 @@ def build_bp_continuous_dad254(result):
                         return t.hour * 60 + t.minute + t.second / 60
                     return sum(int(p)*m for p, m in zip(str(t).split(':'), [60, 1]))
                 expected_delay = 3.637 - (_to_min(hora_hplc) - _to_min(hora_toc))
+                expected_source = 'hores'
             except Exception:
                 pass
     if expected_delay is None:
         expected_delay = 3.637
+        expected_source = 'per defecte'
 
     # Cerca TOC: delay esperat ± marge
     # Marge 5 min: cobreix drifts grans (fins 8-9 min delay real amb esperat 3.6)
@@ -3854,6 +3864,18 @@ def build_bp_continuous_dad254(result):
                 'has_dad': False,
             })
 
+    # Procedència per injecció (línia, mostra/rèplica, fitxers, files DOC) per a la
+    # vista de Verificar. Additiu: no canvia cap càlcul.
+    for p in per_injection:
+        inj = injs[p['inj_idx']]
+        asg = by_line.get(inj.get('line')) or {}
+        p['line'] = inj.get('line')
+        p['sample'] = asg.get('sample')
+        p['replica'] = asg.get('replica')
+        p['doc_rows'] = asg.get('doc_rows')
+        p['uib_file'] = os.path.basename(asg['uib']) if asg.get('uib') else None
+        p['is_sample_line'] = bool(asg)
+
     # Continu DAD: segments per injecció, amb buit (NaN) entre ells (sense línies
     # que uneixin trams sense dades).
     t_dad_cont, y_dad_cont = _join_segments_with_gaps(list(zip(dad_t_all, dad_y_all)))
@@ -3922,7 +3944,12 @@ def build_bp_continuous_dad254(result):
         # Delay de la seqüència (per desplaçar TOT el DOC): mediana dels mesurats
         # (KHP/mostres) o, si no n'hi ha, l'esperat (0-INFO / hores).
         'delay_sequence': float(np.median(delays)) if delays else float(expected_delay),
+        'delay_sequence_source': ('mesurat (mediana de %d pics)' % len(delays)) if delays
+                                 else expected_source,
         'delay_expected': float(expected_delay),
+        'delay_expected_source': expected_source,
+        # Origen de l'eix del continu (primer registre del Sievers), per mostrar hora real
+        't0_clock': t0_toc.isoformat() if hasattr(t0_toc, 'isoformat') else str(t0_toc),
     }
 
     if delays:

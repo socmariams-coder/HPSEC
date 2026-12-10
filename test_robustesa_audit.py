@@ -1067,6 +1067,72 @@ def test_parada_no_es_mostra():
 
 
 # ---------------------------------------------------------------------------
+def test_vistes_alineacio_verificar_309():
+    """Verificar, vistes del continu (309 real, GUI offscreen): procedència per
+    injecció al bp_alignment (línia, mostra, files DOC, UIB, PARADA marcada),
+    origen del delay, taula KHP (pic 254 = pic DOC amb el delay aplicat, +0,82
+    amb el delay per hores), límits d'integració KHP al voltant del pic i les
+    vistes dibuixen sense error. Només lectura."""
+    import hpsec_import as hi
+    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
+        print("\n[vistes alineació 309] (saltat)")
+        return
+    print("\n[vistes alineació 309] continu / KHP / injecció + taula KHP")
+    from hpsec_calibrate import calibrate_from_import
+    imp = hi.import_from_manifest(seq, load_data=False)
+    imp["data_deferred"] = True
+    hi.ensure_data_loaded(imp)
+    al = imp["bp_alignment"]
+    P = sorted(al["per_injection"], key=lambda p: p["t_hplc"])
+    check("per_injection: línia i files DOC del KHP2 R1",
+          P[2].get("line") == 3 and P[2].get("sample") == "KHP2" and bool(P[2].get("doc_rows")))
+    check("per_injection: UIB del KHP2 R1", P[2].get("uib_file") == "KHP2_1_UIB1B.CSV")
+    check("per_injection: PARADA (línia 6) marcada com a no mostra",
+          P[5].get("line") == 6 and P[5].get("is_sample_line") is False)
+    check("origen del delay: mesurat + esperat per hores",
+          str(al.get("delay_sequence_source", "")).startswith("mesurat")
+          and al.get("delay_expected_source") == "hores" and bool(al.get("t0_clock")))
+    res = calibrate_from_import(imp)
+    from PySide6.QtWidgets import QApplication, QWidget
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+
+    class _MW(QWidget):
+        seq_path = seq
+        imported_data = imp
+        sibling_imported = {}
+
+        def set_status(self, *a, **k):
+            pass
+
+        def __getattr__(self, n):
+            return None
+    from gui.widgets.calibrate_panel.panel import CalibratePanel
+    p = CalibratePanel(_MW())
+    p._update_toc_alignment(res)
+    t = p._toc_khp_table
+    rows = [[t.item(i, j).text() for j in range(t.columnCount())] for i in range(t.rowCount())]
+    print("   ", rows)
+    check("taula KHP: 2 rèpliques", len(rows) == 2)
+    check("taula KHP: pic 254 i DOC a 21,93±0,1",
+          all(abs(float(r[3]) - 21.93) < 0.1 and abs(float(r[4]) - 21.93) < 0.1 for r in rows))
+    check("taula KHP: DOC−254 amb delay per hores +0,82±0,1",
+          all(abs(float(r[6]) - 0.82) < 0.1 for r in rows))
+    lim = p._bp_align_cache["integ_limits"]
+    ok = len(lim) == 2
+    for inj in p._bp_align_cache["per_injection"]:
+        L = lim.get((inj.get("sample"), str(inj.get("replica"))))
+        if L is not None and inj.get("t_toc_peak") is not None:
+            ok = ok and L[0] < inj["t_toc_peak"] < L[1]
+    check("límits d'integració KHP envolten el pic DOC", ok)
+    vistes = [p._toc_view_combo.itemData(i) for i in range(p._toc_view_combo.count())]
+    check("selector: continu + KHP + 6 injeccions",
+          vistes[:2] == ["continu", "khp"] and len(vistes) == 8)
+    for v in vistes[:3]:
+        p._toc_view_combo.setCurrentIndex(p._toc_view_combo.findData(v))
+        check(f"vista {v} dibuixada", len(p._toc_align_figure.axes) > 0)
+
+
 if __name__ == "__main__":
     for t in (test_atomic_write_and_cache_poisoning,
               test_load_manifest_corrupt,
@@ -1098,7 +1164,8 @@ if __name__ == "__main__":
               test_emparellador_ambiguitat_i_prioritat,
               test_fair_sense_comodi,
               test_manifest_empremtes_309,
-              test_procedencia_results_i_taula_309):
+              test_procedencia_results_i_taula_309,
+              test_vistes_alineacio_verificar_309):
         try:
             t()
         except Exception as e:

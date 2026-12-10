@@ -513,3 +513,44 @@ columnes plenes amb el nom de fitxer. Suite completa → **160/160 OK**.
 - La taula no permet editar l'assignació: per resoldre una ambigüitat es fan servir les
   columnes Fitxer UIB/DAD d'Importar (ja existents).
 - La Suite oberta (procés b1xvrmeal) té el codi vell: cal reiniciar-la per veure-ho.
+
+---
+
+## 2026-12-10 — Verificar: vistes del continu (per injecció, taula KHP, finestres, procedència)
+
+**Tasca:** 7 millores del continu d'alineació de Verificar: (1) vista per injecció amb
+0 = injecció; (2) taula KHP amb números; (3) finestra DOC assignada i límits d'integració
+dibuixats; (4) fitxers a la vista i marca «sense DAD/UIB»; (5) escala que no s'aplasta per
+la PARADA/controls; (6) delay aplicat i origen al títol; (7) eix en min des de la 1a
+injecció + hora real.
+
+**Fitxers modificats:**
+- `hpsec_import.py` — `build_bp_continuous_dad254`: camps additius per injecció (`line`,
+  `sample`, `replica`, `doc_rows`, `uib_file`, `is_sample_line`) i a l'alineació
+  (`delay_sequence_source`, `delay_expected_source`, `t0_clock`). Cap càlcul canvia.
+- `gui/widgets/calibrate_panel/alignment_view.py` (nou) — dibuix pur sobre Figure:
+  `draw_continuous`, `draw_injections`, `khp_rows`, `delay_summary`, `delay_source_text`.
+- `gui/widgets/calibrate_panel/panel.py` — selector de vista (Continu / KHP / cada
+  injecció), taula KHP + línia «esperat / mesurat / diferència», `_khp_integration_limits`
+  (índexs de pic de `khp_data_direct` → rellotge), cache amb les dades completes per
+  injecció. El dibuix vell del continu se substitueix per `alignment_view`.
+- `FLUX_DADES.md` §3b, `test_robustesa_audit.py` (`test_vistes_alineacio_verificar_309`).
+
+**Tests:** suite completa → **172/172 OK** (12 checks nous a la vista d'alineació).
+
+**Verificació amb dades reals:**
+- 309 COLUMN: KHP2 R1/R2 pic 254 = pic DOC = 21,93 min amb el delay aplicat (44,46,
+  mesurat); amb el delay per hores (43,64) el DOC quedaria +0,82 min. Límits d'integració
+  KHP 17–26 min des de la injecció (envolten el pic). PARADA (línia 6) etiquetada
+  «(no mostra)» i fora de l'escala → DOC retallat per dalt i dit al peu.
+- 292 BP (SEQ_CAL): 12 rèpliques KHP, DOC−254 entre −0,02 i +0,05 amb el delay aplicat;
+  amb l'esperat +0,32…+0,39 excepte **KHP5 R2: delay mesurat 3,42 (−0,21)**, la resta
+  3,96–4,03; al panell es veu un DOC ample/aplanat en aquesta rèplica.
+
+**Pendent/dubtós:**
+- Límits d'integració només per a les rèpliques que porta el resultat de calibració (a la
+  292 només KHP5 R1).
+- Observat (no tocat): a la 292 BP la UIB surt ~3,6 min més tard que el 254 al continu
+  (a la 309 COLUMN coincideix). El dibuix de la UIB no ha canviat; cal mirar si és
+  l'origen de temps dels CSV UIB en BP.
+- La Suite oberta té el codi vell: cal reiniciar-la.

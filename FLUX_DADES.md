@@ -126,6 +126,24 @@ Gràfic DOC (blau) + DAD 254 (verd) + UIB (morat) al llarg de tota la seqüènci
   del seu bloc (entre timeouts) si n'hi ha de mesurat; la resta, pel **delay de la
   seqüència** (`delay_sequence` = mediana dels delays mesurats, o l'esperat del 0-INFO /
   hores). Mai 0. El slider hi suma un offset.
+- **Camps de procedència (només lectura, 10/12):** cada `per_injection` porta `line`,
+  `sample`, `replica`, `doc_rows` (files 2-TOC assignades), `uib_file` i `is_sample_line`
+  (False = PARADA/línia sense mostra). L'alineació porta `delay_sequence_source`
+  («mesurat (mediana de N pics)» o la font de l'esperat), `delay_expected_source`
+  (`0-INFO` / `hores` / `per defecte`) i `t0_clock` (primer registre del Sievers = zero de
+  l'eix intern). Cap càlcul canvia.
+- **Vistes (`gui/widgets/calibrate_panel/alignment_view.py`):** selector Continu / KHP
+  (un panell per rèplica, 0 = injecció, senyals normalitzats) / una injecció. Continu: eix
+  en min des de la 1a injecció + hora real a dalt; escala Y calculada només amb mostres i
+  patrons (controls i PARADA poden quedar retallats, i es diu); barra taronja = finestra
+  DOC assignada; punts blaus = límits d'integració del KHP. Taula KHP sota el gràfic: pic
+  254, pic DOC amb el delay aplicat, DOC−254, DOC−254 amb el delay esperat, delay mesurat.
+  **Ull:** quan el delay aplicat surt dels mateixos KHP, DOC−254 ≈ 0 per construcció; la
+  columna informativa és la del delay esperat.
+- **Límits d'integració** = `peak_left_idx/peak_right_idx` de les rèpliques de
+  `khp_data_direct` del resultat de calibració, passats a rellotge amb l'inici de la
+  finestra de files. Només hi surten les rèpliques que porta aquest resultat (en una
+  SEQ_CAL, només les de la condició principal).
 
 ---
 
