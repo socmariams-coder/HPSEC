@@ -178,6 +178,13 @@ Referència única: **eix del 254 nm, 0 = injecció**. Mesura per seqüència am
     **Només per a l'etiqueta** (`measure_doc_delay`) i per a la proposta de delay de
     Verificar. 300: delay físic 3,15; 308: 44,54 net (4,54 físic).
   - Unificar finestres (nominals vs reassignades) = decisió pendent; taula a CANVIS 10/12.
+- **Delay DOC per KHP — validesa i tria (10/12):** només compten les rèpliques KHP amb pic
+  de 254 de patró (alçada/conc ≥ 25 % del típic i retenció a ≤ 1 min de la típica). Acord
+  ≤ 0,3 min (no es promitgen rèpliques en desacord). Una sola vàlida → s'usa amb avís.
+  BLOCKER (`IMP_KHP_DELAY_DISAGREE`) només si la mesura s'aparta > 2 min de les hores o les
+  vàlides discrepen fora d'aquest marge. Sortida: Verificar → «Usar la rèplica seleccionada
+  per al delay» escriu `<SEQ>/CHECK/khp_delay_choice.json` (mai el MasterFile) i reimporta;
+  `apply_khp_delay_choice` el llegeix a l'import i a `ensure_data_loaded` i mana sempre.
 - **Guarda de finestra:** si la finestra DOC d'una rèplica no conté el pic TOC de la seva
   injecció, no s'etiqueta (`window_misses_own_peak`) i l'anàlisi avisa «DELAY DEL 0-INFO
   INCORRECTE». Passa quan el 0-INFO té un delay fals (277: −0,76; 308: −2,45).

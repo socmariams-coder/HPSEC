@@ -1333,7 +1333,7 @@ def test_restore_original_delay_308():
 def test_linia_base_checks():
     """Comprovacions de línia base DOC (10/12), còpies temporals, valors reals:
     303 (escaló GRAD): KHP2 R2 amb el tram posterior +1.560 sobre el previ → avís (3);
-    KHP en desacord → delay no mesurat + BLOCKER. 298 (règim antic): blancs per àrea.
+    KHP2 R1 sense pic de patró no compta → delay de R2. 298 (règim antic): blancs per àrea.
     309 (cabal constant): cap avís als KHP; tram previ [-2,0) sense cua (< 2 ppb).
     308 (BP): MQ1 R1 (blanc després de KHP) pendent del tram previ ≈ −10 ppb/min;
     les mostres LQ sense avisos; arrissat dels blancs reportat."""
@@ -1357,14 +1357,13 @@ def test_linia_base_checks():
               k is not None and 1400 < k["post_minus_base"] < 1700 and k["warn_prepost"])
         check("303: l'escaló es veu als blancs (tram lluny > 20 min a MQ1 R1/R2)",
               all((row(r["rows"], "MQ1", rp) or {}).get("longest_far_run_min", 0) > 20 for rp in (1, 2)))
-        # KHP2 R1 sense pic de patró (−8,92) i R2 (−6,52) no coincideixen: no es
-        # promitgen (abans −7,72 «mesurat»); s'aparten de les hores (−7,36) → BLOCKER
+        # KHP2 R1 sense pic de patró no compta; R2 sola (−6,52) a 0,84 min de les
+        # hores (< 2) → es fa servir amb avís, sense BLOCKER (abans −7,72 = mitjana)
         dl = hi.measure_doc_delay(imp["bp_alignment"])
         print(f"    303 delay: {dl['source']}; rèpliques {dl.get('replicas')}")
-        check("303: KHP en desacord → delay no mesurat (= hores −7,363) i BLOCKER",
-              not dl["measured"] and abs(dl["delay_min"] + 7.363) < 1e-3 and dl["blocker"]
-              and any(a.get("code") == "IMP_KHP_DELAY_DISAGREE" and a.get("severity") == "blocker"
-                      for a in imp.get("warnings_structured", [])))
+        check("303: delay = KHP2 R2 (−6,52), una sola rèplica, sense BLOCKER",
+              dl["measured"] and abs(dl["delay_min"] + 6.525) < 0.01 and dl["single_replica"]
+              and not dl["blocker"])
     with _SandboxSeq("298_SEQ") as seq:
         # Règim antic (base 32 ppb): escaló de 6–8 ppb que integra ~260 (32–77 min) ≈
         # 1 ppm de KHP. Sense el sòl de 10 ppb, els 3 blancs avisen per àrea.
@@ -1404,6 +1403,71 @@ def test_linia_base_checks():
               len(lq) == 16 and not any(x["warn_end"] or x["warn_blank_area"] for x in lq))
         check("308: tram previ acaba a 0 i el BP no té tram posterior",
               r["params"]["pre_to_min"] == 0.0 and all(x["post_minus_base"] is None for x in r["rows"]))
+
+
+def test_delay_khp_validesa_303():
+    """303 (10/12): KHP2 R1 sense pic de patró (254 a 15,4 min, 11 % del típic) no
+    compta; delay = R2 (−6,52) amb avís «una sola rèplica», sense BLOCKER. Verificar:
+    columna 'Compta per al delay' i botó de tria (desa CHECK/khp_delay_choice.json,
+    reimporta i la tria mana). Còpia temporal."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    if not os.path.isdir(os.path.join(DADES3, "303_SEQ")):
+        print("\n[delay KHP 303] (saltat)")
+        return
+    print("\n[delay KHP 303] (còpia temporal)")
+    import hpsec_import as hi
+    from hpsec_calibrate import calibrate_from_import
+    with _SandboxSeq("303_SEQ") as seq:
+        imp = hi.import_sequence(seq)
+        md = hi.measure_doc_delay(imp["bp_alignment"])
+        print("    ", md["source"], [(r["rep"], r["valid"], r["reason"]) for r in md["replicas"]])
+        check("303: delay = KHP2 R2 −6,52±0,05, mesurat, una sola rèplica, sense BLOCKER",
+              md["measured"] and abs(md["delay_min"] + 6.52) < 0.05 and md["single_replica"]
+              and not md["blocker"] and imp.get("warning_level") != "blocker")
+        check("303: KHP2 R1 no compta (pic 254 massa baix) i avís a l'import",
+              [r["valid"] for r in md["replicas"]] == [False, True]
+              and any("no compten" in w for w in imp["warnings"])
+              and any("una sola rèplica" in w for w in imp["warnings"]))
+        res = calibrate_from_import(imp)
+        from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
+        app = QApplication.instance() or QApplication([])  # noqa: F841
+
+        class _MW(QWidget):
+            seq_path = seq
+            imported_data = imp
+            sibling_imported = {}
+
+            def set_status(self, *a, **k):
+                pass
+
+            def __getattr__(self, n):
+                return None
+        from gui.widgets.calibrate_panel.panel import CalibratePanel
+        p = CalibratePanel(_MW())
+        p._update_toc_alignment(res)
+        t = p._toc_khp_table
+        col = {t.item(i, 1).text(): t.item(i, 8).text() for i in range(t.rowCount())}
+        print("    taula:", col, "|", p._toc_delay_summary.text()[:120])
+        check("Verificar: R1 'no — pic 254 massa baix', R2 'sí'",
+              col.get("1", "").startswith("no") and col.get("2") == "sí")
+        check("Verificar: resum amb el delay de la regla (−6,52, una sola rèplica)",
+              "-6.52" in p._toc_delay_summary.text() and "una sola" in p._toc_delay_summary.text())
+        emitted = []
+        p.delay_corrected.connect(lambda: emitted.append(1))
+        row = next(i for i in range(t.rowCount()) if t.item(i, 1).text() == "2")
+        t.selectRow(row)
+        _q = QMessageBox.question
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.Yes)
+        try:
+            p._on_khp_choice()
+        finally:
+            QMessageBox.question = _q
+        fp = os.path.join(seq, "CHECK", hi.KHP_DELAY_CHOICE_FILE)
+        check("botó: desa CHECK/khp_delay_choice.json (KHP2 R2) i demana reimportar",
+              os.path.exists(fp) and json.load(open(fp, encoding="utf-8"))["replica"] == "2" and emitted)
+        d2 = hi.measure_doc_delay(hi.import_sequence(seq)["bp_alignment"])
+        check("després de reimportar, la tria mana (usuària, −6,52)",
+              d2.get("user_choice") and abs(d2["delay_min"] + 6.52) < 0.05)
 
 
 def test_vistes_alineacio_verificar_309():
@@ -1514,7 +1578,8 @@ if __name__ == "__main__":
               test_bp_etiquetes_temps_254,
               test_bp_delay_idempotent_308,
               test_restore_original_delay_308,
-              test_linia_base_checks):
+              test_linia_base_checks,
+              test_delay_khp_validesa_303):
         try:
             t()
         except Exception as e:

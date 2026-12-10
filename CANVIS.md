@@ -837,3 +837,35 @@ règim antic (DOC total i LMW de COLUMN GRAD).
 seus CSV a `_verificacio/` eliminats; queda la carpeta buida (bloquejada pel procés).
 
 **Tests:** suite **199/199 OK**, guarda Dades3: 0 fitxers canviats.
+
+---
+
+## 2026-12-10 (6) — Rèpliques KHP sense pic de patró no compten; tria de rèplica a Verificar
+
+**CORRECCIÓ de l'entrada (5):** vaig suggerir que la recta de columna antiga podia portar el
+fons a dins. No: la calibració activa (`CAL_20260626_092621_DIRECT`, REG_20260129) té
+rf 793,9 → 318 per ppm a 400 µL = àrea del PIC sol del KHP (298: 319/ppm), intercept 28,88
+(si portés el fons rondaria 300). La incoherència és **pic a la recta vs àrea total a les
+mostres**: a la 298 el fons (32–77 min) és ~27 % de l'àrea total de les mostres. Afecta
+LMW (32–78,65) i DOC total de COLUMN GRAD; BioP/HS/BB/SB acaben abans del min 32.
+
+**Regla del delay DOC (revisió):**
+- Rèplica KHP vàlida només si té pic de 254 de patró: alçada/conc ≥ 25 % de la típica de la
+  SEQ (`KHP_MIN_HEIGHT_FRAC`) i retenció a ≤ 1 min de la típica (`KHP_MAX_RT_DEV_MIN`).
+- Una sola vàlida → s'usa, avís «una sola rèplica». BLOCKER només si s'aparta > 2 min
+  (`DELAY_HOURS_TOL_MIN`, abans 0,5) de les hores, o vàlides en desacord fora d'aquest marge.
+- Sortida sempre: tria de la usuària a Verificar (`CHECK/khp_delay_choice.json`), que mana.
+- 303: KHP2 R1 no compta (pic 254 = 11 % del típic, a 15,4 min) → delay −6,525 (R2,
+  revisora −6,46), avís, sense BLOCKER. 292 (11/12) i 309 (2/2) sense canvi.
+
+**Fitxers:** `hpsec_import.py` (`_khp_replica_validity`, `measure_doc_delay`,
+`apply_khp_delay_choice`, `save_khp_delay_choice`, `khp_delay_messages`; aplicat a l'import
+i a `ensure_data_loaded`), `hpsec_warnings.py` (IMP_KHP_DELAY_DISAGREE: text i acció),
+`gui/widgets/calibrate_panel/panel.py` (columna «Compta per al delay», resum amb la mateixa
+regla, botons «Usar la rèplica seleccionada per al delay» / «Treure la tria»),
+`FLUX_DADES.md` §3c, `test_robustesa_audit.py` (`test_delay_khp_validesa_303`, GUI offscreen).
+
+**Tests:** suite **205/205 OK**, guarda Dades3: 0 fitxers canviats.
+
+**Pendent:** decisió sobre l'àrea de les mostres de COLUMN GRAD (pic vs total); etiqueta a
+Analitzar i FAIR (BP); BLOCKER KHP ±25 %; calibració per règim; pla de continu únic.

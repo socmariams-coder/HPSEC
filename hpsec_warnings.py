@@ -91,13 +91,13 @@ ANOMALY_CATALOG = {
     },
     "IMP_KHP_DELAY_DISAGREE": {
         "severity": WarningLevel.BLOCKER,
-        "label": "Delay DOC: KHP en desacord",
+        "label": "Delay DOC no fiable (KHP)",
         "icon": "!",
-        "description": "Les rèpliques KHP donen delays DOC que difereixen > 0,3 min i s'aparten del delay per hores; no es promitgen",
+        "description": "El delay DOC dels KHP vàlids s'aparta > 2 min del delay per hores, o els KHP vàlids no coincideixen fora d'aquest marge; no es promitgen",
         "stage": "import",
         "repairable": False,
         "invalidates": False,
-        "action": "Revisar el KHP (pic de patró a 254) i el 0-INFO; excloure la rèplica dolenta",
+        "action": "Triar a Verificar la rèplica KHP vàlida (vista crua); es desa a CHECK/khp_delay_choice.json",
     },
     "IMP_FILE_CHANGED": {
         "severity": WarningLevel.WARNING,

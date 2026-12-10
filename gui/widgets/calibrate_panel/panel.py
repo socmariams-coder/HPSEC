@@ -618,11 +618,13 @@ class CalibratePanel(QWidget):
         toc_align_layout.addLayout(slider_row)
 
         # Taula KHP: pic 254, pic DOC (amb el delay aplicat), diferència, delay mesurat
-        self._toc_khp_table = QTableWidget(0, 9)
+        self._toc_khp_table = QTableWidget(0, 10)
         self._toc_khp_table.setHorizontalHeaderLabels([
             "Mostra", "Rèp", "Línia", "Pic 254 (min)", "Pic DOC (min)",
             "DOC−254 (min)", "DOC−254 amb delay esperat", "Delay mesurat (min)",
-            "Fitxer DAD / UIB"])
+            "Compta per al delay", "Fitxer DAD / UIB"])
+        self._toc_khp_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self._toc_khp_table.setSelectionMode(QTableWidget.SingleSelection)
         self._toc_khp_table.verticalHeader().setVisible(False)
         self._toc_khp_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._toc_khp_table.setToolTip(
@@ -633,6 +635,20 @@ class CalibratePanel(QWidget):
         self._toc_khp_table.horizontalHeader().setStretchLastSection(True)
         self._toc_khp_table.setMaximumHeight(170)
         toc_align_layout.addWidget(self._toc_khp_table)
+        # Sortida de qualsevol bloqueig del delay: la usuària tria la rèplica KHP
+        # (es desa a CHECK/khp_delay_choice.json, mai al MasterFile) i es reimporta.
+        _choice_row = QHBoxLayout()
+        self._khp_choice_btn = QPushButton("Usar la rèplica seleccionada per al delay")
+        self._khp_choice_btn.setToolTip(
+            "Fixa el delay DOC de la seqüència amb aquesta rèplica KHP (mira-la abans a la\n"
+            "vista crua). Es desa a CHECK/khp_delay_choice.json i es reimporta.")
+        self._khp_choice_btn.clicked.connect(self._on_khp_choice)
+        self._khp_choice_clear_btn = QPushButton("Treure la tria")
+        self._khp_choice_clear_btn.clicked.connect(self._on_khp_choice_clear)
+        _choice_row.addWidget(self._khp_choice_btn)
+        _choice_row.addWidget(self._khp_choice_clear_btn)
+        _choice_row.addStretch(1)
+        toc_align_layout.addLayout(_choice_row)
         self._toc_delay_summary = QLabel()
         self._toc_delay_summary.setStyleSheet("font-size: 11px; padding: 2px 4px;")
         toc_align_layout.addWidget(self._toc_delay_summary)
@@ -2729,6 +2745,17 @@ class CalibratePanel(QWidget):
         cache = self._bp_align_cache
         rows = khp_rows(cache, offset)
         tbl = self._toc_khp_table
+        # Validesa i delay amb LA MATEIXA regla que l'import (measure_doc_delay)
+        _imp = getattr(self.main_window, 'imported_data', None) or {}
+        _al = _imp.get('bp_alignment') or {}
+        md = {}
+        if _al:
+            from hpsec_import import measure_doc_delay
+            md = measure_doc_delay(_al)
+        valid_by = {(str(x['name']), str(x['rep'])): x for x in md.get('replicas', [])}
+        _ch = _al.get('khp_delay_choice') or {}
+        chosen = (str(_ch.get('sample')), str(_ch.get('replica'))) if _ch else None
+        self._khp_choice_clear_btn.setVisible(bool(chosen))
         tbl.setRowCount(len(rows))
         f = lambda v: "—" if v is None else f"{v:.2f}"  # noqa: E731
         for i, r in enumerate(rows):
@@ -2737,13 +2764,22 @@ class CalibratePanel(QWidget):
                     "—" if r['diff'] is None else f"{r['diff']:+.2f}",
                     "—" if r['diff_expected'] is None else f"{r['diff_expected']:+.2f}",
                     f(r['delay_meas']),
-                    f"{r['dad_file'] or 'SENSE DAD'} / {r['uib_file'] or '—'}"]
+                    "", f"{r['dad_file'] or 'SENSE DAD'} / {r['uib_file'] or '—'}"]
+            vr = valid_by.get((str(r['name']), str(r['rep'])))
+            if vr is not None:
+                vals[8] = "sí" if vr['valid'] else "no — " + vr['reason']
+            if chosen and (str(r['name']), str(r['rep'])) == chosen:
+                vals[8] = "TRIADA"
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c in (3, 4, 5, 6, 7):
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                if c == 8 and not r['dad_file']:
+                if c == 9 and not r['dad_file']:
                     it.setForeground(QColor('#B91C1C'))
+                if c == 8 and v.startswith("no"):
+                    it.setForeground(QColor('#B91C1C'))
+                if c == 0:
+                    it.setData(Qt.UserRole, (str(r['name']), str(r['rep'])))
                 tbl.setItem(i, c, it)
         tbl.resizeColumnsToContents()
         tbl.setVisible(bool(rows))
@@ -2751,13 +2787,49 @@ class CalibratePanel(QWidget):
         parts = []
         if exp is not None:
             parts.append(f"<b>Delay esperat</b> ({src or '?'}): {exp:.2f} min")
-        if med is not None:
+        if md:
+            if md.get('measured'):
+                parts.append(f"<b>Mesurat</b>: {md['delay_min']:.2f} min — {md.get('source')}")
+                if exp is not None:
+                    parts.append(f"<b>Diferència</b>: {md['delay_min'] - exp:+.2f} min")
+            else:
+                parts.append(f"<b style='color:#B91C1C'>No mesurat</b>: {md.get('source')}")
+            if md.get('blocker'):
+                parts.append("<b style='color:#B91C1C'>BLOQUEJAT</b>: tria la rèplica KHP vàlida")
+        elif med is not None:
             parts.append(f"<b>Mesurat</b> (mediana de {n} KHP): {med:.2f} min")
-        if exp is not None and med is not None:
-            parts.append(f"<b>Diferència</b>: {med - exp:+.2f} min")
         if not parts:
             parts.append("Sense KHP amb pic DOC i 254 mesurats.")
         self._toc_delay_summary.setText("  |  ".join(parts))
+
+    def _on_khp_choice(self):
+        """Desa la rèplica KHP triada per al delay i reimporta (sortida del blocker)."""
+        from PySide6.QtWidgets import QMessageBox
+        seq_path = getattr(self.main_window, "seq_path", None)
+        row = self._toc_khp_table.currentRow()
+        it = self._toc_khp_table.item(row, 0) if row >= 0 else None
+        key = it.data(Qt.UserRole) if it is not None else None
+        if not seq_path or not key:
+            QMessageBox.information(self, "Delay", "Selecciona primer una fila KHP de la taula.")
+            return
+        if QMessageBox.question(
+                self, "Delay DOC",
+                f"Fixar el delay DOC de la seqüència amb {key[0]} R{key[1]}?\n\n"
+                "Es desa a CHECK/khp_delay_choice.json (el MasterFile no es toca) i es reimporta.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        from hpsec_import import save_khp_delay_choice
+        save_khp_delay_choice(seq_path, key[0], key[1])
+        self.delay_corrected.emit()
+
+    def _on_khp_choice_clear(self):
+        import os
+        from hpsec_import import KHP_DELAY_CHOICE_FILE
+        seq_path = getattr(self.main_window, "seq_path", None)
+        fp = os.path.join(seq_path or "", "CHECK", KHP_DELAY_CHOICE_FILE)
+        if seq_path and os.path.exists(fp):
+            os.remove(fp)
+            self.delay_corrected.emit()
 
     def _draw_toc_alignment_chart(self):
         """Dibuixa la vista triada (continu, KHP en panells o una injecció)

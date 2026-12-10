@@ -3519,7 +3519,9 @@ _CONT_FILE_RE = re.compile(r'^(?P<name>.+)_(?P<rep>\d+)(?:_(?P<sig>[A-Za-z]{2,}\
 UIB_FLUSH_EXPECTED_MIN = 3.637   # retard intern dels CSV UIB exportats en cru (t0 ≈ 0)
 ALIGN_OUTLIER_MIN = 0.3          # rèplica KHP que s'aparta de la mediana → marcada
 UIB_EXPECTED_TOL_MIN = 0.5       # mesura UIB vs esperat per origen del CSV → avís
-DELAY_HOURS_TOL_MIN = 0.5        # KHP sense acord i rèplica a > 0,5 min de les hores → BLOCKER
+DELAY_HOURS_TOL_MIN = 2.0        # delay KHP a > 2 min de les hores (o KHP en desacord) → BLOCKER
+KHP_MIN_HEIGHT_FRAC = 0.25       # pic 254 del KHP < 25 % del típic (per conc.) → rèplica no vàlida
+KHP_MAX_RT_DEV_MIN = 1.0         # pic 254 del KHP a > 1 min de la retenció típica → no vàlida
 
 
 def _is_khp_name(name):
@@ -3563,17 +3565,46 @@ def measure_uib_offset(per_injection):
     return out
 
 
+def _khp_replica_validity(vals):
+    """Rèpliques KHP vàlides per mesurar el delay: cal un pic de 254 de PATRÓ.
+    Invàlida si (a) l'alçada del 254 normalitzada per concentració és < 25 % de la
+    mediana dels KHP de la SEQ, o (b) la retenció del 254 s'aparta > 1 min de la
+    mediana de les rèpliques que passen (a). 303: KHP2 R1 alçada 2,4 vs 41,5 i pic a
+    15,4 min vs 21,0 → invàlida. Retorna llista de (p, v, valid, motiu)."""
+    norm = []
+    for p, v in vals:
+        c = extract_khp_conc(p.get('name') or '') or None
+        h = p.get('y_dad_peak')
+        norm.append((h / c) if (h is not None and c) else None)
+    ref_h = np.median([n for n in norm if n is not None]) if any(n is not None for n in norm) else None
+    out = []
+    for (p, v), n in zip(vals, norm):
+        if ref_h and n is not None and n < KHP_MIN_HEIGHT_FRAC * ref_h:
+            out.append((p, v, False, 'pic 254 massa baix (%.0f %% del típic)' % (100 * n / ref_h)))
+        else:
+            out.append((p, v, True, ''))
+    rts = [p.get('t_dad_peak_rel') for p, v, ok, _ in out if ok and p.get('t_dad_peak_rel') is not None]
+    if rts:
+        ref_t = float(np.median(rts))
+        out = [(p, v, False, 'pic 254 a %.1f min (típic %.1f)' % (p['t_dad_peak_rel'], ref_t))
+               if ok and p.get('t_dad_peak_rel') is not None
+               and abs(p['t_dad_peak_rel'] - ref_t) > KHP_MAX_RT_DEV_MIN else (p, v, ok, why)
+               for p, v, ok, why in out]
+    return out
+
+
 def measure_doc_delay(alignment):
     """Delay DOC directe (TOC) de la seqüència, mesurat amb els KHP en temps de
     rellotge (pic 254 → pic DOC).
 
-    Regla d'ACORD (10/12): les rèpliques NO es promitgen si no coincideixen. Es
-    queden les que són a ≤ 0,3 min de la mediana; cal que n'hi hagi ≥ 2 i almenys la
-    meitat (una sola rèplica KHP també val). Sense acord → no hi ha delay «mesurat»:
-    s'usa l'esperat (0-INFO/hores) i, si alguna rèplica s'aparta de les hores més de
-    DELAY_HOURS_TOL_MIN, 'blocker' = True (303: KHP2 R1 sense pic de patró −8,92,
-    R2 −6,52, hores −7,36; la mitjana −7,72 sortia com a «mesurada»).
-    Sense KHP → esperat i measured=False."""
+    1. Només compten les rèpliques KHP amb pic de 254 de patró (_khp_replica_validity).
+    2. Acord: es queden les vàlides a ≤ 0,3 min de la mediana; cal ≥ 2 i la meitat.
+       No es promitgen rèpliques en desacord.
+    3. Una sola vàlida: s'usa, amb avís «una sola rèplica» (303: KHP2 R2 −6,52).
+    4. Sense acord, o la mesura a > DELAY_HOURS_TOL_MIN (2 min) de les hores: delay
+       esperat i 'blocker' = True. Sortida: la usuària tria la rèplica
+       (alignment['khp_delay_choice'] = {'sample', 'replica'}), que mana sempre.
+    Sense KHP vàlid → esperat i measured=False (avís, no blocker)."""
     per = alignment.get('per_injection') or []
     # delay_clock: cerca simètrica al voltant de l'esperat (funciona amb rellotges
     # desfasats); delay_real com a reserva per a alineacions antigues sense el camp.
@@ -3581,37 +3612,118 @@ def measure_doc_delay(alignment):
             for p in per if _is_khp_name(p.get('name'))
             and (p.get('delay_clock') is not None or p.get('delay_real') is not None)]
     exp = alignment.get('delay_expected')
+    src_exp = alignment.get('delay_expected_source') or '?'
 
-    def _rep(p, v):
+    def _rep(p, v, ok=True, why=''):
         return {'name': p.get('sample') or p.get('name'),
-                'rep': p.get('replica') or p.get('rep'), 'value_min': round(float(v), 3)}
-    if vals:
-        allv = [v for _, v in vals]
+                'rep': p.get('replica') or p.get('rep'), 'value_min': round(float(v), 3),
+                'valid': bool(ok), 'reason': why}
+
+    def _phys(d):
+        if alignment.get('delay_expected_source') == 'hores' and exp is not None:
+            return d - (float(exp) - UIB_FLUSH_EXPECTED_MIN)
+        return None
+
+    def _far(d):
+        return exp is not None and abs(d - float(exp)) > DELAY_HOURS_TOL_MIN
+    checked = _khp_replica_validity(vals)
+    reps = [_rep(p, v, ok, why) for p, v, ok, why in checked]
+    # Tria manual de la usuària: mana sempre (sortida de qualsevol blocker)
+    ch = alignment.get('khp_delay_choice') or {}
+    if ch:
+        for p, v, ok, why in checked:
+            if (str(p.get('sample') or p.get('name')) == str(ch.get('sample'))
+                    and str(p.get('replica') or p.get('rep')) == str(ch.get('replica'))):
+                return {'delay_min': float(v), 'physical_delay_min': _phys(float(v)),
+                        'measured': True, 'n': 1, 'n_khp': len(vals), 'blocker': False,
+                        'single_replica': True, 'user_choice': True, 'replicas': reps, 'outliers': [],
+                        'source': 'KHP %s R%s triada per la usuària' % (ch.get('sample'), ch.get('replica'))}
+    valid = [(p, v) for p, v, ok, _ in checked if ok]
+    if valid:
+        allv = [v for _, v in valid]
         med_all = float(np.median(allv))
-        agree = [(p, v) for p, v in vals if abs(v - med_all) <= ALIGN_OUTLIER_MIN]
-        need = 1 if len(vals) == 1 else max(2, int(np.ceil(len(vals) / 2.0)))
+        agree = [(p, v) for p, v in valid if abs(v - med_all) <= ALIGN_OUTLIER_MIN]
+        need = 1 if len(valid) == 1 else max(2, int(np.ceil(len(valid) / 2.0)))
         if len(agree) >= need:
             med = float(np.median([v for _, v in agree]))
-            # Delay FÍSIC = net − desfàs de rellotges (esperat per hores = 3,637 + desfàs)
-            phys = None
-            if alignment.get('delay_expected_source') == 'hores' and exp is not None:
-                phys = med - (float(exp) - UIB_FLUSH_EXPECTED_MIN)
-            return {'delay_min': med, 'physical_delay_min': phys, 'measured': True,
-                    'n': len(agree), 'n_khp': len(vals), 'blocker': False,
-                    'source': 'KHP (mediana de %d/%d, rellotge)' % (len(agree), len(vals)),
-                    'replicas': [_rep(p, v) for p, v in vals],
-                    'outliers': [_rep(p, v) for p, v in vals if abs(v - med) > ALIGN_OUTLIER_MIN]}
-        blocker = exp is not None and any(abs(v - float(exp)) > DELAY_HOURS_TOL_MIN for v in allv)
+            single = len(agree) == 1
+            far = _far(med)
+            return {'delay_min': exp if far else med,
+                    'physical_delay_min': None if far else _phys(med),
+                    'measured': not far, 'n': len(agree), 'n_khp': len(vals),
+                    'blocker': bool(far), 'single_replica': single, 'user_choice': False,
+                    'replicas': reps,
+                    'source': (('KHP a %.2f min de les hores (> %.1f): esperat (%s)'
+                                % (med - float(exp), DELAY_HOURS_TOL_MIN, src_exp)) if far else
+                               ('KHP (una sola rèplica vàlida, rellotge)' if single else
+                                'KHP (mediana de %d/%d, rellotge)' % (len(agree), len(vals)))),
+                    'outliers': [_rep(p, v) for p, v in valid if abs(v - med) > ALIGN_OUTLIER_MIN]}
         return {'delay_min': exp, 'physical_delay_min': None, 'measured': False,
-                'n': 0, 'n_khp': len(vals), 'blocker': bool(blocker),
-                'source': 'esperat (%s) — KHP en desacord (%s): alineació no mesurada'
-                          % (alignment.get('delay_expected_source') or '?',
-                             ', '.join('%.2f' % v for v in allv)),
-                'replicas': [_rep(p, v) for p, v in vals], 'outliers': []}
-    return {'delay_min': exp, 'measured': False, 'n': 0, 'n_khp': 0, 'outliers': [],
-            'replicas': [], 'blocker': False,
-            'source': 'esperat (%s) — alineació no mesurada'
-                      % (alignment.get('delay_expected_source') or '?')}
+                'n': 0, 'n_khp': len(vals), 'blocker': exp is not None and any(_far(v) for v in allv),
+                'single_replica': False, 'user_choice': False, 'replicas': reps, 'outliers': [],
+                'source': 'esperat (%s) — KHP vàlids en desacord (%s): alineació no mesurada'
+                          % (src_exp, ', '.join('%.2f' % v for v in allv))}
+    return {'delay_min': exp, 'physical_delay_min': None, 'measured': False, 'n': 0,
+            'n_khp': len(vals), 'blocker': False, 'single_replica': False, 'user_choice': False,
+            'replicas': reps, 'outliers': [],
+            'source': 'esperat (%s) — %s: alineació no mesurada'
+                      % (src_exp, 'cap KHP amb pic de patró' if vals else 'sense KHP')}
+
+
+KHP_DELAY_CHOICE_FILE = "khp_delay_choice.json"
+
+
+def apply_khp_delay_choice(imported_data):
+    """Llegeix <SEQ>/CHECK/khp_delay_choice.json (tria de rèplica KHP per al delay
+    DOC, feta a Verificar) i la posa a bp_alignment['khp_delay_choice']."""
+    al = imported_data.get("bp_alignment") or {}
+    seq = imported_data.get("seq_path")
+    if not al or not seq:
+        return None
+    fp = os.path.join(seq, "CHECK", KHP_DELAY_CHOICE_FILE)
+    try:
+        with open(fp, encoding="utf-8") as f:
+            ch = json.load(f)
+        if ch.get("sample") and ch.get("replica") is not None:
+            al["khp_delay_choice"] = {"sample": ch["sample"], "replica": str(ch["replica"])}
+            return al["khp_delay_choice"]
+    except (OSError, ValueError):
+        pass
+    al.pop("khp_delay_choice", None)
+    return None
+
+
+def save_khp_delay_choice(seq_path, sample, replica):
+    """Desa la tria de rèplica KHP per al delay (CHECK/, no el MasterFile)."""
+    d = os.path.join(seq_path, "CHECK")
+    os.makedirs(d, exist_ok=True)
+    fp = os.path.join(d, KHP_DELAY_CHOICE_FILE)
+    with open(fp, "w", encoding="utf-8") as f:
+        json.dump({"sample": sample, "replica": str(replica),
+                   "when": datetime.now().isoformat(timespec="seconds")}, f, indent=1)
+    return fp
+
+
+def khp_delay_messages(alignment):
+    """Avisos del delay DOC per a l'import: [(missatge, codi_anomalia o None)]."""
+    md = measure_doc_delay(alignment)
+    inval = [r for r in md.get("replicas", []) if not r.get("valid")]
+    out = []
+    if inval:
+        out.append(("Delay DOC: rèpliques KHP sense pic de patró, no compten: %s."
+                    % "; ".join("%s R%s (%s)" % (r["name"], r["rep"], r["reason"]) for r in inval), None))
+    if md.get("blocker"):
+        out.append(("Delay DOC no fiable: %s. Rèpliques: %s. Tria la rèplica KHP vàlida a Verificar "
+                    "(vista crua) per desbloquejar."
+                    % (md.get("source"), ", ".join("%s R%s %.2f" % (r["name"], r["rep"], r["value_min"])
+                                                     for r in md.get("replicas", []))),
+                    "IMP_KHP_DELAY_DISAGREE"))
+    elif md.get("single_replica") and not md.get("user_choice"):
+        out.append(("Delay DOC mesurat amb una sola rèplica KHP vàlida (%.2f min)."
+                    % md["delay_min"], None))
+    elif not md.get("measured") and md.get("n_khp"):
+        out.append(("Delay DOC no mesurat: %s." % md.get("source"), None))
+    return out
 
 
 def bp_time_offsets(imported_data):
@@ -5268,20 +5380,15 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     result["master_data"]["toc"] = toc_df
                 n_dad = build_bp_continuous_dad254(result)
                 if n_dad > 0:
-                    # Delay DOC: KHP en desacord i contradient les hores → BLOCKER
-                    _md = measure_doc_delay(result.get("bp_alignment") or {})
-                    if _md.get("blocker"):
-                        _msg = ("Delay DOC no fiable: les rèpliques KHP no coincideixen (%s min) i "
-                                "s'aparten del delay per hores (%.2f). No es promitgen. Revisar "
-                                "el KHP (pic de patró) abans de continuar."
-                                % (", ".join("%s R%s %.2f" % (r["name"], r["rep"], r["value_min"])
-                                             for r in _md.get("replicas", [])),
-                                   float((result.get("bp_alignment") or {}).get("delay_expected") or 0)))
+                    # Delay DOC: tria de la usuària (si n'hi ha) + avís / BLOCKER
+                    apply_khp_delay_choice(result)
+                    for _msg, _code in khp_delay_messages(result.get("bp_alignment") or {}):
                         result.setdefault("warnings", []).append(_msg)
-                        from hpsec_warnings import create_anomaly as _mk_anom
-                        _an = _mk_anom("IMP_KHP_DELAY_DISAGREE", details=_md)
-                        _an["message"] = _msg
-                        result.setdefault("warnings_structured_extra", []).append(_an)
+                        if _code:
+                            from hpsec_warnings import create_anomaly as _mk_anom
+                            _an = _mk_anom(_code)
+                            _an["message"] = _msg
+                            result.setdefault("warnings_structured_extra", []).append(_an)
                     align = result.get("bp_alignment", {})
                     logger.info("BP alignment: %d/%d inj amb DAD, delay med=%.1f drift=%.1f",
                                 align.get('n_with_dad', 0), align.get('n_injections', 0),
@@ -6967,6 +7074,7 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
 
             n_dad = build_bp_continuous_dad254(imported_data)
             if n_dad > 0:
+                apply_khp_delay_choice(imported_data)
                 # reassign NOMÉS BP: retalla finestres ~11 min (cadència bypass); en
                 # COLUMN (injeccions ~78 min) retallaria el DOC. L'overlay (build) val
                 # per COLUMN, la reassignació no.
