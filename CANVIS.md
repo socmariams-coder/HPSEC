@@ -750,3 +750,33 @@ a COLUMN i BP, cap delay escrit al MasterFile. Pla, sense codi; comparació en p
 
 **Incident:** l'11:23 vaig regenerar el 4-TOC_CALC de la 308 executant una comprovació sobre
 Dades3. Regla: comprovacions sempre sobre còpia (`_SandboxSeq`).
+
+---
+
+## 2026-12-10 (4) — Línia base = tram previ (COLUMN i BP) + tres comprovacions
+
+**Correcció de la revisió:** la distinció COLUMN/BP del tram previ es retira. Mesurat a
+303/306/309 (i 298): mediana (tram previ −2..0 − línia base posterior 2..8 min) = 5 / 0 /
+0 ppb (298: 0,2). `PLAN_CONTINUO_UNICO.md`: tram previ de 2 min igual a tots dos modes.
+
+**Nou `hpsec_baseline_checks.py`** (només lectura: 2-TOC, 1-HPLC-SEQ, delay per hores,
+ignora la fila Suite). Per injecció: base = mediana del tram previ; tolerància =
+màx(`tol_abs_ppb`=2, `tol_rel`=5 % de la base, `k_noise`=4×soroll). Avisos:
+`BLANC_LLUNY_BASE` (blanc amb tram seguit lluny > 10 min), `FINAL_NO_TORNA` (últims 3 min
+vs base), `PREVI_NE_POSTERIOR`. Tots els llindars són paràmetres (CLI i dataclass).
+CSV per injecció a `_verificacio/linia_base_<SEQ>.csv` + `linia_base_resum.csv`.
+
+**Resultats (per defecte):** % del temps a prop de la base, mediana: 309 77 %, 303 38 %,
+306 37 %, 298 33 %. Barrit `tol_rel` 1–15 %: la 309 se separa a partir del 5 %.
+Avisos previ≠posterior: 303 KHP2 R2 (−1.558 ppb), 306 KHP025 R2 (−90) i KHP05 R2 (−62).
+**298 (règim antic):** el blanc MQ1 està a 32 ppb fins al min 42 i a ~40 ppb del 44 al
+72: escaló de +8 ppb (+25 %), no és un fals positiu. Un llindar absolut no serveix entre
+règims (guany ×13-20); per això és relatiu. Frontera: 298 inj 1 final −2,05 ppb amb tol 2,0.
+306: la base salta entre injeccions consecutives (1.340→660→1.390→805): ho marca el check 2.
+
+**Tests:** `test_linia_base_tram_previ` (17 checks). Suite 206/206 OK (amb
+`PYTHONIOENCODING=utf-8`; sense, 4 tests peten en imprimir «−» a un fitxer cp1252).
+Guarda Dades3: 0 fitxers canviats.
+
+**Pendent:** tolerància no provada en BP; integrar els avisos al tall del continu quan
+s'implementi.

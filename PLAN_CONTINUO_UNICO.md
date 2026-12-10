@@ -17,8 +17,13 @@ con delay supuesto + correcciones posteriores.
    - Si el KHP mide un delay lejos del de horas (más de, por ejemplo, 2 min), aviso, pero manda el KHP.
 3. **Cortar** cada inyección del continuo ya encajado (`t − Δ`), con el **minuto 0 en la inyección** para las tres señales. Igual en COLUMN y BP.
    - Cada inyección se corta desde su inicio hasta el de la siguiente.
-   - Se añade un tramo previo de línea base, con tiempos negativos, solo para estimar la línea base. Hace falta en BP, donde el pico llega a ~1,1 min; la duración está por decidir.
+   - Se añade un tramo previo de **2 min** (−2 a 0), con tiempos negativos, solo para estimar la línea base. **Igual en COLUMN y BP**: medido en la 303, la 306 y la 309, la mediana del tramo previo coincide con la línea base posterior (2–8 min) en 5, 0 y 0 ppb (298: 0,2). No se integra.
    - Los límites de integración siguen saliendo de `find_peak_boundaries`.
+   - **Tres comprobaciones con aviso** (`hpsec_baseline_checks.py`, umbrales como parámetro; tolerancia = máx(2 ppb, 5 % de la base, 4×ruido del tramo previo)):
+     1. Blancos: tramo seguido más largo lejos de la base > 10 min → `BLANC_LLUNY_BASE`.
+     2. Nivel final (últimos 3 min) frente a la base → `FINAL_NO_TORNA`.
+     3. Tramo previo frente a la línea base posterior → `PREVI_NE_POSTERIOR`.
+     Valores por inyección en `_verificacio/linia_base_<SEQ>.csv`.
 4. **Nada se escribe en el MasterFile.** El delay es un resultado del import, guardado en el manifest y en `provenance`.
 
 ## Qué sustituye y qué se elimina (tras validar)
@@ -56,6 +61,7 @@ Se mantiene `hpsec_retention`, la deriva de retención entre secuencias anclada 
 
 ## Por decidir
 
-- La duración del tramo previo de línea base en BP. Propuesta: 2 min, solapando la cola de la anterior; no entra en la integración.
+- ~~La duración del tramo previo en BP~~ Decidido: 2 min en COLUMN y BP (medido, ver paso 3).
+- Tolerancia del 5 % en BP: no probada (solo COLUMN: 303, 306, 309, 298).
 - Secuencias sin 254 (antiguas, solo DOC): por horas y «no medida».
 - Umbral del aviso KHP frente a horas (2 min). Y si un KHP muy lejos de horas debe bloquear (BLOCKER) en vez de solo avisar.

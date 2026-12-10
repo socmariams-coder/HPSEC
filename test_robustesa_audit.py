@@ -1401,6 +1401,60 @@ def _vistes_alineacio_309(seq):
         check(f"vista {v} dibuixada", len(p._toc_align_figure.axes) > 0)
 
 
+def test_linia_base_tram_previ():
+    """Línia base = tram previ (-2..0 min), igual a COLUMN i BP, i tres
+    comprovacions amb avís (hpsec_baseline_checks). Dades reals, NOMÉS lectura:
+    303/306 (GRAD, escaló), 309 (cabal constant), 298 (règim antic, base 32 ppb)."""
+    import hpsec_baseline_checks as hb
+    fs = {"303": "303_SEQ/303_SEQ_MasterFile.xlsx",
+          "306": "306_SEQ_CAL/306_SEQ_MasterFile.xlsx",
+          "309": "309_SEQ/309_SEQ_MasterFile.xlsx",
+          "298": "298_SEQ/298_SEQ_MasterFile.xlsx"}
+    if not all(os.path.isfile(os.path.join(DADES3, f)) for f in fs.values()):
+        print("\n[línia base tram previ] (saltat)")
+        return
+    print("\n[línia base tram previ] 303/306/309/298, tres comprovacions")
+    r = {k: hb.check_sequence(hb.load_sequence(os.path.join(DADES3, f)))
+         for k, f in fs.items()}
+
+    def warn(df, i, code):
+        return code in df.loc[df.inj_idx == i, "avisos"].iloc[0]
+
+    # Tram previ = línia base posterior (mediana |previ - post| petita)
+    for k, df in r.items():
+        med = df["dif_previ_menys_post_ppb"].median()
+        check(f"{k}: previ-post mediana petita ({med:.1f} ppb)",
+              abs(med) <= 0.02 * df["base_previ_ppb"].median())
+    # Check 3: la injecció rara de la 303 (KHP2 R2) i cap a la 298
+    check("303 KHP2 R2: PREVI_NE_POSTERIOR", warn(r["303"], 4, "PREVI_NE_POSTERIOR"))
+    check("298: cap PREVI_NE_POSTERIOR",
+          not r["298"]["avisos"].str.contains("PREVI_NE_POSTERIOR").any())
+    # Check 1: separa escaló de cabal constant
+    near = {k: df["pct_temps_a_prop_base"].median() for k, df in r.items()}
+    check(f"309 > 70 % a prop de la base ({near['309']:.0f} %)", near["309"] > 70)
+    for k in ("303", "306", "298"):
+        check(f"{k} < 45 % a prop de la base ({near[k]:.0f} %)", near[k] < 45)
+    check("309 MQ1 (inj 5) sense BLANC_LLUNY_BASE", not warn(r["309"], 5, "BLANC_LLUNY_BASE"))
+    check("306: tots els blancs amb BLANC_LLUNY_BASE",
+          r["306"].loc[r["306"].blanc, "avisos"].str.contains("BLANC_LLUNY_BASE").all())
+    # 298: escaló petit (+8 ppb sobre 32) però real; la tolerància relativa el veu
+    check("298 MQ1: BLANC_LLUNY_BASE (escaló +25 %)", warn(r["298"], 4, "BLANC_LLUNY_BASE"))
+    # Check 2: final no torna a la 303 NaOH1 (+415 ppb); torna a la 298
+    check("303 NaOH1: FINAL_NO_TORNA", warn(r["303"], 13, "FINAL_NO_TORNA"))
+    # 298: només el primer blanc (-2,05 ppb amb tol 2,0: frontera)
+    check("298: FINAL_NO_TORNA només a la inj 1",
+          set(r["298"].loc[r["298"]["avisos"].str.contains("FINAL_NO_TORNA"),
+                           "inj_idx"]) <= {1})
+    # 306: KHP025 R2 i KHP05 R2 (previ != posterior, -90 i -62 ppb)
+    check("306 inj 4 i 6: PREVI_NE_POSTERIOR",
+          warn(r["306"], 4, "PREVI_NE_POSTERIOR") and warn(r["306"], 6, "PREVI_NE_POSTERIOR"))
+    # Paràmetre: el llindar es pot canviar
+    df = hb.check_sequence(hb.load_sequence(os.path.join(DADES3, fs["309"])),
+                           hb.BaselineCheckParams(tol_rel=0.15))
+    check("tol_rel paràmetre: 309 a 15 % > 90 % a prop",
+          df["pct_temps_a_prop_base"].median() > 90)
+
+
 if __name__ == "__main__":
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
     for t in (test_atomic_write_and_cache_poisoning,
@@ -1437,7 +1491,8 @@ if __name__ == "__main__":
               test_vistes_alineacio_verificar_309,
               test_bp_etiquetes_temps_254,
               test_bp_delay_idempotent_308,
-              test_restore_original_delay_308):
+              test_restore_original_delay_308,
+              test_linia_base_tram_previ):
         try:
             t()
         except Exception as e:
