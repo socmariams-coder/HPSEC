@@ -145,6 +145,37 @@ Gràfic DOC (blau) + DAD 254 (verd) + UIB (morat) al llarg de tota la seqüènci
   finestra de files. Només hi surten les rèpliques que porta aquest resultat (en una
   SEQ_CAL, només les de la condició principal).
 
+## 3c. Alineació de temps al 254 (BP i COLUMN) — qui és responsable (10/12)
+
+Referència única: **eix del 254 nm, 0 = injecció**. Mesura per seqüència amb els KHP.
+
+- **UIB** (`measure_uib_offset`, al continu): retard = pic UIB − pic 254 (temps relatius a
+  la injecció, fitxer per injecció), mediana dels KHP; rèpliques a > 0,3 min marcades.
+  L'origen del CSV (t0 ≈ 0 cru → esperat 3,637; t0 ≈ −3,64 ja corregit → esperat 0) NOMÉS
+  dona un avís si la mesura s'aparta > 0,5 min; mai corregeix. Sense KHP: esperat i
+  «no mesurada». S'aplica al continu de Verificar i a les etiquetes BP.
+- **DOC directe** (`measure_doc_delay`): delay = pic 254 → pic DOC en temps de rellotge,
+  mediana dels KHP; > 0,3 min de la mediana → avís. Sense KHP mesurat: el DOC es queda a
+  l'eix de la finestra (NO s'usa l'esperat per etiquetar: inclou el desfàs de rellotges
+  HPLC/TOC i en BP dona posicions absurdes).
+- **BP:** `reassign_bp_by_dad254` (finestra −4/+7 min al voltant del pic esperat, delay
+  per injecció) **només decideix quines files del Sievers van a cada injecció**. L'únic
+  responsable de l'alineació és el delay de seqüència: `bp_time_offsets` escriu per rèplica
+  `t_offset_direct_min` (= t_rellotge(fila inicial) − t_injecció − delay_seq) i
+  `t_offset_uib_min` (= −retard UIB; la UIB ja és a la graella `t_doc` en temps del seu CSV).
+  **Només etiquetes**: senyals, graella, àrees i límits d'integració NO canvien (test:
+  diferència zero a 292/300/308). Consumidors que dibuixen/exporten temps BP han de sumar
+  l'offset (pendent: gràfics d'Analitzar i columnes de temps del FAIR).
+- **COLUMN:** sense canvis. L'anàlisi aplica `shift_direct`/`shift_uib` amb `apply_shift`,
+  que **remostreja** (interpolació + zeros als extrems). Mesurat a la 309 (−2,27 min,
+  dt 4 s): àrea del pic KHP +0,015 % / −0,001 %, màxim −0,05 %; àrea total de finestra
+  +0,3…+0,8 % (entren zeros per un extrem); MQ pic −0,37 %. No tocat.
+- **Fallada coneguda (no arreglada):** a `build_bp_continuous_dad254` la cerca del pic TOC
+  es limita a `delay ≤ cadència − 1`. Amb rellotges HPLC/TOC desfasats (300: −10 min, 308:
+  +40 min) el rang queda buit → cap `delay_real` → `reassign_bp_by_dad254` no s'executa i
+  les finestres BP són les del 4-TOC_CALC per hores. Arreglar-ho canvia finestres i àrees
+  de BP: decisió pendent.
+
 ---
 
 ## 4. Avisos: catàleg únic, tres representacions

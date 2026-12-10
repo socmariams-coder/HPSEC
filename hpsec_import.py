@@ -3516,6 +3516,110 @@ _CONT_FILE_RE = re.compile(r'^(?P<name>.+)_(?P<rep>\d+)(?:_(?P<sig>[A-Za-z]{2,}\
                            re.IGNORECASE)
 
 
+UIB_FLUSH_EXPECTED_MIN = 3.637   # retard intern dels CSV UIB exportats en cru (t0 ≈ 0)
+ALIGN_OUTLIER_MIN = 0.3          # rèplica KHP que s'aparta de la mediana → marcada
+UIB_EXPECTED_TOL_MIN = 0.5       # mesura UIB vs esperat per origen del CSV → avís
+
+
+def _is_khp_name(name):
+    return 'khp' in str(name or '').lower()
+
+
+def measure_uib_offset(per_injection):
+    """Retard UIB → 254 de la seqüència (min), mesurat amb els KHP.
+
+    lag = pic UIB − pic 254, tots dos en temps relatiu a la injecció (fitxers per
+    injecció: no depèn de cap finestra). Mediana dels KHP. L'origen del CSV (t0)
+    només dona el valor ESPERAT (t0 ≈ 0 → cru, 3,637; t0 ≈ −3,64 → ja corregit, 0)
+    per avisar si la mesura no hi quadra; mai corregeix. Sense KHP → esperat i
+    measured=False («alineació no mesurada»)."""
+    t0s = [p['uib_t0'] for p in per_injection if p.get('uib_t0') is not None]
+    if not t0s:
+        return {'offset_min': 0.0, 'measured': False, 'source': 'sense UIB', 'n': 0,
+                'expected_min': None, 'csv_t0_min': None, 'outliers': [], 'warning': None}
+    t0 = float(np.median(t0s))
+    expected = UIB_FLUSH_EXPECTED_MIN if t0 > -1.0 else 0.0
+    exp_src = ("CSV en cru (t0 %.2f): esperat %.2f" % (t0, expected) if expected
+               else "CSV ja corregit (t0 %.2f): esperat 0" % t0)
+    lags = [(p, p['uib_peak_rel'] - p['t_dad_peak_rel']) for p in per_injection
+            if _is_khp_name(p.get('name')) and p.get('uib_peak_rel') is not None
+            and p.get('t_dad_peak_rel') is not None]
+    out = {'expected_min': expected, 'csv_t0_min': t0, 'expected_source': exp_src,
+           'outliers': [], 'warning': None}
+    if lags:
+        off = float(np.median([l for _, l in lags]))
+        out.update(offset_min=off, measured=True, n=len(lags),
+                   source='KHP (mediana de %d)' % len(lags))
+        out['outliers'] = [{'name': p.get('sample') or p.get('name'),
+                            'rep': p.get('replica') or p.get('rep'), 'value_min': round(l, 3)}
+                           for p, l in lags if abs(l - off) > ALIGN_OUTLIER_MIN]
+        if abs(off - expected) > UIB_EXPECTED_TOL_MIN:
+            out['warning'] = ("UIB: retard mesurat pel KHP %.2f min, esperat %.2f per l'origen "
+                              "del CSV (%s). Revisar l'exportació UIB." % (off, expected, exp_src))
+    else:
+        out.update(offset_min=expected, measured=False, n=0,
+                   source='esperat (%s) — alineació no mesurada' % exp_src)
+    return out
+
+
+def measure_doc_delay(alignment):
+    """Delay DOC directe (TOC) de la seqüència, mesurat amb els KHP en temps de
+    rellotge (pic 254 → pic DOC). Mediana; rèpliques a > 0,3 min marcades. Sense
+    KHP → delay esperat (0-INFO/hores) i measured=False."""
+    per = alignment.get('per_injection') or []
+    vals = [(p, p['delay_real']) for p in per
+            if _is_khp_name(p.get('name')) and p.get('delay_real') is not None]
+    if vals:
+        med = float(np.median([v for _, v in vals]))
+        return {'delay_min': med, 'measured': True, 'n': len(vals),
+                'source': 'KHP (mediana de %d, rellotge)' % len(vals),
+                'outliers': [{'name': p.get('sample') or p.get('name'),
+                              'rep': p.get('replica') or p.get('rep'), 'value_min': round(v, 3)}
+                             for p, v in vals if abs(v - med) > ALIGN_OUTLIER_MIN]}
+    exp = alignment.get('delay_expected')
+    return {'delay_min': exp, 'measured': False, 'n': 0, 'outliers': [],
+            'source': 'esperat (%s) — alineació no mesurada'
+                      % (alignment.get('delay_expected_source') or '?')}
+
+
+def bp_time_offsets(imported_data):
+    """Etiquetes de temps per alinear BP al 254 (0 = injecció), SENSE tocar senyals.
+
+    La finestra de reassign_bp_by_dad254 només decideix quines files del Sievers van
+    a cada injecció; l'alineació la fa UN delay per seqüència (measure_doc_delay).
+    Per rèplica: t_alineat_DOC = t_doc + off_direct, amb
+        off_direct = t_rellotge(fila inicial de la finestra) − t_injecció − delay_seq
+    i t_alineat_UIB = t_doc + off_uib (la UIB ja és a la graella t_doc en temps del
+    seu CSV), off_uib = −retard UIB mesurat.
+    Retorna {'delay': {...}, 'uib': {...}, 'per_replica': {(mostra, rèp): {...}}}."""
+    al = (imported_data or {}).get('bp_alignment') or {}
+    if not al:
+        return {}
+    delay = measure_doc_delay(al)
+    uib = al.get('uib_alignment') or measure_uib_offset(al.get('per_injection') or [])
+    t_toc = np.asarray((al.get('toc_continuous') or {}).get('t', []), float)
+    samples = imported_data.get('samples') or {}
+    per = {}
+    for p in al.get('per_injection') or []:
+        s, r = p.get('sample'), p.get('replica')
+        if not s or r is None:
+            continue
+        d = (((samples.get(s) or {}).get('replicas') or {}).get(str(r)) or {}).get('direct') or {}
+        rs = d.get('row_start') if isinstance(d, dict) else None
+        entry = {}
+        # DOC: només si el delay s'ha MESURAT. L'esperat inclou el desfàs entre
+        # rellotges HPLC/TOC i en BP pot donar posicions absurdes (300: −6,36;
+        # 308: 43,64): sense mesura, el DOC es queda a l'eix de la finestra.
+        if delay.get('measured') and rs is not None and len(t_toc):
+            k = int(np.clip(int(rs) - 8, 0, len(t_toc) - 1))
+            entry['t_offset_direct_min'] = float(t_toc[k] - p['t_hplc'] - delay['delay_min'])
+        if uib.get('offset_min') is not None and uib.get('source') != 'sense UIB':
+            entry['t_offset_uib_min'] = float(-(uib.get('offset_min') or 0.0))
+        if entry:
+            per[(s, str(r))] = entry
+    return {'delay': delay, 'uib': uib, 'per_replica': per}
+
+
 def split_parada_files(paths, parada_lines):
     """Separa dels camins els fitxers que pertanyen a una línia PARADA
     ({NOM}_{N}[_SENYAL].CSV amb N = ordre d'aparició del nom, mateixa regla que el
@@ -3908,9 +4012,10 @@ def build_bp_continuous_dad254(result):
 
     # Continu UIB: mateix patró (senyal per injecció al temps HPLC absolut), font
     # CSV/{nom}_{rep}_UIB*.CSV, emparellament EXACTE i un fitxer una sola vegada.
-    uib_segments = []
+    uib_raw = []          # (inj_idx, tr, yv) sense desplaçar
     uib_files_used = []
-    for inj in injs:
+    p_by_idx = {p['inj_idx']: p for p in per_injection}
+    for j, inj in enumerate(injs):
         fpath = (by_line.get(inj.get('line')) or {}).get('uib')
         if not fpath or fpath in used_files:
             continue
@@ -3919,10 +4024,22 @@ def build_bp_continuous_dad254(result):
         try:
             tr, yv = _read_tab_signal(fpath)
             if len(tr) >= 5:
-                uib_segments.append((tr + inj['t_hplc'], yv))
+                uib_raw.append((j, tr, yv))
                 uib_files_used.append({'name': inj['name'], 'rep': inj['rep'], 'file': f})
+                p = p_by_idx.get(j)
+                if p is not None:
+                    p['uib_t0'] = float(tr[0])
+                    p['uib_peak_rel'] = float(tr[int(np.nanargmax(yv))])
         except Exception as e:
             logger.debug("UIB CSV read error %s: %s", f, e)
+
+    # Retard de la UIB respecte al 254: MESURAT amb els KHP (pic UIB − pic 254, temps
+    # relatiu a la injecció), mediana per seqüència. L'origen del CSV (t0 ≈ 0 → cru,
+    # retard esperat ≈ flush 3,637; t0 ≈ −3,64 → ja corregit, esperat ≈ 0) NOMÉS serveix
+    # per avisar si la mesura no hi quadra. Sense KHP: s'usa l'esperat, «no mesurat».
+    uib_align = measure_uib_offset(per_injection)
+    uib_off = uib_align.get('offset_min') or 0.0
+    uib_segments = [(tr + injs[j]['t_hplc'] - uib_off, yv) for j, tr, yv in uib_raw]
     t_uib_cont, y_uib_cont = _join_segments_with_gaps(uib_segments)
 
     # Delay statistics
@@ -3974,6 +4091,8 @@ def build_bp_continuous_dad254(result):
                                  else expected_source,
         'delay_expected': float(expected_delay),
         'delay_expected_source': expected_source,
+        # Retard UIB→254 aplicat al continu (i a l'anàlisi BP): mesura KHP o esperat
+        'uib_alignment': uib_align,
         # Origen de l'eix del continu (primer registre del Sievers), per mostrar hora real
         't0_clock': t0_toc.isoformat() if hasattr(t0_toc, 'isoformat') else str(t0_toc),
     }

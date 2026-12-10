@@ -604,3 +604,47 @@ pic DOC del KHP a 20,48 (1,45 min ABANS del 254). El llindar implausible (3 min)
 - Marcar rèpliques amb delay > 0,3 min de la mediana (292 KHP5 R2 3,42; KHP05 R1 −0,64 a
   khp_measured_delay.json). BLOCKER KHP fora ±25 %. Calibració per règim.
 - Decisió de la usuària: 309 delay per hores (43,64, DOC +0,82 del 254) o mesurat (44,46).
+
+---
+
+## 2026-12-10 — Alineació al 254: UIB mesurada amb el KHP; BP amb un sol delay (etiquetes)
+
+**Tasca (revisió externa 10/12):** mesurar, no suposar. Retard UIB i delay DOC per
+seqüència amb els KHP; l'origen del CSV UIB només per avisar; un ajust una vegada; sense
+KHP «no mesurada»; en BP la finestra només decideix files i l'alineació la fa el KHP, sense
+tocar senyals (àrees idèntiques, diferència zero).
+
+**Fitxers modificats:**
+- `hpsec_import.py` — `measure_uib_offset`, `measure_doc_delay`, `bp_time_offsets` (+
+  constants `UIB_FLUSH_EXPECTED_MIN`, `ALIGN_OUTLIER_MIN`, `UIB_EXPECTED_TOL_MIN`).
+  `build_bp_continuous_dad254`: per injecció `uib_t0`, `uib_peak_rel`; el continu UIB es
+  desplaça pel retard mesurat; `uib_alignment` a l'alineació.
+- `hpsec_analyze.py` — `analyze_sequence` (BP): `t_offset_direct_min`/`t_offset_uib_min` per
+  rèplica (+ `provenance.alignment`), `result["time_alignment"]`, avisos de rèpliques a
+  > 0,3 min de la mediana, «no mesurada», UIB vs esperat. Cap càlcul canvia.
+- `gui/widgets/calibrate_panel/panel.py` — vista de Verificar: files DOC vigents (en BP
+  `reassign_bp_by_dad254` canvia les finestres després de construir el continu).
+- `FLUX_DADES.md` §3c (nou), `test_robustesa_audit.py` (`test_bp_etiquetes_temps_254`).
+
+**Verificació (còpies temporals):**
+- 292 BP (UIB en cru, rellotges iguals): delay DOC 3,975 (12 KHP), retard UIB 3,62 (12 KHP).
+  11 KHP amb DOC i UIB a ≤ 0,05 min del 254. KHP5 R2 marcat (delay 3,42; UIB 4,24; DOC a
+  0,54 i UIB a 1,75 després d'etiquetar). KHP05 R1: el −0,64 de `khp_measured_delay.json`
+  era la seva FINESTRA (col·locada diferent), no la injecció; etiquetat cau a 1,07.
+- 300 / 308 BP (UIB ja corregida): retard UIB 0,08 / 0,29 → UIB a 1,12 / 1,11 (254 1,09).
+  DOC **no mesurat**: rellotges HPLC/TOC desfasats (−10 / +40 min) → la cerca del pic TOC
+  (limitada a cadència − 1) no troba res. DOC sense etiqueta i avís.
+- Àrees i límits (`area`, `area_uib`, `peak_left_idx`, `peak_right_idx`) codi vell vs nou:
+  292/300/308, 49 rèpliques, **0 diferències**. El test ho repeteix a la 292 (amb/sense).
+- COLUMN `apply_shift` (no tocat, 309, −2,27 min): pic KHP +0,015 % / −0,001 %, màxim
+  −0,05 %, àrea total de finestra +0,3…+0,8 %, MQ pic −0,37 %.
+
+**Tests:** suite completa → **180/180 OK**, guarda Dades3: 0 fitxers canviats.
+
+**Pendent:**
+- Cerca del pic TOC amb rellotges desfasats (300, 308): arreglar fa funcionar
+  `reassign_bp_by_dad254` per primera vez en aquestes SEQ → canvien finestres i àrees BP.
+  Decisió de la usuària.
+- Consumidors de temps BP: gràfics d'Analitzar i columnes de temps del FAIR han de sumar
+  `t_offset_*` (ara només el continu de Verificar és al 254).
+- BLOCKER KHP fora ±25 %; calibració per règim; decisió delay 309 (hores vs KHP).

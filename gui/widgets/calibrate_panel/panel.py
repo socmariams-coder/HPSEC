@@ -2584,8 +2584,15 @@ class CalibratePanel(QWidget):
         # Build per-injection info sorted by HPLC time
         per_inj = align.get("per_injection", [])
         inj_list = []
+        _samples = imported.get("samples") or {}
         for p in per_inj:
             d = dict(p)
+            # Files vigents: en BP reassign_bp_by_dad254 canvia les finestres DESPRÉS
+            # de construir el continu (les doc_rows del continu serien les velles).
+            _dir = (((_samples.get(d.get('sample')) or {}).get('replicas') or {})
+                    .get(str(d.get('replica'))) or {}).get('direct') or {}
+            if isinstance(_dir, dict) and _dir.get('row_start') and _dir.get('row_end'):
+                d['doc_rows'] = (int(_dir['row_start']), int(_dir['row_end']))
             d.setdefault('name', '?')
             d.setdefault('t_hplc', 0)
             d.setdefault('is_control', False)

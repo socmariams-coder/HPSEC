@@ -3389,6 +3389,49 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
         logger.warning("Aplicació equivalència repesca ha fallat: %s", e)
 
     # =========================================================================
+    # BP: ETIQUETES DE TEMPS AL 254 (0 = injecció) — sense tocar cap senyal
+    # =========================================================================
+    # Un únic delay per seqüència (KHP en rellotge) per al DOC directe i un retard
+    # mesurat per a la UIB. Només s'escriu el desplaçament d'etiqueta per rèplica:
+    # àrees, límits d'integració i graella NO canvien. Veure FLUX_DADES.md §3c.
+    if is_bp:
+        try:
+            from hpsec_import import bp_time_offsets
+            _ta = bp_time_offsets(imported_data)
+            if _ta:
+                n_lab = 0
+                for _sn, _sg in result["samples_grouped"].items():
+                    for _rk, _rv in (_sg.get("replicas") or {}).items():
+                        _off = _ta["per_replica"].get((_sn, str(_rk)))
+                        if not _off or not isinstance(_rv, dict):
+                            continue
+                        _rv.update(_off)
+                        _al = (_rv.setdefault("provenance", {}) or {}).setdefault("alignment", {})
+                        _al.update(_off)
+                        _al["time_label_source"] = {"direct": _ta["delay"]["source"],
+                                                    "uib": _ta["uib"].get("source")}
+                        n_lab += 1
+                result["time_alignment"] = {
+                    "reference": "254 nm, 0 = injecció",
+                    "doc_delay": _ta["delay"], "uib": _ta["uib"], "n_replicas": n_lab}
+                _w = result.setdefault("warnings", [])
+                for _o in _ta["delay"].get("outliers", []):
+                    _w.append("Delay DOC del KHP %s R%s = %.2f min, a més de 0,3 min de la "
+                              "mediana (%.2f): revisar la injecció."
+                              % (_o["name"], _o["rep"], _o["value_min"], _ta["delay"]["delay_min"]))
+                for _o in _ta["uib"].get("outliers", []):
+                    _w.append("Retard UIB del KHP %s R%s = %.2f min, a més de 0,3 min de la "
+                              "mediana (%.2f): revisar la injecció."
+                              % (_o["name"], _o["rep"], _o["value_min"], _ta["uib"]["offset_min"]))
+                if not _ta["delay"].get("measured"):
+                    _w.append("Alineació DOC no mesurada (cap KHP amb pic TOC trobat): el DOC "
+                              "directe es queda a l'eix de la finestra, no al del 254.")
+                if _ta["uib"].get("warning"):
+                    _w.append(_ta["uib"]["warning"])
+        except Exception as e:
+            logger.warning("Etiquetes de temps BP no calculades: %s", e)
+
+    # =========================================================================
     # ESTIMAR TIMEOUTS UIB (post-processat de seqüència)
     # =========================================================================
     # Timeout UIB: ja propagat des de Direct a import (single source of truth).

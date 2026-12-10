@@ -1121,6 +1121,83 @@ class _SandboxSeq:
         return False
 
 
+def test_bp_etiquetes_temps_254():
+    """BP (10/12): DOC directe i UIB a l'eix del 254 amb UN delay per seqüència
+    (KHP, rellotge) i un retard UIB mesurat; només etiquetes (t_offset_*), cap
+    senyal tocat. 292 (UIB en cru, rellotges iguals): DOC i UIB a < 0,2 min del 254
+    a tots els KHP excepte KHP5 R2, que es marca; àrees i límits IDÈNTICS amb i
+    sense etiquetes. 308 (UIB ja corregida): UIB a < 0,2; DOC sense etiqueta
+    («no mesurada», rellotges desfasats 40 min). Còpies temporals."""
+    import numpy as np
+    if not os.path.isdir(os.path.join(DADES3, "292_SEQ_CAL_BP")):
+        print("\n[BP etiquetes 254] (saltat)")
+        return
+    print("\n[BP etiquetes 254] 292 + 308 (còpies temporals)")
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    from hpsec_calibrate import calibrate_from_import
+
+    def peaks(imp, res):
+        p_by = {(p.get('sample'), str(p.get('replica'))): p for p in imp['bp_alignment']['per_injection']}
+        out = {}
+        for sn, sg in res['samples_grouped'].items():
+            for rk, r in (sg.get('replicas') or {}).items():
+                if 'khp' not in sn.lower() or r.get('t_doc') is None:
+                    continue
+                t = np.asarray(r['t_doc'], float)
+                t254 = (p_by.get((sn, str(rk))) or {}).get('t_dad_peak_rel')
+                od, ou = r.get('t_offset_direct_min'), r.get('t_offset_uib_min')
+                yd, yu = r.get('y_doc_net'), r.get('y_doc_uib_net')
+                out[f"{sn}_R{rk}"] = (
+                    t254,
+                    None if od is None or yd is None else float(t[int(np.nanargmax(yd))]) + od,
+                    None if ou is None or yu is None or len(yu) != len(t) else float(t[int(np.nanargmax(yu))]) + ou)
+        return out
+
+    def areas(res):
+        return {f"{sn}_R{rk}": tuple(r.get(k) for k in ('area', 'area_uib', 'peak_left_idx', 'peak_right_idx'))
+                for sn, sg in res['samples_grouped'].items() for rk, r in (sg.get('replicas') or {}).items()}
+
+    with _SandboxSeq("292_SEQ_CAL_BP") as seq:
+        imp = hi.import_sequence(seq)
+        cal = calibrate_from_import(imp)
+        res = ha.analyze_sequence(imp, cal, do_quantify=False)
+        pk = peaks(imp, res)
+        ok = [k for k, (a, d, u) in pk.items() if a is not None and d is not None and u is not None
+              and abs(d - a) < 0.2 and abs(u - a) < 0.2]
+        print("    fora de 0,2:", sorted(set(pk) - set(ok)))
+        check("292: DOC i UIB a < 0,2 min del 254 (tots els KHP menys KHP5 R2)",
+              sorted(set(pk) - set(ok)) == ["KHP5_R2"] and len(ok) == 11)
+        ws = " ".join(res.get("warnings", []))
+        check("292: KHP5 R2 marcat (delay DOC i retard UIB)",
+              "KHP5 R2 = 3.42" in ws and "Retard UIB del KHP KHP5 R2" in ws)
+        ta = res.get("time_alignment") or {}
+        check("292: delay DOC 3,98±0,05 (KHP) i UIB 3,62±0,05 (KHP)",
+              abs(ta["doc_delay"]["delay_min"] - 3.975) < 0.05 and ta["doc_delay"]["measured"]
+              and abs(ta["uib"]["offset_min"] - 3.62) < 0.05 and ta["uib"]["measured"])
+        # Mateixa anàlisi sense etiquetes: àrees i límits idèntics (diferència zero)
+        import hpsec_import as _hi
+        _orig = _hi.bp_time_offsets
+        _hi.bp_time_offsets = lambda _d: {}
+        try:
+            res0 = ha.analyze_sequence(imp, cal, do_quantify=False)
+        finally:
+            _hi.bp_time_offsets = _orig
+        a1, a0 = areas(res), areas(res0)
+        check(f"292: àrees i límits idèntics amb/sense etiquetes ({len(a1)} rèpliques)",
+              a1 == a0 and len(a1) > 10)
+    with _SandboxSeq("308_SEQ_BP") as seq:
+        imp = hi.import_sequence(seq)
+        res = ha.analyze_sequence(imp, calibrate_from_import(imp), do_quantify=False)
+        pk = peaks(imp, res)
+        ta = res.get("time_alignment") or {}
+        check("308: UIB ja corregida, retard mesurat < 0,5", abs(ta["uib"]["offset_min"]) < 0.5)
+        check("308: KHP2 R2 UIB a < 0,2 min del 254",
+              pk.get("KHP2_R2") and abs(pk["KHP2_R2"][2] - pk["KHP2_R2"][0]) < 0.2)
+        check("308: DOC sense etiqueta i marcat 'no mesurada'",
+              all(d is None for _, d, _u in pk.values()) and not ta["doc_delay"]["measured"])
+
+
 def test_vistes_alineacio_verificar_309():
     """Verificar, vistes del continu (309 real, GUI offscreen): procedència per
     injecció al bp_alignment (línia, mostra, files DOC, UIB, PARADA marcada),
@@ -1225,7 +1302,8 @@ if __name__ == "__main__":
               test_fair_sense_comodi,
               test_manifest_empremtes_309,
               test_procedencia_results_i_taula_309,
-              test_vistes_alineacio_verificar_309):
+              test_vistes_alineacio_verificar_309,
+              test_bp_etiquetes_temps_254):
         try:
             t()
         except Exception as e:
