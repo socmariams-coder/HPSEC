@@ -4,7 +4,18 @@ Historial detallat de decisions i troballes per sessió. Separat de
 CLAUDE.md perquè el context de sessió no carregui ~700 línies de diari;
 consultar quan es necessiti el context històric d'un tema concret.
 
-> Last updated: 2026-12-04
+> Last updated: 2026-12-10
+
+### Verificar: vistes del continu (2026-12-10; commit c6313a2)
+
+Detall a `CANVIS.md` (10/12) i `FLUX_DADES.md` §3b. Vista per injecció (KHP en panells),
+taula KHP, finestres DOC + límits d'integració, procedència, escala sense PARADA, origen
+del delay, hora real.
+- **Atenció en llegir la taula:** amb delay mesurat dels mateixos KHP, DOC−254 ≈ 0 per
+  construcció; la columna útil és «amb delay esperat» (309: +0,82; 292: +0,32…+0,39).
+- **Trobat a la 292 BP:** KHP5 R2 delay 3,42 vs 3,96–4,03 la resta (DOC ample/aplanat).
+- **Trobat a la 292 BP:** la UIB surt ~3,6 min després del 254 al continu (a la 309
+  COLUMN coincideix). No tocat; mirar l'origen de temps dels CSV UIB en BP.
 
 ### Traçabilitat fitxer ↔ injecció (2026-12-04 vespre; commits 553939b, 43911dd, 380e0db)
 
