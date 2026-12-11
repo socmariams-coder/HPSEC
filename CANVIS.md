@@ -947,3 +947,29 @@ en reanalitzar cada SEQ.
 FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
 
 **Tests:** suite **228/228 OK**, guarda Dades3: 0 fitxers canviats.
+
+---
+
+## 2026-12-11 (2) — Tests fiables: parxe restaurat, sense dades = FALLA, recompte real, 309 sobre còpia
+
+**Tasca (revisió 11/12):** «els tests no són de fiar».
+
+1. `test_atomic_write_and_cache_poisoning` substituïa `hc.get_calibration_reference_path` (i
+   `_atomic_write_json` si una comprovació petava) i no la restaurava; `test_regims_instrumentals`
+   en "restaurava" la ja parxejada. Ara try/finally amb les originals + check
+   «get_calibration_reference_path restaurada».
+2. Test de dades reals sense la seva carpeta = **FALLA** (`_sense_dades`), no «saltat»: 16 llocs,
+   + el bloc 298 de `test_seq_date…` i l'ERRONI de la 309 (abans queien en silenci o en un valor
+   registrat). Resum final: tests executats / sense dades / saltats / sense comprovació, i
+   comprovacions passades / fallades / fallades conegudes. Verificat apuntant DADES3 a una
+   carpeta inexistent: cada test compta com a FALLA.
+3. Nou `test_quantificacio_khp_309_recta_activa`: quantifica de veritat el KHP2 (2 ppm) de la
+   309 (còpia) amb la recta activa real `CAL_20260626_092621_DIRECT` (règim inicial), 400 µL,
+   àrea total 3.675 → **11,48 ppm**. Fallada CONEGUDA (`known_failure`): fixa el valor d'avui;
+   si canvia, FALLA per revisar. Pendent: calibració per règim.
+4. Sobre còpia temporal (`_SandboxSeq`, opció `keep_erroni`): ref 309, delay implausible,
+   Verificar continu 309, continu 309, emparellador 309, procedència 309, PARADA 309 i l'historial
+   de la 298.
+
+**Recompte real:** 39 tests executats, 0 sense dades, 0 saltats, 0 sense comprovació;
+232 comprovacions: 231 passades, 0 fallades, 1 fallada coneguda. Guarda Dades3: 0 canvis.

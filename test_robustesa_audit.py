@@ -13,11 +13,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 _PASS = []
 _FAIL = []
+_KNOWN = []      # fallades conegudes: el test fixa el valor erroni d'avui
+_NO_DATA = []    # tests de dades reals sense la seva carpeta (compten com a FALLA)
 
 
 def check(name, cond):
     (_PASS if cond else _FAIL).append(name)
     print(("  OK  " if cond else " FALLA ") + name)
+
+
+def known_failure(name, reproduces_today):
+    """Fallada coneguda: el resultat és INCORRECTE i el test en fixa el valor d'avui.
+    Si encara el reprodueix → 'CONEGUDA' (ni OK ni FALLA); si canvia → FALLA, per
+    revisar el test (arreglat o empitjorat) i treure'l d'aquesta llista."""
+    if reproduces_today:
+        _KNOWN.append(name)
+        print(" CONEGUDA " + name)
+    else:
+        check(name + " — el valor erroni ha canviat: revisar i actualitzar el test", False)
+
+
+def _sense_dades(label):
+    """Test de dades reals sense la seva carpeta/fitxer: FALLA (no 'saltat')."""
+    msg = "%s: dades reals no trobades" % label
+    _NO_DATA.append(label)
+    check(msg, False)
 
 
 # ---------------------------------------------------------------------------
@@ -29,10 +49,22 @@ def test_atomic_write_and_cache_poisoning():
     tmp = tempfile.mkdtemp()
     ref = os.path.join(tmp, 'Calibration_Reference.json')
     json.dump({"version": "3.0", "calibrations": [{"id": "X"}]}, open(ref, 'w'))
+    orig_path_fn = hc.get_calibration_reference_path
+    orig_write = hc._atomic_write_json
     hc.get_calibration_reference_path = lambda: ref
     hc._cal_ref_cache = None
     hc._cal_ref_mtime = 0
+    try:
+        _atomic_write_body(hc, ref, orig_write)
+    finally:
+        # Restaurar SEMPRE les originals (abans quedava parxejat per a la resta de tests)
+        hc.get_calibration_reference_path = orig_path_fn
+        hc._atomic_write_json = orig_write
+        hc._cal_ref_cache, hc._cal_ref_mtime = None, 0
+    check("get_calibration_reference_path restaurada", hc.get_calibration_reference_path is orig_path_fn)
 
+
+def _atomic_write_body(hc, ref, orig):
     a = hc.load_calibration_reference()
     a['calibrations'].append({'poison': True})   # mutar la còpia
     b = hc.load_calibration_reference()
@@ -40,7 +72,6 @@ def test_atomic_write_and_cache_poisoning():
 
     hc.load_calibration_reference()
     disk_before = open(ref, encoding='utf-8').read()
-    orig = hc._atomic_write_json
     hc._atomic_write_json = lambda *a, **k: (_ for _ in ()).throw(IOError('disc ple'))
     res = hc.save_calibration_reference({"version": "3.0", "calibrations": [{"id": "FANTASMA"}]})
     cache_after = hc._cal_ref_cache
@@ -165,7 +196,7 @@ def test_303_analyze_ok():
     seqs amb control/NaOH petaven)."""
     seq = r'C:\Users\maria\Proyectos\Dades3\303_SEQ'
     if not os.path.isdir(seq):
-        print("\n[303] (saltat: dades no disponibles)")
+        _sense_dades("303")
         return
     print("\n[303] analyze_sequence OK (dades reals)")
     from hpsec_import import import_sequence
@@ -236,11 +267,19 @@ def test_seq_date_es_adquisicio_no_processament():
           hc.get_seq_acquisition_date(seq) == "2026-03-03")
 
     # Dades reals: cap entrada de l'historial pot portar data de processament
-    hist_seq = r"C:\Users\maria\Proyectos\Dades3\298_SEQ"
-    if os.path.isdir(hist_seq):
+    if not os.path.isdir(os.path.join(DADES3, "298_SEQ")):
+        _sense_dades("298 data d'adquisició")
+        return
+    with _SandboxSeq("298_SEQ") as hist_seq:   # còpia: Dades3 només es llegeix via còpia
+        _hist_298(hc, hist_seq)
+
+
+def _hist_298(hc, hist_seq):
+    if True:
         check("298_SEQ: data d'adquisicio real (2026-03-03)",
               hc.get_seq_acquisition_date(hist_seq) == "2026-03-03")
         hist = hc.load_khp_history(hist_seq)
+        check("298_SEQ: KHP_History de la còpia no buit", bool(hist))
         if hist:
             # seq_date i date han de coincidir; date_processed ha d'existir a part
             check("historial: seq_date == date a totes les entrades",
@@ -461,7 +500,7 @@ def test_291_doc_direct_recovered():
     el 4-TOC_CALC → DOC Direct disponible (cap avís 'DOC Direct no disponible')."""
     seq = r'C:\Users\maria\Proyectos\Dades3\291_SEQ'
     if not os.path.isdir(seq):
-        print("\n[291] (saltat: dades no disponibles)")
+        _sense_dades("291")
         return
     print("\n[291] DOC Direct recuperat (dades reals)")
     from hpsec_import import import_sequence
@@ -633,14 +672,21 @@ def _ref_309_failures(v):
 
 
 def test_ref_309_column_khp():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_ref_309_column_khp")
+        return
+    with _SandboxSeq("309_SEQ", keep_erroni=True) as seq:   # còpia: mai sobre Dades3
+        _test_ref_309_column_khp_body(seq)
+
+
+def _test_ref_309_column_khp_body(seq):
     """Referència 309 (COLUMN): pic DOC del KHP2_R1 a 22,7±1 min, a <2 min del
     254 nm, >=1100 punts, net delay 43,6±0,5. A més, el MasterFile ERRONI
     (override de delay 25,7 → pic a 40,7) ha de ser DETECTAT pel mateix test."""
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
     mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
     e3d = os.path.join(seq, "Export3d")
     if not (os.path.isfile(mf) and os.path.isdir(e3d)):
-        print("\n[ref 309] (saltat: dades no disponibles)")
+        _sense_dades("ref 309")
         return
     print("\n[ref 309] valors de referència COLUMN (dades reals)")
     v = _ref_309_values(mf, e3d)
@@ -655,13 +701,23 @@ def test_ref_309_column_khp():
           abs(v["delay"] - REF_309["delay"]) <= REF_309["tol_delay"])
 
     err = os.path.join(seq, "309_SEQ_MasterFile_ERRONI.xlsx")
-    if os.path.isfile(err):
-        fe = _ref_309_failures(_ref_309_values(err, e3d))
-        print("   ERRONI ->", "; ".join(fe) or "(cap fallada!)")
-        check("309 ERRONI detectat pel test de referència", len(fe) > 0)
+    if not os.path.isfile(err):
+        _sense_dades("ref 309 ERRONI")
+        return
+    fe = _ref_309_failures(_ref_309_values(err, e3d))
+    print("   ERRONI ->", "; ".join(fe) or "(cap fallada!)")
+    check("309 ERRONI detectat pel test de referència", len(fe) > 0)
 
 
 def test_delay_implausible_column():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_delay_implausible_column")
+        return
+    with _SandboxSeq("309_SEQ", keep_erroni=True) as seq:   # còpia: mai sobre Dades3
+        _test_delay_implausible_column_body(seq)
+
+
+def _test_delay_implausible_column_body(seq):
     """COLUMN: |shift DOC−254| > 3 min → BLOCKER CAL_DELAY_IMPLAUSIBLE i la GUI
     no ofereix 'Corregir delay'. Reprodueix l'estat erroni real de la 309
     (MasterFile ERRONI: pic DOC 40,68 vs 254 a 21,93)."""
@@ -671,7 +727,6 @@ def test_delay_implausible_column():
     from hpsec_warnings import ANOMALY_CATALOG
     print("\n[delay implausible] COLUMN |shift| > 3 min")
 
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
     err = os.path.join(seq, "309_SEQ_MasterFile_ERRONI.xlsx")
     e3d = os.path.join(seq, "Export3d")
     if os.path.isfile(err) and os.path.isdir(e3d):
@@ -679,8 +734,8 @@ def test_delay_implausible_column():
         shift_err = v["t_254"] - v["t_doc"]   # signe del shift KHP (DOC respecte 254)
         print(f"   estat erroni 309: shift = {shift_err:+.2f} min")
     else:
-        shift_err = -17.93   # valor que la Suite va mostrar el 04/12
-        print("   (ERRONI no disponible: valor registrat -17,93)")
+        _sense_dades("delay implausible: 309 ERRONI")
+        return
 
     def codes(shift, method):
         res = {"success": True, "shift_direct": shift,
@@ -741,16 +796,23 @@ def test_verificar_grafics_khp_signatura():
 
 
 def test_verificar_continu_column_309():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_verificar_continu_column_309")
+        return
+    with _SandboxSeq("309_SEQ") as seq:   # còpia: mai sobre Dades3
+        _test_verificar_continu_column_309_body(seq)
+
+
+def _test_verificar_continu_column_309_body(seq):
     """Verificar: en carregar una calibració existent (sense worker) el continu
     DOC/DAD 254 s'ha de construir també en COLUMN. 309 real, només lectura:
     hash del MasterFile igual abans/després; el KHP manté el DOC sencer."""
     import hashlib
     import numpy as np
     from types import SimpleNamespace
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
     mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
     if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
-        print("\n[Verificar continu 309] (saltat: sense manifest)")
+        _sense_dades("Verificar continu 309")
         return
     print("\n[Verificar continu 309] COLUMN: continu construït en carregar")
     from hpsec_import import import_from_manifest, ensure_data_loaded
@@ -780,6 +842,14 @@ def test_verificar_continu_column_309():
 
 
 def test_continu_309_emparellament_i_desplacament():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_continu_309_emparellament_i_desplacament")
+        return
+    with _SandboxSeq("309_SEQ") as seq:   # còpia: mai sobre Dades3
+        _test_continu_309_emparellament_i_desplacament_body(seq)
+
+
+def _test_continu_309_emparellament_i_desplacament_body(seq):
     """Continu de Verificar (build_bp_continuous_dad254) amb la 309 real:
     cada fitxer DAD i UIB una sola vegada i a la seva injecció (emparellament
     exacte; abans MQ_1.CSV sortia també a MQ1 i la UIB MQ1_2 a MQ rèp. 2);
@@ -788,10 +858,9 @@ def test_continu_309_emparellament_i_desplacament():
     import hashlib
     import numpy as np
     import hpsec_import as hi
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
     mf = os.path.join(seq, "309_SEQ_MasterFile.xlsx")
     if not os.path.isfile(os.path.join(seq, "CHECK", "data", "import_manifest.json")):
-        print("\n[continu 309] (saltat: sense manifest)")
+        _sense_dades("continu 309")
         return
     print("\n[continu 309] emparellament exacte + DOC desplaçat sencer")
     h0 = hashlib.md5(open(mf, "rb").read()).hexdigest()
@@ -835,13 +904,21 @@ def test_continu_309_emparellament_i_desplacament():
 
 
 def test_emparellador_unic_309():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_emparellador_unic_309")
+        return
+    with _SandboxSeq("309_SEQ") as seq:   # còpia: mai sobre Dades3
+        _test_emparellador_unic_309_body(seq)
+
+
+def _test_emparellador_unic_309_body(seq):
     """Emparellador únic (manifest de la 309, reimportada amb ell): MQ_1.CSV
     només a MQ rèplica 1; MQ1_2_UIB1B.CSV (PARADA) a cap mostra; DAD1A llegit
     (abans buscava '_R1' i no funcionava mai)."""
     import json
-    man = r'C:\Users\maria\Proyectos\Dades3\309_SEQ\CHECK\data\import_manifest.json'
+    man = os.path.join(seq, 'CHECK', 'data', 'import_manifest.json')
     if not os.path.isfile(man):
-        print("\n[emparellador 309] (saltat)")
+        _sense_dades("emparellador 309")
         return
     print("\n[emparellador 309] assignació del manifest")
     m = json.load(open(man, encoding="utf-8"))
@@ -927,9 +1004,9 @@ def test_manifest_empremtes_309():
     import shutil
     import tempfile
     import hpsec_import as hi
-    src = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
+    src = os.path.join(DADES3, '309_SEQ')   # només com a origen de la còpia
     if not os.path.isfile(os.path.join(src, 'CHECK', 'data', 'import_manifest.json')):
-        print("\n[empremtes 309] (saltat)")
+        _sense_dades("empremtes 309")
         return
     print("\n[empremtes 309] ruta+mida+mtime+sha256, lectura sense cerca, avís de canvi")
     m0 = json.load(open(os.path.join(src, 'CHECK', 'data', 'import_manifest.json'), encoding='utf-8'))
@@ -979,6 +1056,14 @@ def test_manifest_empremtes_309():
 
 
 def test_procedencia_results_i_taula_309():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_procedencia_results_i_taula_309")
+        return
+    with _SandboxSeq("309_SEQ") as seq:   # còpia: mai sobre Dades3
+        _test_procedencia_results_i_taula_309_body(seq)
+
+
+def _test_procedencia_results_i_taula_309_body(seq):
     """Traçabilitat 3/3: results_SEC.csv porta doc_rows, uib_file i dad_file (de
     l'assignació del manifest, rèplica DOC/DAD seleccionada) i Verificar i
     Analitzar mostren la taula de procedència."""
@@ -986,9 +1071,8 @@ def test_procedencia_results_i_taula_309():
     import tempfile
     from types import SimpleNamespace
     import hpsec_fair as hf
-    seq = r'C:\Users\maria\Proyectos\Dades3\309_SEQ'
     if not os.path.isfile(os.path.join(seq, 'CHECK', 'data', 'import_manifest.json')):
-        print("\n[procedència 309] (saltat)")
+        _sense_dades("procedència 309")
         return
     print("\n[procedència 309] results_SEC.csv + taula a Verificar/Analitzar")
     cols = [c[0] for c in hf._results_columns([254])]
@@ -1037,6 +1121,14 @@ def test_procedencia_results_i_taula_309():
 
 
 def test_parada_no_es_mostra():
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("test_parada_no_es_mostra")
+        return
+    with _SandboxSeq("309_SEQ") as seq:   # còpia: mai sobre Dades3
+        _test_parada_no_es_mostra_body(seq)
+
+
+def _test_parada_no_es_mostra_body(seq):
     """Una injecció amb mètode *PARADA* (aturada de l'equip) no s'importa com a
     mostra. Sintètic + 309 real (línia 6 'MQ1' amb Aquagel_PARADA.M, abans
     importada com a mostra 'MQ11'). Només lectura del MasterFile."""
@@ -1057,9 +1149,9 @@ def test_parada_no_es_mostra():
     check("sintètic: cap 'no processada(es)' fals",
           not any("no processada" in x for x in w))
 
-    mf = r'C:\Users\maria\Proyectos\Dades3\309_SEQ\309_SEQ_MasterFile.xlsx'
+    mf = os.path.join(seq, '309_SEQ_MasterFile.xlsx')
     if not os.path.isfile(mf):
-        print("   (309 no disponible: saltat)")
+        _sense_dades("PARADA 309")
         return
     md = hi.llegir_masterfile_nou(mf)
     inj, w, _ = hi.parse_injections_from_masterfile(md, None, is_bp=False,
@@ -1096,9 +1188,11 @@ class _SandboxSeq:
 
     _SKIP = ('_backup_', 'ERRONI', '.bak', '.pdf')
 
-    def __init__(self, seq_name):
+    def __init__(self, seq_name, keep_erroni=False):
         self.src = os.path.join(DADES3, seq_name)
         self.name = seq_name
+        if keep_erroni:
+            self._SKIP = tuple(x for x in self._SKIP if x != 'ERRONI')
 
     def __enter__(self):
         import shutil
@@ -1131,7 +1225,7 @@ def test_bp_etiquetes_temps_254():
     avís de delay incorrecte. Còpies temporals."""
     import numpy as np
     if not os.path.isdir(os.path.join(DADES3, "292_SEQ_CAL_BP")):
-        print("\n[BP etiquetes 254] (saltat)")
+        _sense_dades("BP etiquetes 254")
         return
     print("\n[BP etiquetes 254] 292 + 308 (còpies temporals)")
     import hpsec_import as hi
@@ -1243,7 +1337,7 @@ def test_bp_delay_idempotent_308():
     import hpsec_import as hi
     from hpsec_delay import update_masterfile_delay, read_current_delay
     if not os.path.isdir(os.path.join(DADES3, "308_SEQ_BP")):
-        print("\n[BP delay idempotent] (saltat)")
+        _sense_dades("BP delay idempotent")
         return
     print("\n[BP delay idempotent] 308 + 300 (còpies temporals)")
 
@@ -1298,7 +1392,7 @@ def test_restore_original_delay_308():
     import hpsec_import as hi
     from hpsec_delay import update_masterfile_delay, restore_original_delay, read_current_delay
     if not os.path.isdir(os.path.join(DADES3, "308_SEQ_BP")):
-        print("\n[restore delay] (saltat)")
+        _sense_dades("restore delay")
         return
     print("\n[restore delay] 308 (còpia temporal)")
 
@@ -1330,6 +1424,37 @@ def test_restore_original_delay_308():
         check(f"308: després de restaurar, finestres amb el seu pic {ok}/{n}", n >= 18 and ok == n)
 
 
+def test_quantificacio_khp_309_recta_activa():
+    """Quantificació REAL (11/12): KHP2 (2 ppm) de la 309 amb la recta activa de veritat
+    (CAL_20260626_092621_DIRECT, règim inicial: rf 793,9, intercept 28,88, 400 µL)
+    sobre l'àrea total del DOC. Avui dona 11,48 ppm (R1, àrea 3.675): INCORRECTE — la
+    309 és del règim nou (guany ×~5) i no té recta pròpia. FALLADA CONEGUDA fins que
+    hi hagi calibració per règim: el test fixa 11,48 i avisa si canvia. Còpia."""
+    print("\n[quantificació KHP 309] recta activa real (fallada coneguda)")
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("quantificació KHP 309")
+        return
+    import copy
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    import hpsec_calibrate as hc
+    with _SandboxSeq("309_SEQ") as seq:
+        imp = hi.import_sequence(seq)
+        cal = hc.calibrate_from_import(imp)
+        res = ha.analyze_sequence(imp, cal, do_quantify=True)
+        r1 = copy.deepcopy(res["samples_grouped"]["KHP2"]["replicas"]["1"])
+        q = ha.quantify_sample(r1, cal, mode="COLUMN", seq_date=hc.get_seq_acquisition_date(seq))
+        q = q if isinstance(q, dict) and q.get("concentration_ppm_direct") is not None else (r1.get("quantification") or r1)
+    ppm = q.get("concentration_ppm_direct")
+    print("    KHP2 R1: àrea total %.1f, recta %s, %.0f µL -> %.3f ppm (nominal 2)"
+          % (q.get("area_total") or 0, q.get("calibration_id_direct"), q.get("volume_uL") or 0, ppm or float("nan")))
+    check("quantificació executada amb la recta activa real (CAL_20260626_092621_DIRECT, 400 µL)",
+          q.get("calibration_id_direct") == "CAL_20260626_092621_DIRECT" and q.get("volume_uL") == 400.0)
+    known_failure("KHP2 309 (2 ppm) quantificat = 11,48±0,02 ppm amb la recta del règim inicial "
+                  "(correcte seria ~2; pendent calibració per règim)",
+                  ppm is not None and abs(ppm - 11.48) <= 0.02)
+
+
 def test_salt_linia_base():
     """Salt de línia base (COLUMN, revisió 10/12): mesurat als blancs vàlids, en ppm
     equivalents; marca + 3 columnes a l'analysis_result, results_SEC.csv (FAIR),
@@ -1347,7 +1472,7 @@ def test_salt_linia_base():
     from hpsec_samples_db import _create_appearance
     for name in ("298_SEQ", "309_SEQ", "303_SEQ"):
         if not os.path.isdir(os.path.join(DADES3, name)):
-            print("    (saltat %s)" % name)
+            _sense_dades("salt de línia base %s" % name)
             continue
         with _SandboxSeq(name) as seq:
             imp = hi.import_sequence(seq)
@@ -1420,7 +1545,7 @@ def test_linia_base_checks():
     from hpsec_calibrate import calibrate_from_import
     from hpsec_baseline_checks import baseline_checks
     if not os.path.isdir(os.path.join(DADES3, "303_SEQ")):
-        print("\n[línia base] (saltat)")
+        _sense_dades("línia base")
         return
     print("\n[línia base] 303 + 309 + 308 (còpies temporals)")
 
@@ -1490,7 +1615,7 @@ def test_delay_khp_validesa_303():
     reimporta i la tria mana). Còpia temporal."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     if not os.path.isdir(os.path.join(DADES3, "303_SEQ")):
-        print("\n[delay KHP 303] (saltat)")
+        _sense_dades("delay KHP 303")
         return
     print("\n[delay KHP 303] (còpia temporal)")
     import hpsec_import as hi
@@ -1556,7 +1681,7 @@ def test_vistes_alineacio_verificar_309():
     vistes dibuixen sense error. Sobre una CÒPIA temporal (la calibració escriu
     resultats i històrics: mai a Dades3)."""
     if not os.path.isfile(os.path.join(DADES3, "309_SEQ", "CHECK", "data", "import_manifest.json")):
-        print("\n[vistes alineació 309] (saltat)")
+        _sense_dades("vistes alineació 309")
         return
     print("\n[vistes alineació 309] continu / KHP / injecció + taula KHP (còpia temporal)")
     with _SandboxSeq("309_SEQ") as seq:
@@ -1620,6 +1745,7 @@ def _vistes_alineacio_309(seq):
 
 
 if __name__ == "__main__":
+    _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
     for t in (test_atomic_write_and_cache_poisoning,
               test_load_manifest_corrupt,
@@ -1658,7 +1784,11 @@ if __name__ == "__main__":
               test_restore_original_delay_308,
               test_linia_base_checks,
               test_delay_khp_validesa_303,
-              test_salt_linia_base):
+              test_salt_linia_base,
+              test_quantificacio_khp_309_recta_activa):
+        _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
+        _nd0 = len(_NO_DATA)
+        _TESTS_RUN.append(t.__name__)
         try:
             t()
         except Exception as e:
@@ -1666,6 +1796,10 @@ if __name__ == "__main__":
             _FAIL.append(t.__name__ + " (excepció)")
             print(" FALLA (excepció):", e)
             traceback.print_exc()
+        if len(_NO_DATA) > _nd0:
+            _TESTS_NO_DATA.append(t.__name__)
+        if len(_PASS) + len(_FAIL) + len(_KNOWN) == _n0:
+            _TESTS_EMPTY.append(t.__name__)
 
     # Guarda: cap test pot escriure a Dades3 (dades reals). Fitxers nous,
     # modificats o esborrats = FALLA, amb la llista.
@@ -1678,9 +1812,18 @@ if __name__ == "__main__":
         check(f"Dades3 intacte ({len(_canv)} fitxers canviats)", not _canv)
 
     print("\n" + "=" * 50)
-    print(f"PASSATS: {len(_PASS)}   FALLATS: {len(_FAIL)}")
+    print(f"TESTS executats: {len(_TESTS_RUN)}   sense dades (compten com a FALLA): "
+          f"{len(_TESTS_NO_DATA)}   saltats: 0   sense cap comprovació: {len(_TESTS_EMPTY)}")
+    for t in _TESTS_NO_DATA:
+        print("  - sense dades:", t)
+    for t in _TESTS_EMPTY:
+        print("  - sense comprovació:", t)
+    print(f"COMPROVACIONS: {len(_PASS) + len(_FAIL) + len(_KNOWN)}   PASSADES: {len(_PASS)}   "
+          f"FALLADES: {len(_FAIL)}   FALLADES CONEGUDES: {len(_KNOWN)}")
+    for k in _KNOWN:
+        print("  ~", k)
     if _FAIL:
         for f in _FAIL:
             print("  x", f)
         sys.exit(1)
-    print("TOTS OK")
+    print("TOTS OK (llevat de les fallades conegudes)" if _KNOWN else "TOTS OK")
