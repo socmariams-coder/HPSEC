@@ -6,7 +6,7 @@
 4. Se mide, no se supone. El retardo de una secuencia se mide con el KHP frente al 254 y se aplica una vez: el resultado nunca se escribe en el MasterFile ni se acumula sobre un valor ya corregido. Los ficheros de origen no se reescriben.
 5. El DAD no se suaviza. Para aligerar un fichero o una gráfica se puede recortar, reducir decimales, comprimir o diezmar, pero nunca promediar. Las áreas y los espectros se calculan con la señal completa.
 6. El QC del KHP se sigue y se muestra de forma explícita, con referencia por régimen y método. No se elimina nada por QC: se avisa.
-7. Las réplicas pueden no coincidir. El valor final sale de una regla declarada y debe poder reconstruirse desde las réplicas.
+7. Réplicas. El resultado DOC de una muestra es una de tres cosas: la media de las réplicas, una versión compuesta, o una sola réplica. Media si las réplicas son válidas y coinciden dentro del umbral; compuesta si una tiene un defecto localizado; una sola si la otra no vale o si no coinciden, y en ese último caso decide la usuaria. DAD: no se promedian trazas. En todas las salidas consta cuál de las tres se usó, por qué, y los valores de cada réplica.
 8. Antes de crear algo, se busca si ya existe, en el repositorio y en Downloads\HPSEC_informes.
 9. Nada es «DONE» sin un test con datos reales que compruebe posiciones de pico y ppm.
 10. Una tarea por encargo, con entrada en CANVIS.md. Ante la duda, se pregunta antes de programar.

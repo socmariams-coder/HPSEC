@@ -1004,3 +1004,13 @@ FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
   encadenados (no incumple); incumplen (a) «Corregir delay»/slider → MasterFile + reimportar
   (277, 308) y (b) shift_direct sin comprobar que el pico es el KHP (303), con fichero:línea.
   No se arregla: lo sustituye el continuo único.
+
+---
+
+## 2026-12-11 (6) — Regla 7 reformulada; auditoría de la 7 pasa a «No» (sin tocar código)
+
+- CLAUDE.md, regla 7 con la redacción de la usuaria (media / compuesta / una sola; DAD sin
+  promediar; todas las salidas declaran cuál, por qué y los valores de cada réplica).
+- AUDITORIA_REGLES.md: regla 7 «Parcial» → «No» (Quantificar muestra la media, FAIR exporta la
+  réplica elegida, la composición deja la muestra sin áreas, composition_dialog.py:871).
+- Siguiente: regla 3. Antes de programar, revisado quién lee `4-TOC_CALC` (respuesta a la usuaria).
