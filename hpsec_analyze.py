@@ -3603,12 +3603,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     sev_order = {"blocker": 3, "warning": 2, "info": 1, "none": 0}
     result["warning_level"] = anomaly_sev if sev_order.get(anomaly_sev, 0) >= sev_order.get(legacy_sev, 0) else legacy_sev
 
-    # Registrar mostres a l'índex global (Sample Database)
-    try:
-        from hpsec_samples_db import register_samples_from_analysis
-        register_samples_from_analysis(result)
-    except Exception as e:
-        logger.warning("Error registrant mostres a l'índex: %s", e)
+    # L'índex global de mostres (REGISTRY/Samples_Index.json) NO s'escriu aquí
+    # (regla 3): l'actualitza el botó Analitzar / Quantificar via
+    # hpsec_samples_db.register_samples_from_analysis().
 
     # Estampar config fingerprint per detectar obsolescència
     try:

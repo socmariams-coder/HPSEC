@@ -15,7 +15,7 @@ Tot el que marca l'estat d'una seqüència viu a `<SEQ>/CHECK/data/`:
 
 | Etapa (wizard) | Fitxer marcador (CHECK/data/) | Altres sortides |
 |---|---|---|
-| Importar   | `import_manifest.json` | reescriu la fulla `4-TOC_CALC` del MasterFile; `khp_measured_delay.json` + `khp_plots/` (alineació BP) |
+| Importar   | `import_manifest.json` | `khp_measured_delay.json` + `khp_plots/` (alineació BP). **No** escriu el MasterFile (regla 3): compara `4-TOC_CALC` |
 | Verificar  | `calibration_result.json` | `khp_plots/` (cromatogrames KHP) |
 | Analitzar  | `analysis_result.json` | — |
 | Quantificar| *(cap fitxer propi)* → derivat de `analysis_result.json` (`quantification_pending`) | — |
@@ -25,9 +25,19 @@ Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
 
 - **`import_manifest.json`** porta metadades + per injecció `direct/uib/dad` amb `n_points`,
   `row_start/row_end`, etc. **NO** porta els arrays crus `(t, y)` (vegeu §3).
-- **Importar reescriu sempre `4-TOC_CALC`** al MasterFile (recalcul des de les hores
-  HPLC/TOC). Per tant, re-importar una seqüència "anul·lada" la torna a deixar amb
-  aquesta fulla i amb `import_manifest.json` → torna a sortir processada.
+- **Regla 3 (11/12): res calcula ni escriu sense un botó.** Obrir una SEQ, canviar de
+  pestanya o que un test/script cridi una funció no escriu el MasterFile, `CHECK/data` ni
+  `REGISTRY`. Les etapes s'executen amb «Executar» o «Processar tot» (mateix camí,
+  `_execute_stage`; s'atura al primer bloqueig). «Següent» només navega.
+- **`4-TOC_CALC`**: les tres entrades (importació completa, des de manifest,
+  `ensure_data_loaded`) calculen l'assignació **per hores** (`compute_toc_calc(...,
+  delay_mode="hours")`) i la comparen amb la fulla (`check_toc_calc_sheet`); no l'escriuen.
+  Si difereix: avís `IMP_TOC_CALC_OUTDATED` «4-TOC_CALC desactualitzada (N injeccions
+  canvien)» i botó «Actualitzar 4-TOC_CALC» a Importar (`update_toc_calc_sheet`: còpia
+  `*_backup_TOCCALC_<data>.xlsx` + escriptura atòmica; capçalera amb retard, origen, data i
+  versió). El DOC Direct de la importació surt de l'assignació en memòria amb el delay
+  vigent (inclosa «Net delay (Suite)», fins al continu únic) i, des de manifest, de
+  `row_start/row_end`.
 - **El delay que fa servir és el del 0-INFO, inclosa la fila `Net delay (Suite)`** si
   existeix (`read_current_delay`). Aquesta fila l'escriu «Corregir delay» de Verificar.
   Un override dolent es propaga a cada reimportació (cas 309, 04/12: 25,7059 → pic DOC
@@ -36,7 +46,7 @@ Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
 - **Injeccions amb mètode `*PARADA*`** (aturada de l'equip) no s'importen com a mostra
   (avís propi). Sí que formen part del continu de Verificar (§3b): són temps real del TOC.
 - Els **tests** `test_291_doc_direct_recovered` i `test_303_analyze_ok` criden
-  `import_sequence` → reescriuen el `4-TOC_CALC` de la 291 i la 303 a cada execució.
+  `import_sequence` (sobre còpia; ja no escriuen el `4-TOC_CALC`).
 
 ## 1b. Traçabilitat fitxer ↔ injecció
 
@@ -239,7 +249,7 @@ Cascade des de l'etapa X cap avall. `user_notes.json` **no** s'esborra mai.
 | Analitzar (2) | analysis_result + review_result + RESULTATS/ + SUMMARY |
 | Resultats (3) | review_result + RESULTATS/ + SUMMARY |
 
-**No** toca el MasterFile (la fulla `4-TOC_CALC` es regenera a la propera importació).
+**No** toca el MasterFile (la fulla `4-TOC_CALC` només s'escriu amb «Actualitzar 4-TOC_CALC»).
 **No** toca el `REGISTRY` global (la calibració registrada d'una SEQ hi segueix).
 Conseqüència: si una SEQ no té calibració local (p. ex. després d'un reset), Verificar
 omple el **selector de condicions** des de `REGISTRY/KHP_History.json`. Una entrada
@@ -258,9 +268,13 @@ dolenta al registre hi apareix i es pot carregar (cas 309, 04/12: entrada «BP»
   reimportació i "tapa" avisos nous. → Objectiu: el `warnings_confirmed` hauria de
   portar un fingerprint de les dades i caducar si canvien. (Parcial 04/12: ja només
   compta la confirmació explícita; el fingerprint segueix pendent.)
-- **El registre (`KHP_History`/`QC_History`) no té cap guarda**: hi pot entrar una
-  calibració amb mode diferent del de la SEQ o amb delay implausible (el BLOCKER actua a
-  Verificar, no al registre).
+- **Registre (`KHP_History`/`QC_History`/`Samples_Index`)**: només s'escriu en executar
+  l'etapa (botó). Verificar → `register_calibration_registry` (KHP + QC); Analitzar →
+  `Samples_Index` amb àrees i `ppm_status="pendent"`; Quantificar → ppm. `calibrate_from_import`
+  i `analyze_sequence` ja no hi escriuen. Un KHP amb avís es registra `decision="pendent"`:
+  visible a QC/KHP però fora de la recta (`fit_calibration_from_history`) fins que la usuària
+  l'accepta («Acceptar per a la recta» → `set_khp_decision`). `Calibration_Reference.json`
+  es llegeix sense migrar-lo ni desar-lo.
 - **Tests de referència amb dades reals** (regla 8 de `CLAUDE.md`): de moment només la
   309 (COLUMN; pic, delay i continu). Falten BP, CAL, DUAL i una amb mostres, i el ppm.
 - **Reset sense previsualització**: convindria un diàleg "s'esborraran aquests

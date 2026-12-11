@@ -1014,3 +1014,61 @@ FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
 - AUDITORIA_REGLES.md: regla 7 «Parcial» → «No» (Quantificar muestra la media, FAIR exporta la
   réplica elegida, la composición deja la muestra sin áreas, composition_dialog.py:871).
 - Siguiente: regla 3. Antes de programar, revisado quién lee `4-TOC_CALC` (respuesta a la usuaria).
+
+---
+
+## 2026-12-11 (7) — Regla 3: res calcula ni escriu sense un botó
+
+**Què i per què.** Obrir una SEQ, canviar de pestanya o cridar una funció des d'un test
+escrivia: la importació reescrivia el `4-TOC_CALC` del MasterFile, Analitzar escrivia
+`Samples_Index.json`, Calibrar escrivia `KHP_History`/`QC_History`, carregar la referència la
+migrava i la desava, i el wizard executava sol la primera etapa pendent, Verificar/Analitzar/
+Quantificar s'executaven en mostrar-se i «Següent» executava l'etapa. Recorregut de la GUI
+real sobre còpia de la 309 sense prémer res: 15 fitxers escrits abans; 0 ara.
+
+- **(a) `4-TOC_CALC`** (`hpsec_import.py`): les tres entrades calculen per hores
+  (`compute_toc_calc(delay_mode="hours")`), comparen (`check_toc_calc_sheet`,
+  `compare_toc_calc`) i no escriuen; avís `IMP_TOC_CALC_OUTDATED` (`hpsec_warnings.py`) i botó
+  «Actualitzar 4-TOC_CALC» a Importar → `update_toc_calc_sheet` / `write_toc_calc_sheet`
+  (backup `*_backup_TOCCALC_<data>.xlsx`, temporal + `os.replace`, capçalera retard/origen/
+  data/versió). `read_toc_calc_sheet` llegeix el format antic i el nou. Treta
+  `_save_toc_calc_to_masterfile`. 288: fulla escrita amb el delay corregit 5,07 → 34
+  injeccions canvien respecte de les hores (2,64); 309 al dia.
+- **(b) `Samples_Index`**: fora d'`analyze_sequence`; l'escriuen Analitzar (botó, àrees,
+  `ppm_status="pendent"`), Quantificar (ppm) i el processament del dashboard.
+- **(c) `KHP_History`/`QC_History`**: `calibrate_from_import(write_registry=False)`;
+  `register_calibration_registry` des del botó Verificar (worker amb `write_registry=True`)
+  i el dashboard. Camp `decision`: «pendent» si el KHP té avís (warning/blocker) → fora de
+  `fit_calibration_from_history` fins a «Acceptar per a la recta» (QC/KHP,
+  `set_khp_decision`); «Rebutjar» també. Les entrades antigues sense `decision` no canvien.
+- **(d)** `load_calibration_reference` migra només en memòria.
+- **(e)** Wizard: no auto-executa en obrir; «Següent» només navega; botó «Processar tot»
+  (mateix camí `_execute_stage`, s'atura en estat error o mostra amb blocker); Verificar,
+  Analitzar i Quantificar mostren «Pendent»; Exportar ja no genera el lliurament en
+  mostrar-se (288 ja quantificada: 32 fitxers escrits només obrint); Importar en obrir no reescriu el manifest ni
+  genera PDF; siblings sense manifest no s'importen en obrir. Export automàtic després de
+  quantificar es manté, amb la carpeta i les dades de la SEQ que es va llançar.
+- Test de referència 309: files TOC del manifest (ja no llegeix la fulla).
+- Tests nous: `test_regla3_toc_calc_boto`, `test_regla3_funcions_no_escriuen_registry`,
+  `test_regla3_obrir_i_recorrer_pestanyes` (GUI offscreen, 309/288, amb i sense CHECK),
+  `test_regla3_processar_tot_igual_que_etapes`.
+- Pendent (fora d'aquesta tasca): el dashboard en lot escriu la sensibilitat UIB al 0-INFO
+  del MasterFile; Importar pregunta la sensibilitat i també l'escriu (acció amb diàleg).
+
+**Incident durant la verificació (11/12, 11:51) i correccions.** El primer recorregut de
+pestanyes (encara amb el codi antic, que executava Verificar/Analitzar en obrir) va escriure
+al REGISTRY REAL: la GUI rellegeix `hpsec_config.json` (`dashboard_panel.py:617`
+`cfg.reload()`) i desfeia la redirecció del sandbox. Escrit: entrada KHP de la 309
+substituïda (mateixes dades; nou cal_id/data), 1 entrada QC, aparició KHP2/309 a
+Samples_Index, 2 PDF `REPORT_Calibracio_20261211_*`. Restaurat: entrada KHP de la 309 des de
+`KHP_History.json.bak_20261204_1535_regressio309`, QC sense l'entrada d'avui, PDF esborrats;
+estat previ a la restauració a `*.bak_20261211_incident_regla3`. Samples_Index sense copia
+anterior: es deixa (mateixa àrea 3675,25). `_GuiSession` ara neutralitza `cfg.reload()`,
+comprova que el REGISTRY és la còpia i registra els fils en `QThread.start` (recórrer
+`gc.get_objects()` des del fil principal feia petar el worker amb `SystemError` a Py 3.12).
+El test de «Processar tot» va trobar un error real: `upsert_khp_history` usava `seq_name`
+sense definir (Verificar fallava en registrar) — corregit.
+
+Clics per processar una SEQ sencera: abans 0 per Importar (s'executava en obrir) + 3
+«Següent» (cadascun executava l'etapa) + export automàtic; ara 1 («Processar tot») o 4
+(«Executar» a cada etapa), i obrir no executa res.

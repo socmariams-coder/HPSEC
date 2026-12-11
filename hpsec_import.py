@@ -685,7 +685,7 @@ def llegir_masterfile_nou(filepath):
 
             # 4-TOC_CALC (o 4-SEQ_DATA per format antic v11)
             if "4-TOC_CALC" in xl.sheet_names:
-                result["toc_calc"] = pd.read_excel(xl, sheet_name="4-TOC_CALC", engine="openpyxl")
+                result["toc_calc"] = read_toc_calc_sheet(xl)[0]
             elif "4-SEQ_DATA" in xl.sheet_names:
                 result["toc_calc"] = pd.read_excel(xl, sheet_name="4-SEQ_DATA", engine="openpyxl")
 
@@ -2307,53 +2307,248 @@ def _toc_calc_has_minute_precision(toc_calc_df):
     return len(t) > 0 and t.nunique() / len(t) < 0.15
 
 
-def _save_toc_calc_to_masterfile(master_path, toc_calc_df):
-    """
-    Guarda el 4-TOC_CALC calculat al MasterFile.
+TOC_CALC_SHEET = "4-TOC_CALC"
+TOC_CALC_COLUMNS = ["TOC_Row", "Sample", "Temps_Relatiu (min)", "Inj_Index"]
+TOC_CALC_T_TOL_MIN = 0.002   # diferència de Temps_Relatiu que es considera canvi (arrodoniment a 3 dec.)
+_DELAY_SOURCE_LABEL = {
+    "0-INFO_explicit": "per hores (0-INFO, Net delay)",
+    "calculated_from_clocks": "per hores (rellotges HPLC/TOC + flush)",
+    "FALLBACK": "FALLBACK (sense hores; flush per defecte)",
+    "0-INFO_Suite": "corregit per la Suite (NO per hores)",
+}
 
-    Si el full ja existeix, el sobreescriu. Si no, el crea al final.
 
-    Returns:
-        True si s'ha guardat correctament, False si ha fallat.
-    """
-    import openpyxl
-
+def read_toc_calc_sheet(source):
+    """Llegeix la fulla 4-TOC_CALC (format antic sense capçalera o nou amb capçalera
+    de metadades). Retorna (df, meta) o (None, {}) si no existeix. Només lectura."""
     try:
-        wb = openpyxl.load_workbook(str(master_path))
+        raw = pd.read_excel(source, sheet_name=TOC_CALC_SHEET, header=None,
+                            engine="openpyxl")
+    except ValueError:      # la fulla no existeix
+        return None, {}
+    hdr = None
+    for i in range(min(len(raw), 30)):
+        if str(raw.iat[i, 0]).strip() == "TOC_Row":
+            hdr = i
+            break
+    if hdr is None:
+        return None, {}
+    meta = {}
+    for i in range(hdr):
+        k = raw.iat[i, 0]
+        if isinstance(k, str) and k.strip() and raw.shape[1] > 1:
+            meta[k.strip()] = raw.iat[i, 1]
+    cols = [str(c).strip() for c in raw.iloc[hdr].tolist()]
+    df = raw.iloc[hdr + 1:].copy()
+    df.columns = cols
+    df = df[[c for c in TOC_CALC_COLUMNS if c in df.columns]].dropna(how="all")
+    for c in ("TOC_Row", "Inj_Index"):
+        if c in df.columns:
+            df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0).astype(int)
+    if "Temps_Relatiu (min)" in df.columns:
+        df["Temps_Relatiu (min)"] = pd.to_numeric(df["Temps_Relatiu (min)"], errors="coerce")
+    return df.reset_index(drop=True), meta
 
-        # Eliminar full existent si existeix
-        if '4-TOC_CALC' in wb.sheetnames:
-            del wb['4-TOC_CALC']
 
-        ws = wb.create_sheet('4-TOC_CALC')
+def compare_toc_calc(stored, computed):
+    """Nombre d'injeccions la fulla de les quals canvia (files TOC assignades,
+    nom de mostra o temps relatiu). Retorna (n_changed, [inj_index...])."""
+    if computed is None or computed.empty:
+        return 0, []
+    def _groups(df):
+        if df is None or df.empty or "Inj_Index" not in df.columns:
+            return {}
+        d = df[df["Inj_Index"] > 0]
+        out = {}
+        for k, g in d.groupby("Inj_Index"):
+            out[int(k)] = (tuple(g["TOC_Row"].astype(int)),
+                           str(g["Sample"].iloc[0]) if "Sample" in g else "",
+                           g["Temps_Relatiu (min)"].to_numpy(float))
+        return out
+    a, b = _groups(stored), _groups(computed)
+    changed = []
+    for k in sorted(set(a) | set(b)):
+        if k not in a or k not in b:
+            changed.append(k)
+            continue
+        ra, sa, ta = a[k]
+        rb, sb, tb = b[k]
+        if ra != rb or sa != sb:
+            changed.append(k)
+            continue
+        if len(ta) != len(tb):
+            changed.append(k)
+            continue
+        both = ~(np.isnan(ta) | np.isnan(tb))
+        if (np.isnan(ta) != np.isnan(tb)).any() or (
+                both.any() and np.nanmax(np.abs(ta[both] - tb[both])) > TOC_CALC_T_TOL_MIN):
+            changed.append(k)
+    return len(changed), changed
 
-        # Escriure capçaleres
-        headers = list(toc_calc_df.columns)
-        for col_idx, header in enumerate(headers, 1):
-            ws.cell(row=1, column=col_idx, value=header)
 
-        # Escriure dades
-        for row_idx, (_, row) in enumerate(toc_calc_df.iterrows(), 2):
-            for col_idx, header in enumerate(headers, 1):
-                val = row[header]
-                # Convertir numpy types a Python natiu
-                if hasattr(val, 'item'):
-                    val = val.item()
-                elif pd.isna(val):
-                    val = None
-                ws.cell(row=row_idx, column=col_idx, value=val)
+_TOC_CALC_CHECK_CACHE = {}
 
-        wb.save(str(master_path))
-        wb.close()
-        logger.info(f"4-TOC_CALC guardat al MasterFile ({len(toc_calc_df)} files)")
-        return True
 
+def check_toc_calc_sheet(master_path, master_data=None, toc_df=None):
+    """Versió amb memòria cau per (ruta, mtime, mida) del MasterFile."""
+    try:
+        st = os.stat(master_path)
+        key = (os.path.abspath(str(master_path)), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    if key and key in _TOC_CALC_CHECK_CACHE:
+        return dict(_TOC_CALC_CHECK_CACHE[key])
+    out = _check_toc_calc_sheet(master_path, master_data, toc_df)
+    if key and out.get("status") in ("ok", "outdated", "missing"):
+        _TOC_CALC_CHECK_CACHE[key] = dict(out)
+    return out
+
+
+def _check_toc_calc_sheet(master_path, master_data=None, toc_df=None):
+    """Calcula el 4-TOC_CALC PER HORES i el compara amb la fulla desada.
+    NO escriu res (regla 3). Retorna dict:
+      status: "ok" | "outdated" | "missing" | "error"; n_changed; changed;
+      net_delay_min; net_delay_source; message."""
+    out = {"status": "error", "n_changed": 0, "changed": [], "net_delay_min": None,
+           "net_delay_source": None, "message": ""}
+    try:
+        if master_data is None:
+            master_data = llegir_masterfile_nou(master_path)
+        if toc_df is None:
+            toc_df = (master_data or {}).get("toc")
+        if master_data is None or toc_df is None:
+            out["message"] = "No es pot calcular el 4-TOC_CALC (falta 1-HPLC-SEQ o 2-TOC)."
+            return out
+        computed = compute_toc_calc(master_data, toc_df, delay_mode="hours")
+        if computed is None or computed.empty:
+            out["message"] = "No es pot calcular el 4-TOC_CALC."
+            return out
+        out["net_delay_min"] = computed.attrs.get("net_delay_min")
+        out["net_delay_source"] = computed.attrs.get("net_delay_source")
+        stored, _meta = read_toc_calc_sheet(master_path)
+        n_inj = int(computed.loc[computed["Inj_Index"] > 0, "Inj_Index"].nunique())
+        if stored is None or stored.empty:
+            out.update(status="missing", n_changed=n_inj,
+                       changed=sorted(computed.loc[computed["Inj_Index"] > 0,
+                                                   "Inj_Index"].unique().tolist()))
+        else:
+            n, changed = compare_toc_calc(stored, computed)
+            out.update(status="outdated" if n else "ok", n_changed=n, changed=changed)
+        if out["status"] != "ok":
+            out["message"] = (f"4-TOC_CALC desactualitzada ({out['n_changed']} injeccions "
+                              f"canvien)")
+        return out
+    except PermissionError:
+        out["message"] = "No es pot llegir el MasterFile (obert a Excel?)."
+        return out
     except Exception as e:
-        logger.warning(f"No s'ha pogut guardar 4-TOC_CALC al MasterFile: {e}")
-        return False
+        logger.warning("check_toc_calc_sheet: %s", e)
+        out["message"] = f"Error comprovant el 4-TOC_CALC: {e}"
+        return out
 
 
-def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured_out=None):
+def _toc_calc_warning(status, warnings, warnings_structured):
+    """Afegeix l'avís «4-TOC_CALC desactualitzada» si cal (no escriu res)."""
+    if not status or status.get("status") not in ("outdated", "missing"):
+        return
+    msg = status["message"]
+    warnings.append(f"⚠️ {msg}: el MasterFile no es toca; «Actualitzar 4-TOC_CALC» a Importar.")
+    from hpsec_warnings import create_anomaly
+    warnings_structured.append(create_anomaly(
+        "IMP_TOC_CALC_OUTDATED",
+        details={"n_changed": status.get("n_changed"),
+                 "changed": status.get("changed", [])[:50],
+                 "net_delay_min": status.get("net_delay_min"),
+                 "net_delay_source": status.get("net_delay_source")},
+        override_label=msg))
+
+
+def write_toc_calc_sheet(master_path, toc_calc_df, backup=True):
+    """Escriu la fulla 4-TOC_CALC (amb capçalera: retard, origen, data, versió) al
+    MasterFile. NOMÉS per acció explícita de la usuària (botó «Actualitzar 4-TOC_CALC»).
+    Còpia de seguretat amb data + escriptura atòmica (temporal + substitució).
+    Retorna dict {success, backup_path, error}."""
+    import shutil
+    import tempfile
+    import openpyxl
+    from hpsec_version import SUITE_FULL
+    res = {"success": False, "backup_path": None, "error": None}
+    master_path = str(master_path)
+    tmp = None
+    try:
+        if backup:
+            stem, ext = os.path.splitext(master_path)
+            bpath = f"{stem}_backup_TOCCALC_{datetime.now().strftime('%Y%m%d_%H%M%S')}{ext}"
+            shutil.copy2(master_path, bpath)
+            res["backup_path"] = bpath
+        wb = openpyxl.load_workbook(master_path)
+        if TOC_CALC_SHEET in wb.sheetnames:
+            del wb[TOC_CALC_SHEET]
+        ws = wb.create_sheet(TOC_CALC_SHEET)
+        src = toc_calc_df.attrs.get("net_delay_source")
+        meta = [
+            ("Retard usat (min)", toc_calc_df.attrs.get("net_delay_min")),
+            ("Origen del retard", _DELAY_SOURCE_LABEL.get(src, src)),
+            ("Data", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            ("Versió Suite", SUITE_FULL),
+        ]
+        for r, (k, v) in enumerate(meta, 1):
+            ws.cell(row=r, column=1, value=k)
+            ws.cell(row=r, column=2, value=v)
+        hdr_row = len(meta) + 2
+        for c, h in enumerate(TOC_CALC_COLUMNS, 1):
+            ws.cell(row=hdr_row, column=c, value=h)
+        for r, row in enumerate(toc_calc_df[TOC_CALC_COLUMNS].itertuples(index=False),
+                                hdr_row + 1):
+            for c, val in enumerate(row, 1):
+                if hasattr(val, "item"):
+                    val = val.item()
+                if val is not None and isinstance(val, float) and np.isnan(val):
+                    val = None
+                ws.cell(row=r, column=c, value=val)
+        fd, tmp = tempfile.mkstemp(suffix=".xlsx", prefix=".tmp_toccalc_",
+                                   dir=os.path.dirname(master_path))
+        os.close(fd)
+        wb.save(tmp)
+        wb.close()
+        os.replace(tmp, master_path)
+        tmp = None
+        res["success"] = True
+        logger.info("4-TOC_CALC escrit al MasterFile (%d files, backup %s)",
+                    len(toc_calc_df), res["backup_path"])
+    except PermissionError:
+        res["error"] = "MasterFile obert a Excel o sense permisos: tanca'l i torna-ho a provar."
+    except Exception as e:
+        res["error"] = str(e)
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return res
+
+
+def update_toc_calc_sheet(seq_path):
+    """Acció explícita «Actualitzar 4-TOC_CALC»: recalcula PER HORES i escriu la fulla
+    (backup + atòmic). Retorna dict {success, n_changed, backup_path, error}."""
+    master_path, _fmt = trobar_excel_mestre(seq_path)
+    if not master_path:
+        return {"success": False, "error": "No s'ha trobat el MasterFile", "n_changed": 0}
+    md = llegir_masterfile_nou(master_path)
+    st = check_toc_calc_sheet(master_path, master_data=md)
+    computed = compute_toc_calc(md, md.get("toc"), delay_mode="hours") if md else None
+    if computed is None or computed.empty:
+        return {"success": False, "error": st.get("message") or "No es pot calcular",
+                "n_changed": 0}
+    res = write_toc_calc_sheet(master_path, computed)
+    res["n_changed"] = st.get("n_changed", 0)
+    res["master_path"] = master_path
+    return res
+
+
+def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured_out=None,
+                     delay_mode="current"):
     """
     Calcula 4-TOC_CALC in-memory quan no existeix al MasterFile (ex: plantilla).
 
@@ -2368,9 +2563,16 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
     (l'assignació TOC→injecció pot ser incorrecta). Sense acumulador, aquests
     avisos es perdien i l'usuari no en veia cap.
 
+    delay_mode:
+        "current" — delay vigent (prioritza la fila «Net delay (Suite)»); és el que
+                    fa servir la importació per extreure el DOC Direct.
+        "hours"   — delay PER HORES (B12 o hores HPLC/TOC + flush de règim), sense
+                    cap correcció de la Suite. És l'únic amb què es compara i s'escriu
+                    la fulla 4-TOC_CALC del MasterFile (regla 4).
+
     Returns:
         pd.DataFrame amb columnes [TOC_Row, Sample, Temps_Relatiu (min), Inj_Index]
-        o None si no es pot calcular.
+        o None si no es pot calcular. df.attrs porta net_delay_min i net_delay_source.
     """
     try:
         from hpsec_config import get_default_flush_min
@@ -2502,7 +2704,7 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
             _suite_val = v
         else:
             _orig_val = v
-    if _suite_val is not None:
+    if _suite_val is not None and delay_mode != "hours":
         net_delay_min = _suite_val
         net_delay_source = "0-INFO_Suite"
     elif _orig_val is not None:
@@ -2633,6 +2835,8 @@ def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured
                 "cadencia reconstruida"
             )
 
+    toc_calc_df.attrs["net_delay_min"] = float(net_delay_min)
+    toc_calc_df.attrs["net_delay_source"] = net_delay_source
     logger.debug(f"compute_toc_calc: Calculat 4-TOC_CALC amb {len(toc_calc_df)} files")
     _flush_warnings()
     return toc_calc_df
@@ -4880,51 +5084,35 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 if "2-TOC" in xl.sheet_names:
                     toc_df = pd.read_excel(master_path, sheet_name="2-TOC", header=6)
                 if "4-TOC_CALC" in xl.sheet_names:
-                    toc_calc_df = pd.read_excel(master_path, sheet_name="4-TOC_CALC")
+                    toc_calc_df = read_toc_calc_sheet(master_path)[0]
                 elif "4-SEQ_DATA" in xl.sheet_names:
                     toc_calc_df = pd.read_excel(master_path, sheet_name="4-SEQ_DATA")
         except Exception as e:
             logger.warning(f"Error llegint fulls addicionals del MasterFile: {e}")
 
-        # El 4-TOC_CALC existent al MasterFile (si n'hi ha)
-        _toc_calc_existed = toc_calc_df is not None and not (
-            hasattr(toc_calc_df, 'empty') and toc_calc_df.empty)
-        _needs_regen = _toc_calc_has_minute_precision(toc_calc_df)
-        if _needs_regen:
-            logger.info("4-TOC_CALC existent amb timestamps arrodonits, regenerant...")
-
-        # SEMPRE recalcular 4-TOC_CALC a partir de les hores HPLC/TOC (el 4-TOC_CALC
-        # sempre el genera el programa; recalcular aplica el delay vigent).
-        if True:
-            if toc_df is not None:
-                # Avís precís: "no trobat" NOMÉS quan realment no existia
-                result["warnings"].append(
-                    "4-TOC_CALC recalculat des de les hores HPLC/TOC (delay vigent)..."
-                    if _toc_calc_existed else
-                    "4-TOC_CALC no trobat al MasterFile, calculant automàticament..."
-                )
-                toc_calc_df = compute_toc_calc(
-                    result["master_data"], toc_df,
-                    warnings_out=result.setdefault("warnings", []),
-                    warnings_structured_out=result.setdefault("warnings_structured", []))
-                if toc_calc_df is not None and not toc_calc_df.empty:
-                    # Actualitzar master_data amb el toc_calc calculat
-                    result["master_data"]["toc_calc"] = toc_calc_df
-                    # Guardar 4-TOC_CALC al MasterFile per a futures importacions
-                    saved = _save_toc_calc_to_masterfile(master_path, toc_calc_df)
-                    if not saved:
-                        result["warnings"].append(
-                            "⚠️ 4-TOC_CALC calculat però no s'ha pogut escriure al MasterFile "
-                            "(fitxer obert a Excel?). Es recalcularà a la propera importació."
-                        )
-                else:
-                    result["warnings"].append(
-                        "⚠️ No s'ha pogut calcular 4-TOC_CALC. DOC Direct no disponible."
-                    )
+        # 4-TOC_CALC: la importació calcula l'assignació TOC→injecció en memòria
+        # (delay vigent) per extreure el DOC Direct. La fulla del MasterFile NO
+        # s'escriu (regla 3): es compara amb el càlcul PER HORES i, si difereix,
+        # s'avisa i la usuària decideix amb «Actualitzar 4-TOC_CALC».
+        if toc_df is not None:
+            toc_calc_df = compute_toc_calc(
+                result["master_data"], toc_df,
+                warnings_out=result.setdefault("warnings", []),
+                warnings_structured_out=result.setdefault("warnings_structured", []))
+            if toc_calc_df is not None and not toc_calc_df.empty:
+                result["master_data"]["toc_calc"] = toc_calc_df
+                _tc = check_toc_calc_sheet(master_path, master_data=result["master_data"],
+                                           toc_df=toc_df)
+                result["toc_calc_status"] = _tc
+                _toc_calc_warning(_tc, result["warnings"], result["warnings_structured"])
             else:
                 result["warnings"].append(
-                    "⚠️ 4-TOC_CALC i 2-TOC no disponibles. DOC Direct no disponible."
+                    "⚠️ No s'ha pogut calcular 4-TOC_CALC. DOC Direct no disponible."
                 )
+        else:
+            result["warnings"].append(
+                "⚠️ 4-TOC_CALC i 2-TOC no disponibles. DOC Direct no disponible."
+            )
 
         # Warning KHP DAD: només si NO hi ha cap de les 3 fonts (3-DAD_KHP, CSV DAD, Export3D)
         has_export3d = os.path.isdir(path_3d) and len(dad_files) > 0
@@ -6335,7 +6523,7 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                     logger.debug("3-DAD_KHP sheet loaded (%d rows)", len(master_khp_data))
                 # Comprovar si 4-TOC_CALC existeix i té dades
                 if "4-TOC_CALC" in xl.sheet_names:
-                    toc_calc_df = pd.read_excel(xl, sheet_name="4-TOC_CALC", engine="openpyxl")
+                    toc_calc_df = read_toc_calc_sheet(xl)[0]
         except PermissionError:
             result["errors"].append(
                 f"No es pot llegir el MasterFile: el fitxer està obert a Excel o sense permisos. "
@@ -6346,28 +6534,13 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
             result["errors"].append(f"Error llegint MasterFile: {e}")
             return result
 
-        # Detectar 4-TOC_CALC amb timestamps arrodonits
-        _needs_regen = _toc_calc_has_minute_precision(toc_calc_df)
-
-        # Si 4-TOC_CALC és buit o degradat, calcular i guardar al MasterFile
-        if (_needs_regen or toc_calc_df is None or toc_calc_df.empty) and toc_df is not None:
-            master_data = llegir_masterfile_nou(master_path)
-            computed = compute_toc_calc(
-                master_data, toc_df,
-                warnings_out=result.setdefault("warnings", []),
-                warnings_structured_out=result.setdefault("warnings_structured", []))
-            if computed is not None and not computed.empty:
-                saved = _save_toc_calc_to_masterfile(master_path, computed)
-                if saved:
-                    logger.info("4-TOC_CALC generat i guardat al MasterFile des de manifest import")
-                else:
-                    result["warnings"].append(
-                        "⚠️ 4-TOC_CALC calculat però no s'ha pogut escriure al MasterFile."
-                    )
-            else:
-                result["warnings"].append(
-                    "⚠️ No s'ha pogut calcular 4-TOC_CALC. DOC Direct no disponible."
-                )
+        # 4-TOC_CALC: el DOC Direct surt de row_start/row_end del manifest; la fulla
+        # només es COMPARA amb el càlcul per hores (no s'escriu, regla 3).
+        if toc_df is not None:
+            _tc = check_toc_calc_sheet(master_path, toc_df=toc_df)
+            result["toc_calc_status"] = _tc
+            _toc_calc_warning(_tc, result.setdefault("warnings", []),
+                              result.setdefault("warnings_structured", []))
         elif (toc_calc_df is None or toc_calc_df.empty) and toc_df is None:
             result["warnings"].append(
                 "⚠️ 4-TOC_CALC i 2-TOC no disponibles. DOC Direct no disponible."
@@ -6899,29 +7072,17 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
             if "3-DAD_KHP" in xl.sheet_names:
                 master_khp_data = pd.read_excel(xl, sheet_name="3-DAD_KHP", engine="openpyxl")
             if "4-TOC_CALC" in xl.sheet_names:
-                toc_calc_df = pd.read_excel(xl, sheet_name="4-TOC_CALC", engine="openpyxl")
+                toc_calc_df = read_toc_calc_sheet(xl)[0]
     except Exception as e:
         logger.error("ensure_data_loaded: Error llegint MasterFile: %s", e)
         return imported_data
 
-    # Detectar 4-TOC_CALC amb timestamps arrodonits
-    _needs_regen = _toc_calc_has_minute_precision(toc_calc_df)
-
-    # Si 4-TOC_CALC és buit o degradat, calcular i guardar al MasterFile
-    if (_needs_regen or toc_calc_df is None or toc_calc_df.empty) and toc_df is not None:
-        master_data_temp = llegir_masterfile_nou(master_path)
-        computed = compute_toc_calc(
-            master_data_temp, toc_df,
-            warnings_out=imported_data.setdefault("warnings", []),
-            warnings_structured_out=imported_data.setdefault("warnings_structured", []))
-        if computed is not None and not computed.empty:
-            saved = _save_toc_calc_to_masterfile(master_path, computed)
-            if saved:
-                logger.info("ensure_data_loaded: 4-TOC_CALC generat i guardat al MasterFile")
-            else:
-                logger.warning("ensure_data_loaded: 4-TOC_CALC calculat però no escrit")
-        else:
-            logger.warning("ensure_data_loaded: No s'ha pogut calcular 4-TOC_CALC")
+    # 4-TOC_CALC: només es COMPARA amb el càlcul per hores (no s'escriu, regla 3).
+    if toc_df is not None:
+        _tc = check_toc_calc_sheet(master_path, toc_df=toc_df)
+        imported_data["toc_calc_status"] = _tc
+        _toc_calc_warning(_tc, imported_data.setdefault("warnings", []),
+                          imported_data.setdefault("warnings_structured", []))
     elif (toc_calc_df is None or toc_calc_df.empty) and toc_df is None:
         logger.warning("ensure_data_loaded: 4-TOC_CALC i 2-TOC no disponibles")
 

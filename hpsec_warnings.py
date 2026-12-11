@@ -49,6 +49,17 @@ class WarningLevel(str, Enum):
 
 ANOMALY_CATALOG = {
     # === Avisos d'importació (nivell seqüència) ===
+    "IMP_TOC_CALC_OUTDATED": {
+        "severity": WarningLevel.WARNING,
+        "label": "4-TOC_CALC desactualitzada",
+        "icon": "⚠",
+        "description": "La fulla 4-TOC_CALC del MasterFile no coincideix amb el càlcul per hores. "
+                       "La importació fa servir el càlcul; el MasterFile no s'ha tocat.",
+        "stage": "import",
+        "repairable": True,
+        "invalidates": False,
+        "action": "Importar → «Actualitzar 4-TOC_CALC» (còpia de seguretat + escriptura)",
+    },
     "IMP_NO_DATA": {
         "severity": WarningLevel.BLOCKER,
         "label": "Sense dades",

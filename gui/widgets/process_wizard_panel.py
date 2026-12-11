@@ -321,6 +321,15 @@ class ProcessWizardPanel(QWidget):
         self.action_btn.clicked.connect(self._on_action_clicked)
         layout.addWidget(self.action_btn)
 
+        self.process_all_btn = QPushButton("Processar tot")
+        self.process_all_btn.setToolTip(
+            "Executa Importar → Verificar → Analitzar → Quantificar en ordre, pel mateix "
+            "camí que «Executar», i s'atura al primer bloqueig.")
+        self.process_all_btn.setFixedWidth(110)
+        self.process_all_btn.clicked.connect(self._on_process_all_clicked)
+        layout.addWidget(self.process_all_btn)
+        self._process_all = False
+
         self.next_step_btn = QPushButton("Seg\u00fcent \u2192")
         self.next_step_btn.setFixedWidth(100)
         self.next_step_btn.setStyleSheet("""
@@ -724,12 +733,9 @@ class ProcessWizardPanel(QWidget):
         if next_idx > 3:  # v2.2.0: Exportar (tab 4) és manual, no s'auto-avança
             return
 
-        # Navegar a la pestanya
+        # Navegar a la pestanya. Regla 3: no s'executa; l'etapa queda «Pendent»
+        # fins que es prem «Executar» (o «Processar tot»).
         self.tab_widget.setCurrentIndex(next_idx)
-
-        # Executar l'operació de la nova etapa (amb petit delay per actualitzar UI)
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(100, lambda: self._execute_stage(next_idx))
 
     def _execute_stage(self, stage_idx: int):
         """Executa l'operaci\u00f3 de l'etapa indicada."""
@@ -1637,9 +1643,63 @@ class ProcessWizardPanel(QWidget):
         # defecte). Aquest pipeline és la "maduració de dades": deixa els
         # resultats al costat de les dades crues sense prémer Exportar. L'anàlisi
         # fi es fa a banda, llegint aquesta carpeta.
-        self._auto_generate_results()
+        self._auto_generate_results(data if isinstance(data, dict) else None)
+        self._process_all_step_done(3, data)
 
-    def _auto_generate_results(self):
+    # ------------------------------------------------------------------
+    # «Processar tot»: mateix camí que els botons individuals (_execute_stage)
+    # ------------------------------------------------------------------
+    def _on_process_all_clicked(self):
+        start = next((i for i in range(4) if self.tab_states[i] not in ("ok", "warning")), None)
+        if start is None:
+            if QMessageBox.question(
+                    self, "Processar tot",
+                    "Totes les etapes ja estan fetes. Tornar-les a executar totes?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            start = 0
+            if self.main_window.imported_data:
+                self.main_window.imported_data["data_deferred"] = True
+        self._process_all = True
+        self._process_all_launch_seq = self.main_window.seq_path
+        self.tab_widget.setCurrentIndex(start)
+        if start == 0:
+            self.main_window.imported_data = None
+            self.import_panel._run_import(force_reimport=True)
+        else:
+            self._execute_stage(start)
+
+    def _process_all_step_done(self, stage_idx, data):
+        """Continua «Processar tot» si no hi ha bloqueig; si n'hi ha, s'atura."""
+        if not getattr(self, "_process_all", False):
+            return
+        if self.main_window.seq_path != getattr(self, "_process_all_launch_seq", None):
+            self._process_all = False
+            return
+        state = self.tab_states[stage_idx]
+        blocked = state == "error"
+        if not blocked and isinstance(data, dict):
+            try:
+                from hpsec_warnings import collect_sample_issues, max_severity_of_issues
+                blocked = max_severity_of_issues(collect_sample_issues(data)) == "blocker"
+            except Exception:
+                pass
+        names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar"}
+        if blocked:
+            self._process_all = False
+            self.main_window.set_status(
+                f"Processar tot aturat a {names[stage_idx]}: bloqueig o decisió pendent", 10000)
+            return
+        if stage_idx >= 3:
+            self._process_all = False
+            self.main_window.set_status("Processar tot: etapes completades", 5000)
+            return
+        nxt = stage_idx + 1
+        self.tab_widget.setCurrentIndex(nxt)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(100, lambda: self._execute_stage(nxt))
+
+    def _auto_generate_results(self, data=None):
         """Genera automàticament Excels + SUMMARY a SEQ/RESULTATS/ (mode silent).
 
         Reutilitza l'auto-generació de l'ExportPanel (que ja escriu a RESULTATS/ +
@@ -1649,7 +1709,8 @@ class ProcessWizardPanel(QWidget):
         try:
             if hasattr(self, 'export_panel') and hasattr(self.export_panel, '_run_generate'):
                 logger.info("Auto-generant resultats a RESULTATS/ després de quantificar")
-                self.export_panel._run_generate(silent=True)
+                self.export_panel._run_generate(
+                    silent=True, seq_path=(data or {}).get("seq_path"), processed_data=data)
         except Exception as e:
             logger.warning("Auto-generació de resultats fallida: %s", e)
 
@@ -1722,12 +1783,8 @@ class ProcessWizardPanel(QWidget):
 
         self.sequence_loaded.emit(seq_path)
 
-        # AUTO-EXECUTAR primera etapa pendent
-        state = self.tab_states[first_needs_attention]
-        if state in ("pending", "current"):
-            # Executar amb delay per deixar que la UI s'actualitzi
-            from PySide6.QtCore import QTimer
-            QTimer.singleShot(200, lambda: self._auto_execute_pending(first_needs_attention))
+        # Regla 3: obrir una SEQ no executa cap etapa. Les pendents es mostren
+        # «Pendent» fins que es prem «Executar» o «Processar tot».
 
     def _auto_execute_pending(self, stage_idx: int):
         """Auto-executa l'etapa pendent indicada."""
@@ -2291,6 +2348,7 @@ class ProcessWizardPanel(QWidget):
             self._update_header_for_tab(self.tab_widget.currentIndex())
 
         self._update_warning_bar()
+        self._process_all_step_done(0, data)
 
     def _on_import_warnings_dismissed(self):
         """Callback quan els warnings d'importació es descarten des del panel."""
@@ -2324,6 +2382,7 @@ class ProcessWizardPanel(QWidget):
             self._update_header_for_tab(self.tab_widget.currentIndex())
 
         self._update_warning_bar()
+        self._process_all_step_done(1, data)
 
     def _on_analyze_completed(self, data):
         """Callback quan anàlisi completa."""
@@ -2340,6 +2399,7 @@ class ProcessWizardPanel(QWidget):
             self._update_header_for_tab(self.tab_widget.currentIndex())
 
         self._update_warning_bar()
+        self._process_all_step_done(2, data)
 
     def _on_wizard_pdf(self):
         """Delega generació PDF al panell d'anàlisi."""

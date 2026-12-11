@@ -305,6 +305,9 @@ def _create_appearance(
         "selected_replica": selected_rep,
         "area_total": area_total,
         "concentration_ppm": quantification.get("concentration_ppm"),
+        # Analitzar deixa el ppm «pendent»; Quantificar l'omple
+        "ppm_status": ("quantificat" if quantification.get("concentration_ppm") is not None
+                       else "pendent"),
         "fractions": fractions,
         "has_bp_paired": bp_paired,
         "bp_seq_name": bp_seq,

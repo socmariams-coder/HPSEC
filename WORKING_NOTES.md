@@ -7,6 +7,20 @@ consultar quan es necessiti el context històric d'un tema concret.
 > Last updated: 2026-12-10
 
 
+
+### Regla 3 (res escriu sense botó) — 11/12/2026
+
+Implementada (a)–(e): 4-TOC_CALC es compara per hores i només s'escriu amb «Actualitzar
+4-TOC_CALC»; Samples_Index/KHP_History/QC_History només en executar l'etapa; KHP amb avís =
+`decision: pendent` (fora de la recta fins acceptar a QC/KHP); referència sense migrar/desar;
+cap panell executa en mostrar-se; «Processar tot». 288: la seva fulla 4-TOC_CALC està escrita
+amb el delay corregit 5,07 (34 injeccions difereixen de les hores, 2,64).
+**Lliçó (incident):** qualsevol test/script que obri la GUI ha de neutralitzar `cfg.reload()`
+— el dashboard rellegeix la config i tornava a apuntar a Dades3/REGISTRY. Usar `_GuiSession`
+de `test_robustesa_audit.py` (fa també la comprovació). Mai `gc.get_objects()` per esperar fils.
+Pendent fora de la tasca: el dashboard en lot i el diàleg de sensibilitat UIB escriuen el
+0-INFO del MasterFile; calibrate/analyze encara escriuen CHECK/data quan es criden des d'un script.
+
 ### Informe HTML per SEQ (substitueix els PDF) — decisió 30/11, generador RECUPERAT 11/12
 
 **Decisió de la usuària (30/11/2026, sessió 6533d07e):** l'informe de cada SEQ passa a ser

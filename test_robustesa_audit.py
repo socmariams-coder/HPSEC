@@ -622,8 +622,8 @@ def test_reclassify_i_signal_cal():
 # ---------------------------------------------------------------------------
 # REFERÈNCIA 309 (COLUMN, validada externament 2026-12-04).
 # Comprova VALORS científics, no només que no peti: posició del pic DOC del KHP,
-# distància al pic 254 nm i net delay. Només LECTURA (no importa: importar
-# reescriu el 4-TOC_CALC del MasterFile).
+# distància al pic 254 nm i net delay. Files TOC del manifest (regla 3: la
+# importació ja no reescriu el 4-TOC_CALC del MasterFile).
 REF_309 = {
     "min_points": 1100,      # punts DOC del KHP2_R1 (78 min de columna)
     "t_doc": 22.7, "tol_t_doc": 1.0,   # pic DOC KHP2_R1 (min, 4-TOC_CALC)
@@ -632,14 +632,31 @@ REF_309 = {
 }
 
 
-def _ref_309_values(master_path, e3d_dir):
-    """Llegeix (sense escriure) els valors de referència del KHP2_R1 de la 309."""
+def _ref_309_values(master_path, e3d_dir, manifest_path=None):
+    """Llegeix (sense escriure) els valors de referència del KHP2_R1 de la 309.
+    Files TOC: les del MANIFEST (les que fa servir la Suite per extreure el DOC
+    Direct) si se'n dona; si no (MasterFile ERRONI, sense manifest propi), les de
+    l'assignació calculada en memòria amb el delay vigent (compute_toc_calc). La
+    fulla 4-TOC_CALC ja no es llegeix (regla 3: la importació no l'escriu)."""
+    import json
     import numpy as np
     import pandas as pd
+    import hpsec_import as hi
     from hpsec_delay import read_current_delay
-    toc = pd.read_excel(master_path, sheet_name="2-TOC", header=6)
-    calc = pd.read_excel(master_path, sheet_name="4-TOC_CALC")
-    r = calc[calc["Sample"] == "KHP2_R1"]
+    md = hi.llegir_masterfile_nou(master_path)
+    toc = md["toc"]
+    calc = hi.compute_toc_calc(md, toc, delay_mode="current")
+    rows_calc = calc[calc["Sample"] == "KHP2_R1"]
+    if manifest_path:
+        man = json.load(open(manifest_path, encoding="utf-8"))
+        khp = [x for x in man["samples"] if x.get("name") == "KHP2"][0]
+        rep = khp["replicas"]["1"] if isinstance(khp["replicas"], dict) else khp["replicas"][0]
+        rs, re_ = int(rep["direct"]["row_start"]), int(rep["direct"]["row_end"])
+        r = rows_calc[(rows_calc["TOC_Row"] >= rs) & (rows_calc["TOC_Row"] <= re_)]
+        rows_src = "manifest"
+    else:
+        r = rows_calc
+        rows_src = "memòria"
     # TOC_Row és fila Excel 1-indexed amb dades des de la fila 8 (com
     # extract_doc_from_masterfile: idx = row - 8)
     doc = toc["TOC(ppb)"].to_numpy(float)[r["TOC_Row"].to_numpy(int) - 8]
@@ -651,6 +668,8 @@ def _ref_309_values(master_path, e3d_dir):
     m = (td > 5) & (td < 60)
     return {
         "n": int(len(r)),
+        "rows_src": rows_src,
+        "n_calc": int(len(rows_calc)),
         "t_doc": float(tr[np.nanargmax(doc)]),
         "t_254": float(td[m][np.argmax(yd[m])]),
         "delay": float(read_current_delay(master_path)),
@@ -689,9 +708,14 @@ def _test_ref_309_column_khp_body(seq):
         _sense_dades("ref 309")
         return
     print("\n[ref 309] valors de referència COLUMN (dades reals)")
-    v = _ref_309_values(mf, e3d)
-    print(f"   n={v['n']} pic DOC={v['t_doc']:.2f} pic 254={v['t_254']:.2f} "
-          f"delay={v['delay']:.3f}")
+    man = os.path.join(seq, "CHECK", "data", "import_manifest.json")
+    if not os.path.isfile(man):
+        _sense_dades("ref 309 manifest")
+        return
+    v = _ref_309_values(mf, e3d, manifest_path=man)
+    print(f"   n={v['n']} (files del {v['rows_src']}; en memòria {v['n_calc']}) "
+          f"pic DOC={v['t_doc']:.2f} pic 254={v['t_254']:.2f} delay={v['delay']:.3f}")
+    check("309 files del manifest = assignació calculada (KHP2_R1)", v["n"] == v["n_calc"])
     check(f"309 KHP2_R1 >= {REF_309['min_points']} punts", v["n"] >= REF_309["min_points"])
     check("309 pic DOC a 22,7±1 min",
           abs(v["t_doc"] - REF_309["t_doc"]) <= REF_309["tol_t_doc"])
@@ -1744,6 +1768,309 @@ def _vistes_alineacio_309(seq):
         check(f"vista {v} dibuixada", len(p._toc_align_figure.axes) > 0)
 
 
+
+# ---------------------------------------------------------------------------
+# REGLA 3 — res calcula ni escriu sense un botó (11/12/2026)
+# ---------------------------------------------------------------------------
+def _sha_tree(*roots, only=None):
+    """{ruta relativa: sha256} de tots els fitxers sota roots (filtre opcional)."""
+    import hashlib
+    out = {}
+    for r in roots:
+        for d, _, fs in os.walk(r):
+            for f in fs:
+                pth = os.path.join(d, f)
+                rel = os.path.relpath(pth, os.path.dirname(r))
+                if only and not only(rel):
+                    continue
+                try:
+                    out[rel] = hashlib.sha256(open(pth, "rb").read()).hexdigest()
+                except OSError:
+                    pass
+    return out
+
+
+def _diff(a, b):
+    return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+
+
+def _regla3_scope(rel):
+    """MasterFile, CHECK/data i REGISTRY (el que la regla 3 protegeix)."""
+    r = rel.replace("\\", "/")
+    return ("MasterFile" in r and r.endswith(".xlsx")) or "/CHECK/data/" in r \
+        or r.startswith("REGISTRY/")
+
+
+class _GuiSession:
+    """GUI real en offscreen sobre una còpia; diàlegs neutralitzats (restaurats en sortir)."""
+
+    def __init__(self, seq):
+        self.seq = seq
+
+    def __enter__(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication, QMessageBox, QDialog, QInputDialog
+        from hpsec_config import get_config
+        self.app = QApplication.instance() or QApplication(sys.argv)
+        self._mb = {k: getattr(QMessageBox, k) for k in ("question", "warning", "critical", "information")}
+        for k in self._mb:
+            setattr(QMessageBox, k, staticmethod(lambda *a, **kw: QMessageBox.No))
+        self._exec = QDialog.exec
+        QDialog.exec = lambda self_, *a: 0
+        self._gettext = QInputDialog.getText
+        QInputDialog.getText = staticmethod(lambda *a, **kw: ("", False))
+        # Fils de la Suite: es registren en arrencar (no es recorre gc.get_objects(),
+        # que des del fil principal pot tocar tuples a mig construir d'un altre fil i
+        # fer petar el worker amb SystemError a Python 3.12).
+        from PySide6.QtCore import QThread
+        self._threads = []
+        self._qstart = QThread.start
+        _orig, _reg = QThread.start, self._threads
+
+        def _start(th, *a, **kw):
+            _reg.append(th)
+            return _orig(th, *a, **kw)
+        QThread.start = _start
+        self.cfg = get_config()
+        self._df = self.cfg.get("paths", "data_folders")
+        self.cfg.set("paths", "data_folders", [os.path.dirname(self.seq)])
+        # La GUI rellegeix hpsec_config.json (dashboard_panel: cfg.reload()) i això
+        # tornava a apuntar REGISTRY i carpetes de dades a Dades3 (incident 11/12:
+        # KHP_History/QC_History/Samples_Index reals escrits). Mentre dura la sessió,
+        # reload() no fa res; i abans d'acabar es comprova que el REGISTRY és la còpia.
+        self._reg = self.cfg.get("paths", "registry_folder")
+        self._reload = self.cfg.reload
+        self.cfg.reload = lambda: None
+        from gui.main_window import HPSECSuiteWindow
+        self.win = HPSECSuiteWindow()
+        self.pump()
+        self.assert_sandbox()
+        return self
+
+    def pump(self, quiet=2.0, maxwait=600):
+        import time
+        t0, q = time.time(), None
+        while time.time() - t0 < maxwait:
+            self.app.processEvents()
+            time.sleep(0.05)
+            busy = False
+            for th in list(self._threads):
+                try:
+                    busy = busy or th.isRunning()
+                except RuntimeError:        # objecte C++ ja destruït
+                    pass
+            if busy:
+                q = None
+            elif q is None:
+                q = time.time()
+            elif time.time() - q > quiet:
+                return
+
+    def assert_sandbox(self):
+        """El REGISTRY actiu ha de ser el de la còpia (mai Dades3)."""
+        reg = self.cfg.get("paths", "registry_folder") or ""
+        assert os.path.normcase(os.path.abspath(reg)) == os.path.normcase(
+            os.path.abspath(self._reg)) and not os.path.normcase(reg).startswith(
+            os.path.normcase(DADES3)), f"REGISTRY fora de la còpia: {reg}"
+
+    def open_seq(self):
+        self.win.load_sequence(self.seq)
+        self.win._show_wizard()
+        self.pump(3)
+        self.assert_sandbox()
+        return self.win.process_panel
+
+    def __exit__(self, *exc):
+        from PySide6.QtWidgets import QMessageBox, QDialog, QInputDialog
+        try:
+            self.win.imported_data = None
+            self.win.close()
+            self.pump(0.5, 20)
+        finally:
+            for k, v in self._mb.items():
+                setattr(QMessageBox, k, v)
+            QDialog.exec = self._exec
+            QInputDialog.getText = self._gettext
+            from PySide6.QtCore import QThread
+            QThread.start = self._qstart
+            self.cfg.reload = self._reload
+            self.cfg.set("paths", "data_folders", self._df)
+        return False
+
+
+def _regla3_walk(name, fresh):
+    import shutil
+    with _SandboxSeq(name) as seq:
+        if fresh:
+            shutil.rmtree(os.path.join(seq, "CHECK"), ignore_errors=True)
+        reg = os.path.join(os.path.dirname(seq), "REGISTRY")
+        before = _sha_tree(seq, reg)
+        with _GuiSession(seq) as g:
+            pp = g.open_seq()
+            for i in range(pp.tab_widget.count()):
+                pp.tab_widget.setCurrentIndex(i)
+                g.pump()
+            for j in range(1, g.win.tab_widget.count()):
+                g.win.tab_widget.setCurrentIndex(j)
+                g.pump()
+            g.win.tab_widget.setCurrentIndex(0)
+            g.pump()
+        ch = _diff(before, _sha_tree(seq, reg))
+        scope = [c for c in ch if _regla3_scope(c)]
+        tag = f"{name}{' (sense CHECK)' if fresh else ''}"
+        for c in ch[:20]:
+            print("    canviat:", c)
+        check(f"regla 3: obrir {tag} i recórrer totes les pestanyes → MasterFile, CHECK/data "
+              f"i REGISTRY idèntics ({len(scope)} canvis)", not scope)
+        check(f"regla 3: {tag} sense cap fitxer nou ni modificat ({len(ch)})", not ch)
+
+
+def test_regla3_obrir_i_recorrer_pestanyes():
+    """Obrir la SEQ i passar per totes les pestanyes sense prémer cap botó no escriu res
+    (309 i 288, tal com estan i sense CHECK). GUI real offscreen sobre còpia."""
+    ok = [n for n in ("309_SEQ", "288_SEQ") if os.path.isdir(os.path.join(DADES3, n))]
+    if len(ok) < 2:
+        _sense_dades("regla 3 pestanyes")
+        return
+    print("\n[regla 3] obrir i recórrer pestanyes sense prémer res")
+    for n in ok:
+        for fresh in (False, True):
+            _regla3_walk(n, fresh)
+
+
+def test_regla3_funcions_no_escriuen_registry():
+    """Cridar importar, calibrar i analitzar des d'un test no canvia REGISTRY; importar
+    tampoc canvia el MasterFile (309 i 288, còpies)."""
+    import logging
+    if not all(os.path.isdir(os.path.join(DADES3, n)) for n in ("309_SEQ", "288_SEQ")):
+        _sense_dades("regla 3 funcions")
+        return
+    import hpsec_import as hi
+    from hpsec_calibrate import calibrate_from_import
+    from hpsec_analyze import analyze_sequence
+    print("\n[regla 3] funcions cridades des d'un test")
+    logging.disable(logging.WARNING)
+    try:
+        for n in ("309_SEQ", "288_SEQ"):
+            with _SandboxSeq(n) as seq:
+                reg = os.path.join(os.path.dirname(seq), "REGISTRY")
+                mf, _ = hi.trobar_excel_mestre(seq)
+                r0, m0 = _sha_tree(reg), _sha_tree(seq, only=lambda r: r == os.path.relpath(mf, os.path.dirname(seq)))
+                imp = hi.import_sequence(seq)
+                cal = calibrate_from_import(imp)
+                ana = analyze_sequence(imp, cal, do_quantify=False)
+                check(f"{n}: import+calibrar+analitzar OK",
+                      bool(imp.get("success")) and bool(cal) and bool(ana and ana.get("success")))
+                ch = _diff(r0, _sha_tree(reg))
+                for c in ch:
+                    print("    REGISTRY canviat:", c)
+                check(f"{n}: REGISTRY idèntic ({len(ch)} canvis)", not ch)
+                check(f"{n}: MasterFile idèntic després d'importar",
+                      not _diff(m0, _sha_tree(seq, only=lambda r: r == os.path.relpath(mf, os.path.dirname(seq)))))
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def test_regla3_toc_calc_boto():
+    """288 (fulla escrita amb un delay corregit 5,07 ≠ per hores 2,64): importar avisa
+    i NO toca el MasterFile; «Actualitzar 4-TOC_CALC» escriu (backup + capçalera) i
+    després la fulla queda al dia i reimportar ja no toca res."""
+    import glob
+    import logging
+    if not os.path.isdir(os.path.join(DADES3, "288_SEQ")):
+        _sense_dades("regla 3 4-TOC_CALC")
+        return
+    import hpsec_import as hi
+    print("\n[regla 3] 4-TOC_CALC: comparar, avisar, escriure només amb el botó")
+    logging.disable(logging.WARNING)
+    try:
+        with _SandboxSeq("288_SEQ") as seq:
+            mf, _ = hi.trobar_excel_mestre(seq)
+            sh = lambda: _sha_tree(seq, only=lambda r: r.endswith(os.path.basename(mf)))  # noqa: E731
+            h0 = sh()
+            r = hi.import_sequence(seq)
+            st = r.get("toc_calc_status") or {}
+            print(f"   estat={st.get('status')} canvien={st.get('n_changed')} "
+                  f"delay={st.get('net_delay_min')} ({st.get('net_delay_source')})")
+            check("288: fulla desactualitzada detectada", st.get("status") == "outdated"
+                  and (st.get("n_changed") or 0) > 0)
+            check("288: avís IMP_TOC_CALC_OUTDATED a la importació",
+                  any(a.get("code") == "IMP_TOC_CALC_OUTDATED" for a in r.get("warnings_structured", [])))
+            check("288: delay per hores (no el corregit)", st.get("net_delay_source") in
+                  ("0-INFO_explicit", "calculated_from_clocks"))
+            check("288: MasterFile idèntic després d'importar", sh() == h0)
+            hi.ensure_data_loaded(dict(r, data_deferred=True))
+            check("288: MasterFile idèntic després d'ensure_data_loaded", sh() == h0)
+            u = hi.update_toc_calc_sheet(seq)
+            check("288: «Actualitzar 4-TOC_CALC» escriu", u.get("success") and sh() != h0)
+            bk = glob.glob(os.path.join(seq, "*_backup_TOCCALC_*.xlsx"))
+            import hashlib
+            check("288: còpia de seguretat amb data creada (= MasterFile d'abans)",
+                  len(bk) == 1 and hashlib.sha256(open(bk[0], "rb").read()).hexdigest()
+                  == list(h0.values())[0])
+            _df, meta = hi.read_toc_calc_sheet(mf)
+            check("288: capçalera (retard, origen per hores, data, versió)",
+                  all(k in meta for k in ("Retard usat (min)", "Origen del retard", "Data", "Versió Suite"))
+                  and "per hores" in str(meta.get("Origen del retard")))
+            hi._TOC_CALC_CHECK_CACHE.clear()
+            h1 = sh()
+            r2 = hi.import_sequence(seq)
+            check("288: després del botó la fulla és al dia i reimportar no toca res",
+                  (r2.get("toc_calc_status") or {}).get("status") == "ok" and sh() == h1)
+    finally:
+        logging.disable(logging.NOTSET)
+
+
+def _results_numbers(seq):
+    """Àrees per fracció i ppm de cada mostra (analysis_result.json) per comparar."""
+    import json
+    p = os.path.join(seq, "CHECK", "data", "analysis_result.json")
+    if not os.path.isfile(p):
+        return None
+    d = json.load(open(p, encoding="utf-8"))
+    out = {}
+    for name, sg in (d.get("samples_grouped") or {}).items():
+        sel = (sg.get("selected") or {}).get("doc", "1")
+        rep = (sg.get("replicas") or {}).get(sel) or {}
+        doc = ((rep.get("areas") or {}).get("DOC") or {})
+        q = sg.get("quantification") or {}
+        out[name] = {k: round(float(v), 6) for k, v in doc.items()
+                     if isinstance(v, (int, float)) and not k.endswith("_pct")}
+        out[name]["ppm"] = q.get("concentration_ppm")
+    return out
+
+
+def test_regla3_processar_tot_igual_que_etapes():
+    """«Processar tot» dona els mateixos números (àrees per fracció i ppm) que prémer
+    «Executar» etapa a etapa. 309 sense CHECK, GUI real offscreen, dues còpies."""
+    import shutil
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("regla 3 processar tot")
+        return
+    print("\n[regla 3] «Processar tot» = etapa a etapa (309)")
+    res = {}
+    for mode in ("etapes", "tot"):
+        with _SandboxSeq("309_SEQ") as seq:
+            shutil.rmtree(os.path.join(seq, "CHECK"), ignore_errors=True)
+            with _GuiSession(seq) as g:
+                pp = g.open_seq()
+                if mode == "etapes":
+                    for i in range(4):
+                        pp.tab_widget.setCurrentIndex(i)
+                        g.pump(1)
+                        pp._on_action_clicked()
+                        g.pump(3)
+                else:
+                    pp.process_all_btn.click()
+                    g.pump(5)
+                res[mode] = (_results_numbers(seq), list(pp.tab_states))
+    (a, sa), (b, sb) = res["etapes"], res["tot"]
+    print(f"   estats etapa a etapa={sa}  processar tot={sb}")
+    check("309: etapa a etapa produeix resultats", bool(a))
+    check("309: «Processar tot» produeix resultats", bool(b))
+    check("309: mateixes mostres, àrees per fracció i ppm", bool(a) and a == b)
+    check("309: mateixos estats d'etapa", sa[:4] == sb[:4])
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -1785,7 +2112,11 @@ if __name__ == "__main__":
               test_linia_base_checks,
               test_delay_khp_validesa_303,
               test_salt_linia_base,
-              test_quantificacio_khp_309_recta_activa):
+              test_quantificacio_khp_309_recta_activa,
+              test_regla3_toc_calc_boto,
+              test_regla3_funcions_no_escriuen_registry,
+              test_regla3_obrir_i_recorrer_pestanyes,
+              test_regla3_processar_tot_igual_que_etapes):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

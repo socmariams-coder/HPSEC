@@ -290,6 +290,18 @@ class HistoryPanel(QWidget):
         self.detail_btn.clicked.connect(self._view_calibration_detail)
         summary_layout.addWidget(self.detail_btn)
 
+        # Decisió de la usuària sobre un KHP amb avís (pendent → recta)
+        self.accept_btn = QPushButton("Acceptar per a la recta")
+        self.accept_btn.setToolTip("El KHP seleccionat (PENDENT) entra a la recta global")
+        self.accept_btn.setEnabled(False)
+        self.accept_btn.clicked.connect(lambda: self._set_decision("acceptada"))
+        summary_layout.addWidget(self.accept_btn)
+        self.reject_btn = QPushButton("Rebutjar")
+        self.reject_btn.setToolTip("El KHP seleccionat queda fora de la recta global")
+        self.reject_btn.setEnabled(False)
+        self.reject_btn.clicked.connect(lambda: self._set_decision("rebutjada"))
+        summary_layout.addWidget(self.reject_btn)
+
         # Botó exportar
         self.export_btn = QPushButton("Exportar CSV")
         self.export_btn.clicked.connect(self._export_csv)
@@ -304,6 +316,29 @@ class HistoryPanel(QWidget):
         """Gestiona canvi de selecció a la taula."""
         selected_rows = self.history_table.selectionModel().selectedRows()
         self.detail_btn.setEnabled(len(selected_rows) == 1)
+        one = len(selected_rows) == 1
+        self.accept_btn.setEnabled(one)
+        self.reject_btn.setEnabled(one)
+
+    def _selected_cal_id(self):
+        rows = self.history_table.selectionModel().selectedRows()
+        if len(rows) != 1:
+            return None
+        it = self.history_table.item(rows[0].row(), 1)
+        return it.data(Qt.UserRole) if it else None
+
+    def _set_decision(self, decision):
+        """Acció explícita: escriu la decisió al KHP_History."""
+        cal_id = self._selected_cal_id()
+        if not cal_id:
+            return
+        from hpsec_calibrate import set_khp_decision
+        seq_path = getattr(self.main_window, "seq_path", None)
+        if set_khp_decision(seq_path, cal_id, decision):
+            self._last_history_mtime = None
+            self._load_history()
+        else:
+            QMessageBox.warning(self, "Decisió", f"No s'ha trobat el KHP {cal_id}")
 
     def _view_calibration_detail(self):
         """Mostra detalls de la calibració seleccionada."""
@@ -519,7 +554,9 @@ class HistoryPanel(QWidget):
 
             # Col 1: SEQ
             seq_name = cal.get('seq_name', 'N/A')
-            self.history_table.setItem(row, 1, QTableWidgetItem(seq_name))
+            _seq_item = QTableWidgetItem(seq_name)
+            _seq_item.setData(Qt.UserRole, cal.get('cal_id'))
+            self.history_table.setItem(row, 1, _seq_item)
 
             # Col 2: Mode
             mode = cal.get('mode', 'COLUMN')
@@ -657,7 +694,16 @@ class HistoryPanel(QWidget):
             cal_anoms = cal.get('calibration_anomalies', [])
             has_blocker = any(a.get('severity') == 'blocker' for a in cal_anoms if isinstance(a, dict))
 
-            if has_blocker or not is_valid:
+            if cal.get('decision') == 'pendent':
+                status = "PENDENT"          # fora de la recta fins que s'accepti
+                status_color = QColor('#FDEBD0')
+            elif cal.get('decision') == 'acceptada':
+                status = "ACCEPTAT"
+                status_color = QColor('#D5F5E3')
+            elif cal.get('decision') == 'rebutjada':
+                status = "REBUTJAT"
+                status_color = QColor('#EBEDEF')
+            elif has_blocker or not is_valid:
                 status = "INVALID"
                 status_color = QColor('#F5B7B1')
             elif is_outlier:

@@ -714,8 +714,9 @@ class AnalyzePanel(QWidget):
 
         # v2.2.0: Background trigger lazy
         # Si no s'ha trobat anàlisi prèvia i hi ha dades preparades, llançar auto-anàlisi
+        # Regla 3: sense anàlisi prèvia es mostra «Pendent» (no s'executa sol)
         if not loaded_any and not self.samples_grouped:
-            self._maybe_auto_analyze()
+            self.empty_state.setVisible(True)
 
     def _maybe_auto_analyze(self):
         """Llança auto-anàlisi en background si les dades necessàries estan disponibles.
@@ -1060,6 +1061,12 @@ class AnalyzePanel(QWidget):
         self.samples_grouped = result.get("samples_grouped", {})
 
         save_analysis_result(result)
+        # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
+        try:
+            from hpsec_samples_db import register_samples_from_analysis
+            register_samples_from_analysis(result)
+        except Exception as _e:
+            logger.warning("Samples_Index: %s", _e)
 
         n_samples = len(self.samples_grouped)
         self.progress_label.setText(f"Preparant taula ({n_samples} mostres)...")

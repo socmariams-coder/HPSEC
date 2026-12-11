@@ -126,6 +126,12 @@ class SiblingAnalyzeWorker(QThread):
                     # Guardar JSON individual per cada sibling
                     if result and result.get("success"):
                         save_analysis_result(result)
+                        # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
+                        try:
+                            from hpsec_samples_db import register_samples_from_analysis
+                            register_samples_from_analysis(result)
+                        except Exception as _e:
+                            logger.warning("Samples_Index: %s", _e)
                 except Exception as e:
                     logger.warning("Error analitzant %s: %s", name, e)
                     result = {

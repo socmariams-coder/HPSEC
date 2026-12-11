@@ -473,7 +473,8 @@ class ExportPanel(QWidget):
             if d.get("analysis_type") != "khp"
         ]
 
-        self._auto_generate()
+        # Regla 3: mostrar el panell no genera res. El lliurament es genera amb
+        # el botó (o automàticament després de Quantificar, que és una etapa executada).
 
         # --- PATHS ---
         self._update_paths_label(seq_path)
@@ -613,9 +614,9 @@ class ExportPanel(QWidget):
         self._auto_generated = True
         self._run_generate(silent=True)
 
-    def _run_generate(self, silent=False):
+    def _run_generate(self, silent=False, seq_path=None, processed_data=None):
         """Auto-genera el dataset FAIR + PDF a SEQ/RESULTATS/ (lliurament)."""
-        processed_data = self.main_window.processed_data
+        processed_data = processed_data or self.main_window.processed_data
         if not processed_data:
             if not silent:
                 QMessageBox.warning(self, "Avís", "No hi ha dades processades.")
@@ -627,7 +628,8 @@ class ExportPanel(QWidget):
                 QMessageBox.warning(self, "Avís", "No hi ha mostres per exportar.")
             return
 
-        seq_path = self.main_window.seq_path or processed_data.get("seq_path", "")
+        # Carpeta de la SEQ amb què es va llançar l'etapa (no la que estigui oberta ara)
+        seq_path = seq_path or processed_data.get("seq_path", "") or self.main_window.seq_path
         if not seq_path:
             if not silent:
                 QMessageBox.warning(self, "Avís", "No s'ha trobat el path de la seqüència.")
@@ -830,7 +832,8 @@ class ExportPanel(QWidget):
             self._export_temp_dir = None
             self._export_zip_path = None
 
-        seq_path = self.main_window.seq_path or processed_data.get("seq_path", "")
+        # Carpeta de la SEQ amb què es va llançar l'etapa (no la que estigui oberta ara)
+        seq_path = seq_path or processed_data.get("seq_path", "") or self.main_window.seq_path
         method = processed_data.get("method", "COLUMN")
         calibration_data = self.main_window.calibration_data
 

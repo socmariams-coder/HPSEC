@@ -311,13 +311,8 @@ class QuantifyPanel(QWidget):
             self._render_results()
         else:
             # Encara no s'ha quantificat — mostrar taula amb àrees + ppm pendent
+            # Regla 3: ppm «pendent» fins que es prem Quantificar (o «Processar tot»)
             self._render_pending()
-            # Auto-executar si hi ha recta vigent: el pas no ha de dependre
-            # d'un clic que, si s'oblida, deixa els ppm buits a l'export.
-            # El botó queda com a re-execució manual.
-            if self._apply_btn.isEnabled() and (
-                    self._worker is None or not self._worker.isRunning()):
-                self._run_quantify()
 
     # ────────────────────────────────────────────────── Header (recta) ────
 
@@ -394,6 +389,12 @@ class QuantifyPanel(QWidget):
         self._status_label.setText(
             f"<span style='color:#22C55E'>✓ Quantificat ({n} mostres)</span>")
         self._persist_result()
+        # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
+        try:
+            from hpsec_samples_db import register_samples_from_analysis
+            register_samples_from_analysis(result)
+        except Exception as _e:
+            logger.warning("Samples_Index: %s", _e)
         self._render_results()
         self.quantification_completed.emit(result)
 

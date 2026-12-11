@@ -332,7 +332,7 @@ def _migrate_calibration_reference(ref):
 def load_calibration_reference():
     """
     Carrega la calibració de referència global (amb cache mtime).
-    Auto-migra de v2.0 a v3.0 si cal.
+    Migra de v2.0 a v3.0 en memòria si cal (no desa: només lectura).
 
     Returns:
         dict amb les dades de calibració o None si no existeix
@@ -360,10 +360,10 @@ def load_calibration_reference():
             except (ValueError, TypeError):
                 return (0,)
         if _ver_tuple(version) < (3, 0):
+            # Migració NOMÉS en memòria (regla 3): carregar no escriu mai el
+            # fitxer. Es desarà en format v3.0 la propera vegada que la usuària
+            # faci una acció que el desi (registrar/activar una calibració).
             data = _migrate_calibration_reference(data)
-            save_calibration_reference(data)
-            # Re-read per actualitzar mtime
-            mtime = os.path.getmtime(ref_path)
 
         _cal_ref_cache = data
         _cal_ref_mtime = mtime
@@ -1651,10 +1651,14 @@ def fit_calibration_from_history(calibrations, mode="COLUMN", signal="direct",
         cal_mode = cal.get('mode', '').upper()
         if mode.upper() != "ALL" and cal_mode != mode.upper():
             continue
-        if cal.get('is_outlier', False):
-            continue
-        if not cal.get('valid_for_calibration', True):
-            continue
+        _decision = cal.get('decision')
+        if _decision in ('pendent', 'rebutjada'):
+            continue                      # pendent de decisió: fora de la recta
+        if _decision != 'acceptada':
+            if cal.get('is_outlier', False):
+                continue
+            if not cal.get('valid_for_calibration', True):
+                continue
 
         conc = cal.get('conc_ppm', 0)
         vol = cal.get('volume_uL', 0)
@@ -3943,7 +3947,7 @@ def get_seq_acquisition_date(seq_path):
         return None
 
 
-def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
+def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN", write_registry=False):
     """
     Registra una nova calibració a l'històric.
 
@@ -4172,6 +4176,12 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
         # Estat
         "is_outlier": is_outlier,
         "is_active": valid_for_calibration,
+        # Decisió de la usuària (regla 3/6): un KHP amb avís (warning o blocker)
+        # queda «pendent» — visible a l'historial però FORA de la recta global fins
+        # que l'accepti (set_khp_decision). Sense avisos: «auto» (entra com sempre).
+        "decision": "pendent" if any(
+            isinstance(a, dict) and a.get('severity') in ('warning', 'blocker')
+            for a in khp_data.get('calibration_anomalies', [])) else "auto",
         "status": "INVALID_CAL" if not valid_for_calibration else (
             "INVALID_SHIFT" if not valid_for_shift else "OK"
         ),
@@ -4224,12 +4234,21 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
     local_cals.insert(0, entry)
     save_local_calibrations(seq_path, local_cals)
 
-    # 2. GUARDAR A GLOBAL (KHP_History.json)
+    # 2. GUARDAR A GLOBAL (KHP_History.json) — només per acció explícita
+    # (botó Verificar → register_calibration_registry). Regla 3.
+    if write_registry:
+        upsert_khp_history(seq_path, entry)
+    return entry
+
+
+def upsert_khp_history(seq_path, entry):
+    """Escriu (o substitueix) una entrada a REGISTRY/KHP_History.json."""
     global_cals = load_khp_history(seq_path)
 
     # Actualitzar o afegir entrada al global (una per seq+mode+conc, ignorant volum)
     # Això assegura que un canvi de volum (reimportació) sobrescriu l'entrada antiga
     updated = False
+    seq_name = entry.get("seq_name")
     entry_mode = entry.get("mode", "")
     entry_conc = entry.get("conc_ppm", 0)
     for i, cal in enumerate(global_cals):
@@ -4248,6 +4267,44 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN"):
 
     return entry
 
+
+
+def register_calibration_registry(seq_path, calibration_result):
+    """Acció del botó Verificar: escriu a REGISTRY les entrades KHP (KHP_History) i el
+    QC (QC_History) d'un resultat de calibrate_from_import(). Les funcions de càlcul
+    no escriuen mai el REGISTRY (regla 3). Retorna el nombre d'entrades KHP escrites."""
+    if not calibration_result:
+        return 0
+    entries = calibration_result.get("registered_calibrations") or (
+        [calibration_result["calibration"]] if calibration_result.get("calibration") else [])
+    n = 0
+    for e in entries:
+        if isinstance(e, dict) and e.get("cal_id"):
+            upsert_khp_history(seq_path, e)
+            n += 1
+    qc = calibration_result.get("qc_direct")
+    if qc and qc.get("status") != "UNKNOWN" and calibration_result.get("khp_data_direct"):
+        seq_date = (calibration_result.get("seq_date")
+                    or (entries[0].get("seq_date") if entries else None))
+        register_qc_result(os.path.basename(seq_path) if seq_path else "UNKNOWN",
+                           seq_date, qc, calibration_result["khp_data_direct"])
+    return n
+
+
+def set_khp_decision(seq_path, cal_id, decision, user=""):
+    """La usuària decideix sobre un KHP del registre: 'acceptada' (entra a la recta
+    encara que tingui avís) o 'rebutjada' (fora). Escriu KHP_History."""
+    if decision not in ("acceptada", "rebutjada", "pendent"):
+        raise ValueError(decision)
+    cals = load_khp_history(seq_path)
+    for c in cals:
+        if c.get("cal_id") == cal_id:
+            c["decision"] = decision
+            c["decision_by"] = user
+            c["decision_date"] = datetime.now().isoformat()
+            save_khp_history(seq_path, cals)
+            return True
+    return False
 
 def set_calibration_override(seq_path, cal_id, override_value, reason="", user="manual"):
     """
@@ -4869,7 +4926,8 @@ def _save_khp_measured_delay(seq_path, data):
     return True
 
 
-def calibrate_from_import(imported_data, config=None, progress_callback=None):
+def calibrate_from_import(imported_data, config=None, progress_callback=None,
+                          write_registry=False):
     """
     Calibra una seqüència usant dades d'import_sequence() (en memòria).
 
@@ -5745,7 +5803,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
         registered = []
         for cal_data in calibrations_list:
             mode = "BP" if cal_data.get('is_bp', False) else "COLUMN"
-            calibration = register_calibration(seq_path, cal_data, "LOCAL", mode)
+            calibration = register_calibration(seq_path, cal_data, "LOCAL", mode,
+                                               write_registry=write_registry)
             registered.append(calibration)
         result["registered_calibrations"] = registered
         # Compatibilitat: la primera és la principal
@@ -5754,7 +5813,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
     elif result.get("khp_data"):
         # Fallback: format antic amb només khp_data
         mode = "BP" if result["khp_data"].get('is_bp', False) else "COLUMN"
-        calibration = register_calibration(seq_path, result["khp_data"], "LOCAL", mode)
+        calibration = register_calibration(seq_path, result["khp_data"], "LOCAL", mode,
+                                           write_registry=write_registry)
         result["calibration"] = calibration
 
     report_progress(95, "Validant KHP vs calibracio global...")
@@ -5787,8 +5847,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None):
         # Afegir info QC al resultat
         result["qc_direct"] = qc
 
-        # Registrar a QC_History
-        if qc.get("status") != "UNKNOWN":
+        # Registrar a QC_History — només per acció explícita (regla 3)
+        if qc.get("status") != "UNKNOWN" and write_registry:
             seq_name = os.path.basename(seq_path) if seq_path else "UNKNOWN"
             register_qc_result(seq_name, seq_date, qc, khp_data)
 

@@ -171,7 +171,7 @@ class CalibratePanel(QWidget):
 
             if not all_cals:
                 self.condition_selector_frame.setVisible(False)
-                self._run_calibrate()
+                self._show_pending()   # regla 3: no s'executa en mostrar-se
                 return
 
             seq_name = os.path.basename(seq_path)
@@ -187,7 +187,7 @@ class CalibratePanel(QWidget):
 
             if not calibrations_by_condition:
                 self.condition_selector_frame.setVisible(False)
-                self._run_calibrate()
+                self._show_pending()   # regla 3: no s'executa en mostrar-se
                 return
 
             self._all_calibrations = list(calibrations_by_condition.values())
@@ -217,6 +217,12 @@ class CalibratePanel(QWidget):
         except Exception as e:
             logger.warning(f"Error comprovant calibració existent: {e}")
             self.condition_selector_frame.setVisible(False)
+
+    def _show_pending(self):
+        """Etapa sense executar: es mostra «Pendent» fins que es prem Verificar."""
+        if hasattr(self, "placeholder"):
+            self.placeholder.setText("Pendent — prem «Verificar» per executar l'etapa.")
+            self.placeholder.setVisible(True)
 
     def _populate_condition_combo(self):
         """Omple el ComboBox amb les condicions de calibració disponibles."""
@@ -885,7 +891,7 @@ class CalibratePanel(QWidget):
 
         if self.worker is not None:
             self.worker.wait()
-        self.worker = CalibrateWorker(imported_data)
+        self.worker = CalibrateWorker(imported_data, write_registry=True)
         self.worker.progress.connect(self._on_progress)
         self.worker.finished.connect(self._on_finished)
         self.worker.error.connect(self._on_error)
@@ -916,7 +922,7 @@ class CalibratePanel(QWidget):
         if self._sibling_worker is not None:
             self._sibling_worker.wait()
 
-        self._sibling_worker = SiblingCalibrateWorker(sibling_imported)
+        self._sibling_worker = SiblingCalibrateWorker(sibling_imported, write_registry=True)
         self._sibling_worker.progress.connect(self._on_progress)
         self._sibling_worker.sibling_finished.connect(self._on_sibling_cal_finished)
         self._sibling_worker.all_finished.connect(self._on_all_siblings_cal_finished)

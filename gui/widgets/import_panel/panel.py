@@ -36,6 +36,11 @@ import numpy as np
 
 logger = logging.getLogger(__name__)
 
+
+class _SkipWrite(Exception):
+    """Marca interna: càrrega per mostrar, no s'escriu res (regla 3)."""
+
+
 # Importar components del paquet
 from .delegates import ComboBoxDelegate, FileAssignmentDelegate
 from .worker import ImportWorker, SiblingImportWorker
@@ -225,6 +230,20 @@ class ImportPanel(QWidget):
         self.btn_open_folder.clicked.connect(self._open_seq_folder)
         info_layout.addWidget(self.btn_open_folder)
 
+        # 4-TOC_CALC desactualitzada (regla 3): avís + acció explícita
+        self.toc_calc_label = QLabel()
+        self.toc_calc_label.setStyleSheet("color: #B45309; font-weight: bold;")
+        self.toc_calc_label.setVisible(False)
+        info_layout.addWidget(self.toc_calc_label)
+        self.btn_toc_calc = QPushButton("Actualitzar 4-TOC_CALC")
+        self.btn_toc_calc.setToolTip(
+            "Recalcula la fulla 4-TOC_CALC del MasterFile amb el retard per hores i "
+            "l'escriu (còpia de seguretat amb data + escriptura atòmica).")
+        self.btn_toc_calc.setFixedHeight(22)
+        self.btn_toc_calc.setVisible(False)
+        self.btn_toc_calc.clicked.connect(self._on_update_toc_calc)
+        info_layout.addWidget(self.btn_toc_calc)
+
         info_layout.addStretch()
 
         # Comptador de fitxers UIB i DAD
@@ -392,6 +411,7 @@ class ImportPanel(QWidget):
     def _auto_load_from_manifest(self):
         """Carrega automàticament des del manifest existent (sense llegir MasterFile)."""
         self._loaded_from_manifest = True
+        self._user_run = False  # només mostrar: no s'escriu res (regla 3)
         self.main_window.show_progress(0)
         self.placeholder.setText("Carregant manifest...")
         self.placeholder.setVisible(True)
@@ -598,6 +618,7 @@ class ImportPanel(QWidget):
         # Si ja hi ha manifest i no forcem reimportació, usar-lo
         use_manifest = self.existing_manifest and not force_reimport
         self._loaded_from_manifest = use_manifest
+        self._user_run = True   # acció explícita: es poden escriure resultats
 
         self.worker = ImportWorker(
             self.seq_path,
@@ -645,10 +666,11 @@ class ImportPanel(QWidget):
                     subprocess.Popen(f'explorer "{os.path.normpath(_seq_path_err)}"')
                 except Exception as _e:
                     logger.warning(f"No s'ha pogut obrir la carpeta: {_e}")
-            # Guardar JSON amb error per persistència entre sessions
+            # Guardar JSON amb error per persistència entre sessions (només si
+            # l'ha llançat la usuària; carregar per mostrar no escriu res)
             try:
                 seq_path = result.get("seq_path") or self.seq_path
-                if seq_path:
+                if seq_path and getattr(self, "_user_run", False):
                     import json, os
                     from datetime import datetime
                     data_folder = os.path.join(seq_path, "CHECK", "data")
@@ -700,6 +722,8 @@ class ImportPanel(QWidget):
         # Nota: Els avisos es gestionen des del wizard header
 
         try:
+            if not getattr(self, "_user_run", False):
+                raise _SkipWrite()   # obrir la SEQ no reescriu el manifest (regla 3)
             manifest_path = save_import_manifest(result)
             self.main_window.mark_manifest_saved()
             # Verificar que DAD s'ha guardat al manifest
@@ -709,17 +733,23 @@ class ImportPanel(QWidget):
                 if r.get("dad") is not None
             )
             logger.info(f"Manifest guardat: {manifest_path} (DAD: {n_dad} rèpliques)")
+        except _SkipWrite:
+            pass
         except Exception as e:
             logger.warning(f"No s'ha pogut guardar manifest: {e}")
 
-        # Auto-generar PDF d'importació
+        # Auto-generar PDF d'importació (només en una importació llançada per la usuària)
         try:
+            if not getattr(self, "_user_run", False):
+                raise _SkipWrite()
             from hpsec_reports import generate_import_report
             seq_path = result.get("seq_path") or self.main_window.seq_path
             if seq_path:
                 pdf = generate_import_report(seq_path)
                 if pdf:
                     logger.info(f"Report importació: {pdf}")
+        except _SkipWrite:
+            pass
         except Exception as e:
             logger.warning(f"No s'ha pogut generar report d'importació: {e}")
 
@@ -1319,6 +1349,44 @@ class ImportPanel(QWidget):
 
         # Warnings
         self._update_warnings()
+        self._update_toc_calc_ui(result)
+
+    def _update_toc_calc_ui(self, result):
+        """Mostra l'avís i el botó si la fulla 4-TOC_CALC no coincideix amb el càlcul
+        per hores (la importació no l'escriu: regla 3)."""
+        st = (result or {}).get("toc_calc_status") or {}
+        show = st.get("status") in ("outdated", "missing")
+        self.toc_calc_label.setText(st.get("message", "") if show else "")
+        self.toc_calc_label.setVisible(show)
+        self.btn_toc_calc.setVisible(show)
+
+    def _on_update_toc_calc(self):
+        """Acció explícita: escriu la fulla 4-TOC_CALC al MasterFile."""
+        from PySide6.QtWidgets import QMessageBox
+        from hpsec_import import update_toc_calc_sheet
+        if not self.seq_path:
+            return
+        reply = QMessageBox.question(
+            self, "Actualitzar 4-TOC_CALC",
+            f"{self.toc_calc_label.text()}.\n\n"
+            "S'escriurà la fulla 4-TOC_CALC del MasterFile amb el retard per hores "
+            "(capçalera: retard, origen, data i versió). Abans es farà una còpia de "
+            "seguretat amb data. Continuar?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+        res = update_toc_calc_sheet(self.seq_path)
+        if res.get("success"):
+            self.toc_calc_label.setVisible(False)
+            self.btn_toc_calc.setVisible(False)
+            if self.imported_data is not None:
+                self.imported_data["toc_calc_status"] = {"status": "ok"}
+            QMessageBox.information(
+                self, "4-TOC_CALC actualitzada",
+                f"Fulla escrita ({res.get('n_changed', 0)} injeccions canvien).\n"
+                f"Còpia de seguretat: {os.path.basename(res.get('backup_path') or '')}")
+        else:
+            QMessageBox.warning(self, "4-TOC_CALC", f"No s'ha pogut escriure: {res.get('error')}")
 
     def _populate_table(self, all_injections):
         """Omple la taula amb les injeccions."""

@@ -104,8 +104,12 @@ class SiblingImportWorker(QThread):
                         progress_callback=progress_cb,
                         load_data=False
                     )
+                elif not self.load_data:
+                    # Obrir sense manifest: NO s'importa (regla 3); pendent de botó
+                    result = {"success": False, "seq_path": path,
+                              "errors": ["Pendent d'importar (prem «Importar»)"]}
                 else:
-                    # Importació nova
+                    # Importació nova (botó)
                     progress_cb(0, "Important...")
                     result = import_sequence(path, progress_callback=progress_cb)
 

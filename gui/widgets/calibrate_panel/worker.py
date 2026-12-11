@@ -21,8 +21,9 @@ class CalibrateWorker(QThread):
     finished = Signal(dict)
     error = Signal(str)
 
-    def __init__(self, imported_data, config=None):
+    def __init__(self, imported_data, config=None, write_registry=False):
         super().__init__()
+        self.write_registry = write_registry
         self.imported_data = imported_data
         self.config = config
 
@@ -66,6 +67,11 @@ class CalibrateWorker(QThread):
                 config=self.config,
                 progress_callback=progress_cb
             )
+            # Botó Verificar: registrar KHP/QC a REGISTRY (regla 3)
+            if self.write_registry and result and result.get("success"):
+                from hpsec_calibrate import register_calibration_registry
+                register_calibration_registry(self.imported_data.get("seq_path")
+                                              or result.get("seq_path"), result)
             self.finished.emit(result)
 
         except Exception as e:
@@ -83,13 +89,14 @@ class SiblingCalibrateWorker(QThread):
     all_finished = Signal(dict)            # {path: result}
     error = Signal(str)
 
-    def __init__(self, sibling_imported, config=None):
+    def __init__(self, sibling_imported, config=None, write_registry=False):
         """
         Args:
             sibling_imported: dict {path: imported_data} per cada sibling
             config: config opcional
         """
         super().__init__()
+        self.write_registry = write_registry
         self.sibling_imported = sibling_imported
         self.config = config
 
@@ -126,6 +133,9 @@ class SiblingCalibrateWorker(QThread):
                         config=self.config,
                         progress_callback=progress_cb
                     )
+                    if self.write_registry and result and result.get("success"):
+                        from hpsec_calibrate import register_calibration_registry
+                        register_calibration_registry(path, result)
                 except Exception as e:
                     # Error en un sibling no para els altres
                     logger.warning("Error calibrant %s: %s", name, e)

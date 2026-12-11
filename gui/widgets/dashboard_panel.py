@@ -152,6 +152,9 @@ def run_calibrate(seq_path):
 
         result = calibrate_from_import(imported)
         if result and result.get('success'):
+            # Botó del dashboard (acció explícita): registrar KHP/QC
+            from hpsec_calibrate import register_calibration_registry
+            register_calibration_registry(seq_path, result)
             # Generar gràfics
             try:
                 generate_calibration_plots(seq_path, result, imported)
@@ -196,6 +199,12 @@ def run_analyze(seq_path):
         result = analyze_sequence(imported, calibrated)
         if result and result.get('success'):
             save_analysis_result(result)
+            # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
+            try:
+                from hpsec_samples_db import register_samples_from_analysis
+                register_samples_from_analysis(result)
+            except Exception as _e:
+                logging.getLogger(__name__).warning("Samples_Index: %s", _e)
             # Generar gràfics
             try:
                 generate_analysis_plots(seq_path, result)
