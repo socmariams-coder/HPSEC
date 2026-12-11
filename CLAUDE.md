@@ -1,3 +1,16 @@
+## REGLAS DE MARIA — se cumplen siempre
+
+1. Nombres, ventanas, umbrales y límites viven solo en hpsec_config.json. Antes de escribir uno, se busca allí; si no está, se añade allí, nunca en el código.
+2. El informe de una secuencia es un único fichero HTML autocontenido. No se generan PDF.
+3. Nada escribe en el MasterFile, en las carpetas de datos ni en REGISTRY salvo una acción explícita de la usuaria. Los tests trabajan sobre copia.
+4. Se mide, no se supone. Una corrección se aplica una vez. Los ficheros de origen no se reescriben.
+5. El DAD no se suaviza. Para aligerar un fichero o una gráfica se puede recortar, reducir decimales, comprimir o diezmar, pero nunca promediar. Las áreas y los espectros se calculan con la señal completa.
+6. El QC del KHP se sigue y se muestra de forma explícita, con referencia por régimen y método. No se elimina nada por QC: se avisa.
+7. Las réplicas pueden no coincidir. El valor final sale de una regla declarada y debe poder reconstruirse desde las réplicas.
+8. Antes de crear algo, se busca si ya existe, en el repositorio y en Downloads\HPSEC_informes.
+9. Nada es «DONE» sin un test con datos reales que compruebe posiciones de pico y ppm.
+10. Una tarea por encargo, con entrada en CANVIS.md. Ante la duda, se pregunta antes de programar.
+
 # CLAUDE.md
 
 This file provides guidance to Claude Code when working with this repository.

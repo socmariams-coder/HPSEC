@@ -984,3 +984,12 @@ FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
   inexistent → ara `hpsec_config.py/.json` (llindars) i `FLUX_DADES.md` (mapa de dades).
 - Pendent: secció «REGLAS DE MARIA — se cumplen siempre» al principi (les deu regles no van
   arribar al missatge) i taula de compliment per regla.
+
+---
+
+## 2026-12-11 (4) — REGLAS DE MARIA a CLAUDE.md + auditoria de compliment (sense arreglar res)
+
+- CLAUDE.md: secció «REGLAS DE MARIA — se cumplen siempre» al principi, les deu regles
+  literals (92 línies en total).
+- `AUDITORIA_REGLES.md`: per regla, si es compleix avui, on s'incompleix (fitxer:línia) i quin
+  test la faria complir. Resultat: 9 incomplertes, 1 parcial (7). Cap codi tocat.
