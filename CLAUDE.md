@@ -3,7 +3,7 @@
 1. Nombres, ventanas, umbrales y límites viven solo en hpsec_config.json. Antes de escribir uno, se busca allí; si no está, se añade allí, nunca en el código.
 2. El informe de una secuencia es un único fichero HTML autocontenido. No se generan PDF.
 3. Nada escribe en el MasterFile, en las carpetas de datos ni en REGISTRY salvo una acción explícita de la usuaria. Los tests trabajan sobre copia.
-4. Se mide, no se supone. Una corrección se aplica una vez. Los ficheros de origen no se reescriben.
+4. Se mide, no se supone. El retardo de una secuencia se mide con el KHP frente al 254 y se aplica una vez: el resultado nunca se escribe en el MasterFile ni se acumula sobre un valor ya corregido. Los ficheros de origen no se reescriben.
 5. El DAD no se suaviza. Para aligerar un fichero o una gráfica se puede recortar, reducir decimales, comprimir o diezmar, pero nunca promediar. Las áreas y los espectros se calculan con la señal completa.
 6. El QC del KHP se sigue y se muestra de forma explícita, con referencia por régimen y método. No se elimina nada por QC: se avisa.
 7. Las réplicas pueden no coincidir. El valor final sale de una regla declarada y debe poder reconstruirse desde las réplicas.

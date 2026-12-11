@@ -993,3 +993,14 @@ FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
   literals (92 línies en total).
 - `AUDITORIA_REGLES.md`: per regla, si es compleix avui, on s'incompleix (fitxer:línia) i quin
   test la faria complir. Resultat: 9 incomplertes, 1 parcial (7). Cap codi tocat.
+
+---
+
+## 2026-12-11 (5) — Regla 4 reformulada + hallazgo de alineación (sin arreglar)
+
+- CLAUDE.md, regla 4 con la redacción de la usuaria (retardo medido con KHP vs 254, aplicado una
+  vez, nunca escrito en el MasterFile ni acumulado).
+- AUDITORIA_REGLES.md: fila 4 actualizada y sección «Hallazgo de la regla 4»: dos pasos
+  encadenados (no incumple); incumplen (a) «Corregir delay»/slider → MasterFile + reimportar
+  (277, 308) y (b) shift_direct sin comprobar que el pico es el KHP (303), con fichero:línea.
+  No se arregla: lo sustituye el continuo único.
