@@ -53,6 +53,9 @@ _DEFAULTS = {
     # Salt de línia base (COLUMN): mesurat als blancs; marca en ppm equivalents
     "salt_ppm_eq_max": 0.1, "salt_blank_agree_pct": 25.0, "salt_min_run_min": 10.0,
     "salt_smooth_min": 2.0,
+    # KHP amb avís de línia base: pic integrat al continu, base local lineal a
+    # [t254 − before, t254 + after] (medianes de 0,5 min a fora de cada extrem)
+    "khp_local_before_min": 3.0, "khp_local_after_min": 5.0,
 }
 
 CSV_FIELDS = ["seq", "mode", "line", "name", "replica", "is_blank", "is_parada", "t_inj_min", "duration_min",
@@ -222,6 +225,30 @@ def _runs(t, mask):
     return out
 
 
+def khp_peak_area_local(alignment, injection, delay, params=None):
+    """Àrea del pic KHP integrada al continu DOC (no a la traça de l'anàlisi), amb base
+    local lineal entre els dos extrems de [t254 − before, t254 + after]. Per als KHP amb
+    avís de línia base: a la 303 l'anàlisi va desplaçar la traça del KHP2 R2 +15,2 min
+    (shift_direct_min) i va integrar un altre pic (11.969 en lloc de ~5.400)."""
+    p = get_params(params)
+    tc = (alignment or {}).get("toc_continuous") or {}
+    t_toc = np.asarray(tc.get("t", []), float)
+    y_toc = np.asarray(tc.get("y", []), float)
+    t254 = injection.get("t_dad_peak_rel")
+    if not len(t_toc) or t254 is None or injection.get("t_hplc") is None or delay is None:
+        return None
+    tr = t_toc - delay - injection["t_hplc"]
+    a, b = t254 - p["khp_local_before_min"], t254 + p["khp_local_after_min"]
+    m = (tr >= a) & (tr <= b)
+    ml, mr = (tr >= a - 0.5) & (tr < a), (tr > b) & (tr <= b + 0.5)
+    if m.sum() < 10 or not ml.any() or not mr.any():
+        return None
+    tt, yy = tr[m], y_toc[m]
+    bl = np.interp(tt, [a, b], [float(np.median(y_toc[ml])), float(np.median(y_toc[mr]))])
+    _trap = getattr(np, "trapezoid", None) or np.trapz
+    return float(_trap(yy - bl, tt))
+
+
 def khp_area_per_ppm(points, cal_area_per_ppm=None):
     """points: [{'conc', 'area'}] de KHP vàlids. ≥ 2 concentracions → pendent (mínims
     quadrats); 1 → mediana(àrea)/conc; cap → calibració. Retorna (valor, font)."""
@@ -242,7 +269,7 @@ def khp_area_per_ppm(points, cal_area_per_ppm=None):
 
 
 def measure_baseline_step(alignment, rows, method="COLUMN", params=None, khp_points=None,
-                          cal_area_per_ppm=None):
+                          cal_area_per_ppm=None, khp_unreliable=False):
     """Salt de línia base de la SEQ (COLUMN) mesurat als blancs. Veure capçalera."""
     p = get_params(params)
     out = {"applicable": False, "detected": False, "flag": False, "salt_area": None,
@@ -302,7 +329,9 @@ def measure_baseline_step(alignment, rows, method="COLUMN", params=None, khp_poi
                        height=round(hi - lo, 2))
     v, src = khp_area_per_ppm(khp_points, cal_area_per_ppm)
     if v and khp_points and any(x.get("marked") for x in khp_points):
-        src += " — KHP amb avís de línia base (no n'hi ha cap de net)"
+        src += " — KHP amb avís de línia base: pic reintegrat al continu amb base local"
+    if khp_unreliable:
+        v, src = None, "KHP no fiable (avís de línia base, pic no reintegrable)"
     out["khp_area_per_ppm"] = None if v is None else round(v, 1)
     out["khp_area_per_ppm_source"] = src
     if v:
@@ -310,9 +339,15 @@ def measure_baseline_step(alignment, rows, method="COLUMN", params=None, khp_poi
     if out["detected"]:
         out["salt_area"] = out["ref_area_32_77"]
         out["salt_ppm_eq"] = out.get("ref_ppm_eq")
-    out["flag"] = bool(out["detected"] and out["salt_ppm_eq"] is not None
-                       and out["salt_ppm_eq"] > p["salt_ppm_eq_max"])
-    if out["flag"]:
+    # Salt detectat però sense divisor fiable → marca igualment (no es pot descartar)
+    out["flag"] = bool(out["detected"] and (
+        (out["salt_ppm_eq"] is not None and out["salt_ppm_eq"] > p["salt_ppm_eq_max"])
+        or (out["salt_ppm_eq"] is None and khp_unreliable)))
+    if out["flag"] and out["salt_ppm_eq"] is None:
+        out["note"] = ("Salt de línia base entre els minuts %.0f i %.0f (canvi de cabal del mètode): "
+                       "LMW i DOC total inclouen un fons d'àrea %.0f; KHP no fiable, sense ppm "
+                       "equivalents." % (out["from_min"], out["to_min"], out["salt_area"]))
+    elif out["flag"]:
         out["note"] = ("Salt de línia base entre els minuts %.0f i %.0f (canvi de cabal del mètode): "
                        "LMW i DOC total inclouen un fons equivalent a %.2f ppm."
                        % (out["from_min"], out["to_min"], out["salt_ppm_eq"]))

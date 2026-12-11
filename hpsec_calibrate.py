@@ -95,7 +95,6 @@ from hpsec_utils import NumpyEncoder, _atomic_write_json
 # Fitxers d'historial GLOBAL (a REGISTRY/)
 REGISTRY_FOLDER = "REGISTRY"
 KHP_HISTORY_FILENAME = "KHP_History.json"
-SAMPLES_HISTORY_FILENAME = "Samples_History.json"
 
 # Fitxers locals per SEQ (a CHECK/data/)
 LOCAL_DATA_FOLDER = "data"  # Subcarpeta dins CHECK
@@ -2781,17 +2780,6 @@ def get_history_path(seq_path):
     if not registry:
         return None
     return os.path.join(registry, KHP_HISTORY_FILENAME)
-
-
-def get_samples_history_path(seq_path):
-    """
-    Retorna el path del fitxer d'històric de mostres.
-    Ubicació: PARENT_FOLDER/REGISTRY/Samples_History.json
-    """
-    registry = get_registry_folder(seq_path)
-    if not registry:
-        return None
-    return os.path.join(registry, SAMPLES_HISTORY_FILENAME)
 
 
 _khp_cache = None

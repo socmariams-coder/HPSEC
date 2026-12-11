@@ -182,12 +182,14 @@ Referència única: **eix del 254 nm, 0 = injecció**. Mesura per seqüència am
   l'anàlisi, després de les comprovacions de línia base. Es mesura als BLANCS vàlids (àrea 32–77
   a ≤ 25 % de la mediana dels blancs; sense blancs, KHP), minuts X–Y mesurats al perfil mitjà,
   en ppm equivalents (àrea / àrea del KHP per ppm de la SEQ; KHP sense pic de patró fora; si
-  només n'hi ha amb avís previ/posterior s'usen marcats; sense KHP, calibració). Marca
+  només n'hi ha amb avís previ/posterior, el pic es reintegra al continu amb base local
+  (`khp_peak_area_local`) i, si no es pot, `salt_ppm_eq` buit i nota «KHP no fiable»; sense
+  KHP, calibració). Marca
   `flag_salt_linia_base` si salt detectat i > `salt_ppm_eq_max` (0,1). NO es resta: LMW i DOC
   total s'exporten amb nota. Viatja a: `analysis_result.json` (`baseline_step` de SEQ i per
   mostra), `results_SEC.csv` (salt_area, salt_ppm_eq, flag_salt_linia_base, salt_note),
-  `Samples_Index.json` (per aparició) i PDF (†  + nota). `Samples_History.json` no l'escriu cap
-  codi (només hi ha la constant del camí); la Suite no genera Excel (lliurament = FAIR + PDF).
+  `Samples_Index.json` (per aparició, quan es reanalitza) i PDF († + nota). `Samples_History.json` no existeix
+  (constant i funció mortes eliminades 11/12); la Suite no genera Excel (lliurament = FAIR + PDF).
 - **Delay DOC per KHP — validesa i tria (10/12):** només compten les rèpliques KHP amb pic
   de 254 de patró (alçada/conc ≥ 25 % del típic i retenció a ≤ 1 min de la típica). Acord
   ≤ 0,3 min (no es promitgen rèpliques en desacord). Una sola vàlida → s'usa amb avís.

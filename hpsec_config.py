@@ -596,7 +596,7 @@ def get_regime_flush(seq_date):
 
 def get_registry_path():
     """
-    Obté la carpeta REGISTRY per JSONs globals (KHP_History, Samples_History).
+    Obté la carpeta REGISTRY per JSONs globals (KHP_History, QC_History, Samples_Index).
     Si registry_folder configurat explícitament, usar-lo.
     Si no, derivar de la primera carpeta de dades + /REGISTRY.
     La crea si no existeix.

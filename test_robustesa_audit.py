@@ -1334,7 +1334,10 @@ def test_salt_linia_base():
     """Salt de línia base (COLUMN, revisió 10/12): mesurat als blancs vàlids, en ppm
     equivalents; marca + 3 columnes a l'analysis_result, results_SEC.csv (FAIR),
     Samples_Index i PDF. 298: 262,9 / 319,1 per ppm = 0,82 ppm (revisora 259/267, 318,
-    0,8), minuts ~44–74. 309 (cabal constant): sense salt → sense marca. Còpies."""
+    0,8), minuts ~44–74. 309 (cabal constant): sense salt → sense marca. 303: l'únic KHP
+    vàlid (KHP2 R2) té avís de línia base i l'anàlisi hi va integrar un altre pic (11.969,
+    traça desplaçada +15,2 min) → reintegrat al continu amb base local: ~2.694 per ppm,
+    3,30 ppm (revisora ~5.300 d'àrea, 2.650/ppm, ~3,3 ppm). Còpies."""
     print("\n[salt de línia base] (còpies temporals)")
     import csv as _csv
     import hpsec_import as hi
@@ -1342,7 +1345,7 @@ def test_salt_linia_base():
     from hpsec_calibrate import calibrate_from_import
     from hpsec_fair import generate_data_package
     from hpsec_samples_db import _create_appearance
-    for name in ("298_SEQ", "309_SEQ"):
+    for name in ("298_SEQ", "309_SEQ", "303_SEQ"):
         if not os.path.isdir(os.path.join(DADES3, name)):
             print("    (saltat %s)" % name)
             continue
@@ -1362,6 +1365,12 @@ def test_salt_linia_base():
                       40 <= st["from_min"] <= 47 and 70 <= st["to_min"] <= 76)
                 check("298: avís amb minuts i ppm", any(w.startswith("Salt de línia base entre els minuts 44")
                                                        and "0.82 ppm" in w for w in res.get("warnings", [])))
+            elif name == "303_SEQ":
+                check("303: KHP reintegrat al continu (base local): 2.694±60 per ppm, no 5.984",
+                      abs(st["khp_area_per_ppm"] - 2694) < 60 and "reintegrat" in st["khp_area_per_ppm_source"])
+                check("303: salt 8.896±100, 3,30±0,1 ppm eq, minuts ~43–72, marca",
+                      abs(st["salt_area"] - 8896) < 100 and abs(st["salt_ppm_eq"] - 3.30) < 0.1
+                      and 40 <= st["from_min"] <= 47 and 68 <= st["to_min"] <= 76 and st["flag"])
             else:
                 check("309: sense salt detectat, sense marca ni salt_area",
                       st.get("applicable") and not st["detected"] and not st["flag"]
@@ -1388,8 +1397,8 @@ def test_salt_linia_base():
                   and all(r["flag_salt_linia_base"] == str(st["flag"]) for r in rows))
             if st["flag"]:
                 check("%s: results_SEC.csv valors i nota" % name,
-                      all(abs(float(r["salt_ppm_eq"]) - st["salt_ppm_eq"]) < 1e-3 and "0.82 ppm" in r["salt_note"]
-                          for r in rows))
+                      all(abs(float(r["salt_ppm_eq"]) - st["salt_ppm_eq"]) < 1e-3
+                          and ("%.2f ppm" % st["salt_ppm_eq"]) in r["salt_note"] for r in rows))
             app = _create_appearance(name, seq, next(iter(dj["samples_grouped"].values())), "COLUMN")
             check("%s: Samples_Index porta la marca i les àrees" % name,
                   app["flag_salt_linia_base"] is st["flag"] and app["salt_ppm_eq"] == st["salt_ppm_eq"])

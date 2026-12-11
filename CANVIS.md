@@ -915,3 +915,35 @@ _verificacio/verifica_linia_base.py, FLUX_DADES.md, test_robustesa_audit.py
 (`test_salt_linia_base`: 298 i 309 d'anàlisi a JSON, FAIR, índex i PDF).
 
 **Tests:** suite **220/220 OK**, guarda Dades3: 0 fitxers canviats.
+
+---
+
+## 2026-12-11 — Salt 303: KHP amb avís reintegrat al continu; Samples_History mort eliminat
+
+**Tasca (revisió 11/12):** a `salt_linia_base.csv` la 303 donava 5.984 d'àrea KHP per ppm; la
+revisora mesura ~5.300 d'àrea al continu cru (2.650/ppm).
+
+**Causa:** `khp_area_per_ppm` feia servir `peak_info.area` de l'anàlisi (KHP2 R2: 11.969,
+límits 19,55–23,02 min, base escalar 731,4 de l'import). Però l'anàlisi de la 303 aplica
+`shift_direct_min` = +15,22 min a tota la SEQ (alineació DOC↔254 del KHP a la calibració):
+el màxim de la traça tallada per hores és un pic de 6.480 que al continu (delay −6,52) cau
+~3,5 min després de la injecció (el mateix del tram posterior +1.558), i és aquest el que
+s'integra a 21 min. El pic KHP real, al continu amb base local: 4.956 (19,55–23,02) – 5.390
+(18–26). La Suite ja ho bloqueja a Verificar: `CAL_DELAY_IMPLAUSIBLE` (+15,22 > 3 min).
+
+**Canvi:** un KHP amb avís de línia base (previ/posterior) no s'usa amb l'àrea de l'anàlisi:
+`khp_peak_area_local` el reintegra al continu, base lineal entre medianes de 0,5 min fora
+de [t254 − 3, t254 + 5] (`khp_local_before/after_min`). Si no es pot: `salt_ppm_eq` buit,
+marca igualment i nota «KHP no fiable, sense ppm equivalents».
+303: 2.694 per ppm → **3,30 ppm** (abans 1,49). La resta de SEQ sense canvi (293 0,99; 298
+0,82; 306 5,10; 309 sense salt).
+
+**Neteja:** `SAMPLES_HISTORY_FILENAME` i `get_samples_history_path` (hpsec_calibrate, cap
+cridador) eliminats; menció a hpsec_config corregida (REGISTRY: KHP_History, QC_History,
+Samples_Index). `Samples_Index.json` real (10/12 09:22) no porta encara la marca: s'actualitza
+en reanalitzar cada SEQ.
+
+**Fitxers:** hpsec_baseline_checks.py, hpsec_analyze.py, hpsec_calibrate.py, hpsec_config.py,
+FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
+
+**Tests:** suite **228/228 OK**, guarda Dades3: 0 fitxers canviats.

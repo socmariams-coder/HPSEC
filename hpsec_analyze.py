@@ -3510,10 +3510,29 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
                         _pts.append({"conc": _c, "area": float(_pi["area"]), "name": _sn, "rep": _rk,
                                      "marked": (str(_sn), str(_rk)) in _pp})
             # Sense cap KHP net, els marcats abans que la calibració (que pot ser d'un
-            # altre règim: 303 → recta del règim inicial, ×8 fora)
-            _pts = [x for x in _pts if not x["marked"]] or _pts
+            # altre règim: 303 → recta del règim inicial, ×8 fora). Un KHP marcat NO
+            # es fa servir amb l'àrea de l'anàlisi: es reintegra al continu amb base
+            # local; si no es pot, fora (salt_ppm_eq buit, nota «KHP no fiable»).
+            _clean = [x for x in _pts if not x["marked"]]
+            if not _clean and _pts:
+                from hpsec_baseline_checks import khp_peak_area_local as _kpl
+                _al = imported_data.get("bp_alignment") or {}
+                _dly = (_bc.get("delay") or {}).get("delay_min")
+                for x in _pts:
+                    _inj = next((q for q in (_al.get("per_injection") or [])
+                                 if str(q.get("sample") or q.get("name")) == str(x["name"])
+                                 and str(q.get("replica")) == str(x["rep"])), None)
+                    _la = _kpl(_al, _inj, _dly) if _inj else None
+                    x["area_analysis"] = x["area"]
+                    x["area"] = _la if (_la and _la > 0) else None
+                _clean = [x for x in _pts if x["area"]]
+                _khp_unreliable = not _clean
+            else:
+                _khp_unreliable = False
+            _pts = _clean
             _st = _mbs(imported_data.get("bp_alignment"), _bc["rows"], _method,
-                       khp_points=_pts, cal_area_per_ppm=_cal_per_ppm)
+                       khp_points=_pts, cal_area_per_ppm=None if _khp_unreliable else _cal_per_ppm,
+                       khp_unreliable=_khp_unreliable)
             if _st.get("applicable"):
                 result["baseline_step"] = _st
                 _per_sample = {"flag_salt_linia_base": _st["flag"], "salt_area": _st["salt_area"],
