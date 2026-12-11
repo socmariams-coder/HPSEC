@@ -973,3 +973,14 @@ FLUX_DADES.md, test_robustesa_audit.py (`test_salt_linia_base` + 303).
 
 **Recompte real:** 39 tests executats, 0 sense dades, 0 saltats, 0 sense comprovació;
 232 comprovacions: 231 passades, 0 fallades, 1 fallada coneguda. Guarda Dades3: 0 canvis.
+
+---
+
+## 2026-12-11 (3) — CLAUDE.md reestructurat (sense tocar codi)
+
+- «Feature status», «Research / Exploration», «TODO» i «Known bugs» mogudes tal qual a
+  `ESTAT_FUNCIONALITATS.md` (326 línies); CLAUDE.md passa de 398 a 79 línies, amb un punter.
+- Instruccions 2 i 4 apunten a ESTAT_FUNCIONALITATS.md; la 6 deia `PROVES/CLAUDE.md`, carpeta
+  inexistent → ara `hpsec_config.py/.json` (llindars) i `FLUX_DADES.md` (mapa de dades).
+- Pendent: secció «REGLAS DE MARIA — se cumplen siempre» al principi (les deu regles no van
+  arribar al missatge) i taula de compliment per regla.
