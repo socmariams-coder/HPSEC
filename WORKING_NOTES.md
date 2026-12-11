@@ -6,6 +6,30 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 > Last updated: 2026-12-10
 
+
+### Informe HTML per SEQ (substitueix els PDF) — decisió 30/11, generador RECUPERAT 11/12
+
+**Decisió de la usuària (30/11/2026, sessió 6533d07e):** l'informe de cada SEQ passa a ser
+un **HTML interactiu** («ningú diu que calgui PDF»): un únic informe per seqüència,
+navegable, amb zoom, que s'incrementa segons s'avança; reaprofita la idea del visor HTML.
+Versions FULL (matriu DAD com a imatge, export PNG de les gràfiques) i LITE.
+Estat 02/12: **prototip fora de la Suite** (llegeix `CHECK/data/analysis_result.json` +
+Export3d); objectiu = **substituir els PDF** i integrar-lo a la Suite quan estigui validat.
+Exemples: `Downloads\HPSEC_informes\` (298 FULL/LITE, 288 FULL).
+
+**Incident:** el generador vivia al scratchpad temporal de la sessió, no es va desar al repo
+ni a les notes, i el temp es va netejar → codi perdut i decisió sense registre (11/12 vaig
+dir, erròniament, que no s'havia decidit).
+**Recuperat 11/12** del registre de la sessió (darrer Write 02/12 09:48 + 29 Edits fins a
+10:24, tots aplicats) → **`hpsec_informe_html.py`** a l'arrel (NO a `research/`, que és
+gitignored). Verificat: regenerat sobre còpia de la 298 → closca HTML/JS/CSS idèntica
+(0 línies) a `288_informe_FULL.html` (generat 11:24, després de l'última edició).
+Sortida de prova: `Downloads\HPSEC_informes\298_informe_FULL_recuperat_v01.html`.
+Ús: `python hpsec_informe_html.py <carpeta SEQ> -o <sortida.html>` (només llegeix).
+
+**Pendent:** integrar-lo a Exportar en lloc del PDF (amb la nota del salt de línia base i
+les marques †) i decidir FULL vs LITE.
+
 ### Verificar: vistes del continu (2026-12-10; commit c6313a2)
 
 Detall a `CANVIS.md` (10/12) i `FLUX_DADES.md` §3b. Vista per injecció (KHP en panells),

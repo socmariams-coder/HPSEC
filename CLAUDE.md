@@ -157,6 +157,11 @@ Mark features as DONE only when code is fully functional end-to-end, not when pl
 - [x] Calibration: KHP DAD 254nm fallback from MasterFile 3-DAD_KHP in manifest loading — DONE
 - [x] Calibration: clean_khp_history() to remove invalid entries (conc=0, area=0) — DONE
 - [x] Export: PDF analysis report (generate_analysis_report.py) — DONE
+- [~] **Informe HTML per SEQ (substitueix els PDF)** — DECIDIT 30/11 (usuària); PROTOTIP fora del
+  flux d'Exportar: `hpsec_informe_html.py` (recuperat 11/12 del registre de sessió; vivia en un
+  temp esborrat). analysis_result.json + Export3d → HTML autocontingut (DOC+254 interactiu,
+  matriu DAD, zoom sincronitzat, export PNG). PENDENT: integrar-lo a Exportar en lloc del PDF.
+  REGLA: cap eina de la Suite viu al scratchpad ni a `research/` (gitignored).
 - [x] Export: PDF calibration report (generate_calibration_report in hpsec_reports.py) — DONE (e0ba6ca)
 - [x] Calibration: regression_data persisted in Calibration_Reference.json — DONE (ad93a2f)
 - [x] Calibration: PDF report buttons at wizard Step 4 + GlobalCalibrationPanel — DONE (6527509)
