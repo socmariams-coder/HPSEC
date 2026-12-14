@@ -1,7 +1,7 @@
 # RESPOSTA — cierre de la regla 3
 
 Fecha: 14/12/2026. Encargo: `ENCARGO_ACTUAL.md` del 14/12, 11:00.
-Commit: `COMMIT_PENDIENTE` (rama `audit-robustesa`, subido a GitHub).
+Commit: `d376d9f` (rama `audit-robustesa`, subido a GitHub).
 
 ## 1. Forma de trabajo y reglas
 
