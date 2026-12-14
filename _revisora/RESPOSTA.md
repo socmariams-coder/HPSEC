@@ -16,7 +16,7 @@ Una batería anterior dio 262 de 266, con «Processar tot» intermitente. **Resu
 - Ahora un `processEvents()` largo reinicia la calma.
 - Comprobación: 3 de 3 rondas seguidas en el mismo proceso, donde antes fallaban 2 de 3.
 
-**Este encargo:** commit `COMMIT_PENDIENTE`, separado del anterior.
+**Este encargo:** commit `bc8fb8f`, separado del anterior.
 
 ## 1. Fallo A — «Cromatogrames KHP» sin alinear
 
