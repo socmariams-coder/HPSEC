@@ -1072,3 +1072,41 @@ sense definir (Verificar fallava en registrar) — corregit.
 Clics per processar una SEQ sencera: abans 0 per Importar (s'executava en obrir) + 3
 «Següent» (cadascun executava l'etapa) + export automàtic; ara 1 («Processar tot») o 4
 («Executar» a cada etapa), i obrir no executa res.
+
+## 2026-12-14 (1) — Tancament de la regla 3 (encàrrec de la revisora)
+
+**Fitxers:** `CLAUDE.md`, `AUDITORIA_REGLES.md`, `gui/widgets/export_panel.py`,
+`gui/widgets/quantify_panel/panel.py`, `gui/widgets/process_wizard_panel.py`,
+`test_robustesa_audit.py`, `_verificacio/regla3_abans_despres.csv`, `_revisora/RESPOSTA.md`.
+
+**Què i per què.**
+- `CLAUDE.md`: regles 2 i 6 amb el text literal del 14/12, regla 11 nova, nota sobre les
+  regles 1 i 9, i la línia dels encàrrecs (`_revisora/ENCARGO_ACTUAL.md` → `RESPOSTA.md`).
+- `AUDITORIA_REGLES.md`: regla 3 a «Sí» (queden 2 excepcions: sensibilitat UIB a `0-INFO!B5`
+  des del lot del Dashboard i des del diàleg d'Importar), regla 6 a «Parcial» amb el test nou
+  (KHP amb anomalia = a l'historial, `pendent`, fora de la recta fins acceptar-lo), regla 2 amb
+  el text nou; secció «Fuentes» amb els tres informes de `_revisora/revisio_2026-12-11/`.
+- Export: `_on_finished` i `_write_review_result` reben la carpeta (i les dades) del worker
+  que acaba, no `_current_seq_path`; els gràfics d'Analitzar només es desen si el panell
+  mostra la mateixa SEQ; `reset()` buida `_current_seq_path`.
+- Quantificar: `QuantifyPanel.reset()` nou (taula, detall, gràfics, estat buit) i
+  `_reset_all_panels` el crida.
+
+- «Processar tot» (fallada intermitent trobada en passar la bateria): en mostrar-se,
+  Verificar carrega la calibració de l'historial i emet `calibration_completed`; «Processar
+  tot» la prenia per l'etapa executada i avançava mentre la calibració real encara corria
+  (dues cadenes; 1 de cada 2 execucions s'aturava a Analitzar). Ara només compta la
+  finalització de l'etapa que ell mateix ha llançat (`_process_all_expect`). 3/3 execucions
+  completes a la 309.
+
+**Tests.** `test_regla3_export_carpeta_del_worker` (panell poblat amb B, export llançat amb A
+→ 28 fitxers a A, 0 a B) i `test_regla3_quantificar_es_buida` (288 → 22 files; després 309
+sense anàlisi → 0 files i estat buit). Taula abans/després 038dacc vs ara a
+`_verificacio/regla3_abans_despres.csv` (309 i 288 sense CHECK): 0 diferències numèriques
+(585 àrees per fracció i rèplica, ppm, rèplica seleccionada, KHP, retard de tall, shift).
+
+**Pendent.** Sensibilitat UIB a `0-INFO!B5` (lot del Dashboard i diàleg d'Importar);
+calibrar/analitzar escriuen `CHECK/data` quan es criden des d'un script; aparició KHP2/309 a
+`REGISTRY/Samples_Index.json` amb `seq_path` d'un temporal (incident 11/12) — proposta de
+correcció a `_revisora/RESPOSTA.md`, pendent de permís; `KHP_History` 309 amb cal_id del
+04/12 en lloc de `CAL_20261210_091238` (anotat, no es toca).

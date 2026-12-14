@@ -1662,7 +1662,12 @@ class ProcessWizardPanel(QWidget):
                 self.main_window.imported_data["data_deferred"] = True
         self._process_all = True
         self._process_all_launch_seq = self.main_window.seq_path
+        # Només compta la finalització de l'etapa que «Processar tot» ha llançat: en
+        # mostrar-se, Verificar pot carregar una calibració de l'historial i emetre
+        # calibration_completed sense haver-se executat.
+        self._process_all_expect = None
         self.tab_widget.setCurrentIndex(start)
+        self._process_all_expect = start
         if start == 0:
             self.main_window.imported_data = None
             self.import_panel._run_import(force_reimport=True)
@@ -1673,6 +1678,8 @@ class ProcessWizardPanel(QWidget):
         """Continua «Processar tot» si no hi ha bloqueig; si n'hi ha, s'atura."""
         if not getattr(self, "_process_all", False):
             return
+        if stage_idx != getattr(self, "_process_all_expect", None):
+            return   # finalització que no ve de l'execució llançada (p. ex. càrrega en mostrar-se)
         if self.main_window.seq_path != getattr(self, "_process_all_launch_seq", None):
             self._process_all = False
             return
@@ -1685,6 +1692,8 @@ class ProcessWizardPanel(QWidget):
             except Exception:
                 pass
         names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar"}
+        logger.info("Processar tot: etapa %s acabada (estat=%s, bloqueig=%s)",
+                    stage_idx, state, blocked)
         if blocked:
             self._process_all = False
             self.main_window.set_status(
@@ -1695,9 +1704,16 @@ class ProcessWizardPanel(QWidget):
             self.main_window.set_status("Processar tot: etapes completades", 5000)
             return
         nxt = stage_idx + 1
+        self._process_all_expect = None
         self.tab_widget.setCurrentIndex(nxt)
         from PySide6.QtCore import QTimer
-        QTimer.singleShot(100, lambda: self._execute_stage(nxt))
+
+        def _run_next():
+            if not getattr(self, "_process_all", False):
+                return
+            self._process_all_expect = nxt
+            self._execute_stage(nxt)
+        QTimer.singleShot(100, _run_next)
 
     def _auto_generate_results(self, data=None):
         """Genera automàticament Excels + SUMMARY a SEQ/RESULTATS/ (mode silent).
@@ -1831,6 +1847,9 @@ class ProcessWizardPanel(QWidget):
 
         if hasattr(self.analyze_panel, 'reset'):
             self.analyze_panel.reset()
+
+        if hasattr(self.quantify_panel, 'reset'):
+            self.quantify_panel.reset()
 
         if hasattr(self.export_panel, 'reset'):
             self.export_panel.reset()

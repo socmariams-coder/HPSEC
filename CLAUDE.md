@@ -1,15 +1,20 @@
 ## REGLAS DE MARIA — se cumplen siempre
 
 1. Nombres, ventanas, umbrales y límites viven solo en hpsec_config.json. Antes de escribir uno, se busca allí; si no está, se añade allí, nunca en el código.
-2. El informe de una secuencia es un único fichero HTML autocontenido. No se generan PDF.
+2. El informe de una secuencia es un único fichero HTML autocontenido, regenerado al completar cada etapa. Los PDF se retiran cuando el HTML los sustituya, no antes.
 3. Nada escribe en el MasterFile, en las carpetas de datos ni en REGISTRY salvo una acción explícita de la usuaria. Los tests trabajan sobre copia.
 4. Se mide, no se supone. El retardo de una secuencia se mide con el KHP frente al 254 y se aplica una vez: el resultado nunca se escribe en el MasterFile ni se acumula sobre un valor ya corregido. Los ficheros de origen no se reescriben.
 5. El DAD no se suaviza. Para aligerar un fichero o una gráfica se puede recortar, reducir decimales, comprimir o diezmar, pero nunca promediar. Las áreas y los espectros se calculan con la señal completa.
-6. El QC del KHP se sigue y se muestra de forma explícita, con referencia por régimen y método. No se elimina nada por QC: se avisa.
+6. El QC del KHP se sigue y se muestra de forma explícita, con referencia por régimen y método. La Suite no excluye ni incluye un KHP por su cuenta: lo marca, propone, y decide la usuaria. Un KHP marcado sigue en el histórico; no entra en la recta hasta que ella lo acepte.
 7. Réplicas. El resultado DOC de una muestra es una de tres cosas: la media de las réplicas, una versión compuesta, o una sola réplica. Media si las réplicas son válidas y coinciden dentro del umbral; compuesta si una tiene un defecto localizado; una sola si la otra no vale o si no coinciden, y en ese último caso decide la usuaria. DAD: no se promedian trazas. En todas las salidas consta cuál de las tres se usó, por qué, y los valores de cada réplica.
 8. Antes de crear algo, se busca si ya existe, en el repositorio y en Downloads\HPSEC_informes.
 9. Nada es «DONE» sin un test con datos reales que compruebe posiciones de pico y ppm.
 10. Una tarea por encargo, con entrada en CANVIS.md. Ante la duda, se pregunta antes de programar.
+11. Cada tarea entrega una tabla antes/después en las secuencias de referencia (áreas por fracción, KHP, ppm, clics, ficheros escritos). Un cambio de número sin explicación es un retroceso.
+
+Nota: las reglas 1 y 9 se aplican al código que se toque en cada tarea; no se hacen refactorizaciones masivas.
+
+Los encargos de la revisora están en `_revisora/ENCARGO_ACTUAL.md`. Al terminar, escribe el informe en `_revisora/RESPOSTA.md` y cita el commit.
 
 # CLAUDE.md
 
@@ -30,7 +35,7 @@ per sessió amb repro concret (plantilla al final de `FLUX_DADES.md`).
 
 ```bash
 python hpsec_suite_qt.py           # Main GUI (wizard 5 passos + panells globals)
-python test_robustesa_audit.py     # Tests de robustesa (39 tests, 232 comprovacions; sense dades = FALLA)
+python test_robustesa_audit.py     # Tests de robustesa (45 tests, 266 comprovacions; sense dades = FALLA)
 pip install -r requirements.txt
 ```
 

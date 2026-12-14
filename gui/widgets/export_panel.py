@@ -678,7 +678,10 @@ class ExportPanel(QWidget):
             custom_output_dir=None,
         )
         self.worker.progress.connect(self._on_progress)
-        self.worker.finished.connect(self._on_finished)
+        # La carpeta i les dades viatgen amb el worker: en acabar s'escriu a la SEQ
+        # amb què es va llançar, encara que el panell s'hagi poblat amb una altra.
+        self.worker.finished.connect(
+            lambda r, sp=seq_path, pd=processed_data: self._on_finished(r, sp, pd))
         self.worker.error.connect(self._on_error)
         self.worker.start()
 
@@ -686,7 +689,7 @@ class ExportPanel(QWidget):
         self.progress_bar.setValue(pct)
         self.status_label.setText(msg)
 
-    def _on_finished(self, results):
+    def _on_finished(self, results, seq_path=None, processed_data=None):
         if self.worker is not None:
             self.worker.wait()
         self.progress_bar.setVisible(False)
@@ -695,7 +698,7 @@ class ExportPanel(QWidget):
         errors = results.get("errors", [])
         fair = results.get("fair", {}) or {}
         n_s = fair.get("n_samples", 0)
-        seq_path = self._current_seq_path
+        seq_path = seq_path or self._current_seq_path
 
         # Update results_frame
         if errors:
@@ -728,16 +731,21 @@ class ExportPanel(QWidget):
         )
         self.results_frame.setVisible(True)
 
-        # Save charts from analyze panel
+        # Save charts from analyze panel — només si el panell d'Analitzar mostra la
+        # mateixa SEQ (si no, serien els gràfics d'una altra seqüència).
         try:
             analyze_panel = getattr(self.main_window, '_wizard_analyze_panel', None)
-            if analyze_panel and hasattr(analyze_panel, 'save_charts'):
+            same_seq = os.path.normcase(os.path.abspath(str(seq_path or ""))) == \
+                os.path.normcase(os.path.abspath(str(self.main_window.seq_path or "")))
+            if not same_seq:
+                logger.info("Export: gràfics d'Analitzar no desats (el panell mostra una altra SEQ)")
+            elif analyze_panel and hasattr(analyze_panel, 'save_charts'):
                 analyze_panel.save_charts(seq_path)
         except Exception as e:
             logger.error(f"Error saving charts: {e}")
 
         # Write review_result.json
-        self._write_review_result(results)
+        self._write_review_result(results, seq_path, processed_data)
 
         self.export_completed.emit(results)
 
@@ -925,12 +933,12 @@ class ExportPanel(QWidget):
     # review_result.json
     # ------------------------------------------------------------------
 
-    def _write_review_result(self, results):
-        """Persisteix l'estat de la revisió a review_result.json."""
+    def _write_review_result(self, results, seq_path=None, processed_data=None):
+        """Persisteix l'estat de la revisió a review_result.json (a la SEQ del worker)."""
         try:
             from datetime import datetime
 
-            seq_path = self._current_seq_path
+            seq_path = seq_path or self._current_seq_path
             if not seq_path:
                 return
 
@@ -941,7 +949,7 @@ class ExportPanel(QWidget):
             n_exported = fair.get("n_samples", 0)
 
             # Discarded samples
-            processed_data = self.main_window.processed_data or {}
+            processed_data = processed_data or self.main_window.processed_data or {}
             samples_grouped = processed_data.get("samples_grouped", {})
             discarded = [
                 name for name, d in samples_grouped.items()
@@ -954,7 +962,7 @@ class ExportPanel(QWidget):
                 "timestamp": datetime.now().isoformat(),
                 "suite_version": SUITE_VERSION,
                 "seq_name": Path(seq_path).name,
-                "method": self._current_method,
+                "method": processed_data.get("method") or self._current_method,
                 "n_exported": n_exported,
                 "n_skipped": 0,
                 "discarded_samples": discarded,
@@ -986,6 +994,7 @@ class ExportPanel(QWidget):
         self.results_path_label.setText("")
         self._auto_generated = False
         self._populated_seq = ""
+        self._current_seq_path = ""
         # Export addicional
         self.exp_pdf_check.setChecked(False)
         self.dest_folder_radio.setChecked(False)

@@ -2071,6 +2071,80 @@ def test_regla3_processar_tot_igual_que_etapes():
     check("309: mateixes mostres, àrees per fracció i ppm", bool(a) and a == b)
     check("309: mateixos estats d'etapa", sa[:4] == sb[:4])
 
+def _copy_seq_beside(seq, name):
+    """Copia una altra SEQ de Dades3 a la mateixa carpeta temporal que `seq`."""
+    import shutil
+    dst = os.path.join(os.path.dirname(seq), name)
+    ign = lambda d, names: [n for n in names if any(  # noqa: E731
+        x in n for x in _SandboxSeq._SKIP)]
+    shutil.copytree(os.path.join(DADES3, name), dst, ignore=ign)
+    return dst
+
+
+def test_regla3_export_carpeta_del_worker():
+    """El lliurament va a la SEQ amb què es llança, encara que el panell Exportar estigui
+    poblat amb una altra: panell poblat amb B (288), export llançat amb A (còpia de la 288
+    en una altra carpeta) → tot el que s'escriu cau a A; B no canvia."""
+    import json
+    if not os.path.isdir(os.path.join(DADES3, "288_SEQ")):
+        _sense_dades("regla 3 export carpeta")
+        return
+    print("\n[regla 3] export: carpeta de la SEQ llançada, no la del panell")
+    with _SandboxSeq("288_SEQ") as seq_a:
+        with _SandboxSeq("288_SEQ") as seq_b:
+            with _GuiSession(seq_b) as g:
+                pp = g.open_seq()
+                pp.tab_widget.setCurrentIndex(4)          # Exportar: es pobla amb B
+                g.pump()
+                ep = pp.export_panel
+                check("export: panell poblat amb B",
+                      os.path.normcase(ep._current_seq_path or "") == os.path.normcase(seq_b))
+                pd = json.load(open(os.path.join(seq_a, "CHECK", "data", "analysis_result.json"),
+                                    encoding="utf-8"))
+                pd["seq_path"] = seq_a
+                b0, a0 = _sha_tree(seq_b), _sha_tree(seq_a)
+                ep._run_generate(silent=True, seq_path=seq_a, processed_data=pd)
+                g.pump(3)
+                ch_b, ch_a = _diff(b0, _sha_tree(seq_b)), _diff(a0, _sha_tree(seq_a))
+    for c in ch_b[:10]:
+        print("    B canviat:", c)
+    rel = [c.replace("\\", "/") for c in ch_a]
+    print(f"   escrit a A: {len(ch_a)} fitxers; a B: {len(ch_b)}")
+    check("export: res escrit a B (la SEQ del panell)", not ch_b)
+    check("export: review_result.json a A", any(r.endswith("CHECK/data/review_result.json") for r in rel))
+    check("export: RESULTATS/datapackage.json a A", any(r.endswith("RESULTATS/datapackage.json") for r in rel))
+
+
+def test_regla3_quantificar_es_buida():
+    """Obrir A (288, quantificada) i després B (309, sense anàlisi): la pestanya
+    Quantificar queda buida (no conserva la taula de l'anterior)."""
+    if not (os.path.isdir(os.path.join(DADES3, "288_SEQ"))
+            and os.path.isdir(os.path.join(DADES3, "309_SEQ"))):
+        _sense_dades("regla 3 quantificar reset")
+        return
+    print("\n[regla 3] Quantificar es buida en canviar de SEQ")
+    with _SandboxSeq("288_SEQ") as seq_a:
+        seq_b = _copy_seq_beside(seq_a, "309_SEQ")
+        with _GuiSession(seq_a) as g:
+            pp = g.open_seq()
+            pp.tab_widget.setCurrentIndex(3)
+            g.pump()
+            qp = pp.quantify_panel
+            n_a = qp._table.rowCount()
+            g.win.load_sequence(seq_b)
+            g.win._show_wizard()
+            g.pump(3)
+            g.assert_sandbox()
+            pp.tab_widget.setCurrentIndex(3)
+            g.pump()
+            n_b = qp._table.rowCount()
+            empty = not qp.empty_state.isHidden() and qp._main_splitter.isHidden()
+            res = qp._analysis_result
+    print(f"   files Quantificar: A={n_a}  B={n_b}  buit={empty}")
+    check("quantificar: A (288) mostra la taula", n_a > 0)
+    check("quantificar: B (309 sense anàlisi) queda buida", n_b == 0 and empty and not res)
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2116,7 +2190,9 @@ if __name__ == "__main__":
               test_regla3_toc_calc_boto,
               test_regla3_funcions_no_escriuen_registry,
               test_regla3_obrir_i_recorrer_pestanyes,
-              test_regla3_processar_tot_igual_que_etapes):
+              test_regla3_processar_tot_igual_que_etapes,
+              test_regla3_export_carpeta_del_worker,
+              test_regla3_quantificar_es_buida):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

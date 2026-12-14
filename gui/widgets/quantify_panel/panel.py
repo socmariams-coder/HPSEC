@@ -287,6 +287,29 @@ class QuantifyPanel(QWidget):
 
     # ─────────────────────────────────────────────────────────── API ─────
 
+    def reset(self):
+        """Buida el panell en canviar de SEQ (no ha de quedar res de l'anterior)."""
+        self._analysis_result = None
+        self._quantification_result = None
+        self._selected_sample = None
+        self._table.setRowCount(0)
+        self._frac_table.setRowCount(0)
+        self._detail_title.setText("Selecciona una mostra a l'esquerra")
+        self._rep_stats.setText("—")
+        self._status_label.setText("")
+        self._cal_info_label.setText("")
+        self._pdf_btn.setEnabled(False)
+        for fig_attr, canvas_attr in (("_rep_figure", "_rep_canvas"),
+                                      ("_global_fig", "_global_canvas")):
+            fig = getattr(self, fig_attr, None)
+            if fig is not None:
+                fig.clear()
+                getattr(self, canvas_attr).draw_idle()
+        self.empty_state.setVisible(True)
+        self._header_frame.setVisible(False)
+        self._main_splitter.setVisible(False)
+        self._global_collapsible["frame"].setVisible(False)
+
     def load(self, analysis_result: dict):
         """Carrega el resultat d'Analitzar i prepara la UI."""
         self._analysis_result = analysis_result
