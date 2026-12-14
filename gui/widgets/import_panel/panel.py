@@ -810,6 +810,10 @@ class ImportPanel(QWidget):
 
             # Escriure al MasterFile per no tornar a preguntar
             master_file = result.get("master_file")
+            # Des del manifest la ruta arribava sense carpeta i no s'escrivia; ara arriba
+            # completa: es manté el comportament d'abans (pendent regla 3, B5).
+            if result.get("from_manifest"):
+                master_file = None
             if master_file and os.path.exists(master_file):
                 try:
                     import openpyxl

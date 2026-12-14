@@ -1110,3 +1110,44 @@ calibrar/analitzar escriuen `CHECK/data` quan es criden des d'un script; aparici
 `REGISTRY/Samples_Index.json` amb `seq_path` d'un temporal (incident 11/12) — proposta de
 correcció a `_revisora/RESPOSTA.md`, pendent de permís; `KHP_History` 309 amb cal_id del
 04/12 en lloc de `CAL_20261210_091238` (anotat, no es toca).
+
+## 2026-12-14 (2) — Verificar: el que es dibuixa en obrir una calibració guardada
+
+**Fitxers:** `hpsec_calibrate.py` (`replica_shift_min`), `gui/widgets/calibrate_panel/graph_widgets.py`,
+`gui/widgets/calibrate_panel/panel.py`, `hpsec_import.py` (`resolve_master_path`),
+`gui/widgets/process_wizard_panel.py`, `gui/widgets/dashboard_panel.py`,
+`gui/widgets/import_panel/panel.py`, `test_robustesa_audit.py`,
+`_verificacio/verificar_carga_abans_despres.csv`, `_revisora/RESPOSTA.md`.
+
+**Què i per què.** Tres fallades de la càrrega des de disc (log de la usuària 14/12 11:34–11:39);
+cap canvia un número calculat.
+- (A) «Cromatogrames KHP» dibuixava el DOC sense alinear: el gràfic llegia `shift_min` i la
+  calibració guardada només té `shift_sec`. Funció única `replica_shift_min(rep, calibration)`
+  (shift_min → shift_sec/60 → la de la calibració → None); sense cap desplaçament l'etiqueta diu
+  «sense alinear» (abans «alineat +0.00»). Separació DOC–254 en pantalla: 297 1,66/1,58 → 0;
+  309 2,27 → 0; 268_BP 2,91 → 0 min.
+- (B) Taula de retards del continu: `p['delay_real']` petava en injeccions sense DAD (297);
+  ara «–» i la taula es buida en començar l'actualització. Era l'últim pas de
+  `_update_toc_alignment`: només es deixava d'omplir la taula (el gràfic ja estava dibuixat i la
+  resta d'actualitzacions del panell van en un bucle amb try propi).
+- (C) `master_file` arribava sense carpeta en reconstruir des del manifest. `resolve_master_path`
+  (hpsec_import) a `import_from_manifest`, `ensure_data_loaded` i `_build_lightweight_imported`
+  (wizard). El manifest no canvia. Efecte col·lateral evitat: amb la ruta completa, l'escriptura
+  de la sensibilitat UIB a `0-INFO!B5` (lot del Dashboard i diàleg d'Importar) s'hauria activat
+  per a dades del manifest; s'hi manté el comportament d'abans (no escriure si `from_manifest`).
+
+**Tests.** `test_verificar_carrega_des_de_disc` (297, 309, 268_BP sobre còpia, sense prémer res):
+desplaçament present i DOC desplaçat a ≤ 0,1 min del 254 a totes les rèpliques; cap avís de
+`_update_toc_alignment` ni «Error llegint delay»; `master_file` absolut i existent; diagnòstic de
+delay visible a la 309; 0 fitxers escrits. Taula abans (d376d9f) / després a
+`_verificacio/verificar_carga_abans_despres.csv`: àrea KHP, rf, shift desats 0 diferències.
+
+- «Processar tot» intermitent (bateria completa: 2 de 4 fallaven; sol, 0 de 5): era el test.
+  `_GuiSession.pump` comptava la calma des d'abans de `processEvents()`; si dibuixar els
+  resultats de Verificar trigava > 5 s al fil principal, el test llegia els estats a mitja
+  cadena (traces: l'«EXEC 2» de la ronda 0 apareixia dins la ronda 1). Ara una
+  `processEvents()` llarga reinicia la calma. 3/3 rondes seguides al mateix procés.
+  La cadena de la Suite era correcta; el `logger.info` per etapa es manté.
+
+**Pendent.** «Cromatogrames KHP» i el continu no s'unifiquen (continu únic, encàrrec següent);
+l'escriptura del B5 de la sensibilitat UIB (regla 3).

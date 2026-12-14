@@ -1,86 +1,92 @@
-# RESPOSTA — cierre de la regla 3
+# RESPOSTA — Verificar: lo que se dibuja al abrir una calibración guardada
 
-Fecha: 14/12/2026. Encargo: `ENCARGO_ACTUAL.md` del 14/12, 11:00.
-Commit: `d376d9f` (rama `audit-robustesa`, subido a GitHub).
+Fecha: 14/12/2026. Encargo: `ENCARGO_ACTUAL.md` del 14/12, 12:00.
 
-## 1. Forma de trabajo y reglas
+## 0. Encargo anterior (cierre de la regla 3)
 
-- `CLAUDE.md`: las reglas 2 y 6 tienen ahora el texto literal del encargo; están añadidas la regla 11, la nota sobre las reglas 1 y 9, y la línea sobre `_revisora/ENCARGO_ACTUAL.md` → `_revisora/RESPOSTA.md`.
-- `AUDITORIA_REGLES.md`:
-  - **Regla 3:** pasa a «Sí», con dos excepciones pendientes (punto 5).
-  - **Regla 6:** pasa a «Parcial», con el test pedido. La réplica «outlier» por RSD > 25 % (`hpsec_calibrate.py:5316`) sigue siendo BLOCKER, y por eso no queda en «Sí».
-  - **Regla 2:** lleva el texto nuevo y sigue en «No», porque el HTML no se regenera en ninguna etapa.
-  - **Sección «Fuentes» nueva:** cita los tres informes de `revisio_2026-12-11/` y en qué hallazgos se usa cada uno.
-  - **Recuento de tests:** actualizado también en «Key commands» de `CLAUDE.md`.
-- En `_revisora/` solo he escrito este fichero.
+Está cerrado en su propio commit, `d376d9f`, con la cita en `723ca61`. Recuento real de tests de la última batería completa:
+- 45 tests ejecutados, 0 sin datos, 0 saltados;
+- 266 comprobaciones: 265 pasan, 0 fallan y 1 es el fallo conocido (KHP2 de la 309: 11,48 ppm con la recta del régimen inicial);
+- Dades3 queda intacto.
 
-## 2. Cabos sueltos del código
+Una batería anterior dio 262 de 266, con «Processar tot» intermitente. **Resuelto en este encargo, y era del test:**
+- `_GuiSession.pump` contaba los 5 s de calma desde antes de `processEvents()`. Si dibujar los resultados de Verificar tardaba más de 5 s en el hilo principal, el test leía los estados a mitad de la cadena.
+- Las trazas lo muestran: el «EXEC 2» de la ronda 0 aparece dentro de la ronda 1.
+- La cadena de la Suite era correcta.
+- Ahora un `processEvents()` largo reinicia la calma.
+- Comprobación: 3 de 3 rondas seguidas en el mismo proceso, donde antes fallaban 2 de 3.
 
-1. **Export a la carpeta de la secuencia.**
-   - `_on_finished` y `_write_review_result` (`gui/widgets/export_panel.py`) reciben ahora la carpeta y los datos del worker que termina, no `_current_seq_path`.
-   - Los gráficos de Analitzar (`CHECK/plots`) solo se guardan si ese panel muestra la misma secuencia. Si no, serían los gráficos de otra secuencia en la carpeta correcta.
-   - `reset()` vacía `_current_seq_path`.
-   - **Test:** `test_regla3_export_carpeta_del_worker`. Se puebla el panel con B (copia de la 288) y se lanza el export de A (otra copia de la 288): se escriben 28 ficheros en A y 0 en B, incluidos `review_result.json` y `RESULTATS/datapackage.json`.
-2. **Quantificar se vacía.**
-   - `QuantifyPanel.reset()` es nuevo: vacía la tabla, el detalle y los gráficos, y muestra el estado vacío.
-   - `_reset_all_panels` lo llama.
-   - **Test:** `test_regla3_quantificar_es_buida`. Se abre la 288 (22 filas) y después la 309 sin análisis: 0 filas y estado vacío.
+**Este encargo:** commit `COMMIT_PENDIENTE`, separado del anterior.
 
-3. **«Processar tot», fallo intermitente encontrado al pasar la batería (no estaba en el encargo).**
-   - **Causa:** al mostrarse, Verificar carga la calibración del histórico y emite `calibration_completed` sin haberse ejecutado. «Processar tot» lo tomaba por la etapa terminada y avanzaba mientras la calibración real seguía en marcha, así que corrían dos cadenas a la vez.
-   - **Síntoma:** más o menos una de cada dos ejecuciones se paraba en Analitzar.
-   - **Corrección:** «Processar tot» solo acepta la finalización de la etapa que él mismo ha lanzado (`_process_all_expect`, `gui/widgets/process_wizard_panel.py`).
-   - **Comprobación:** 3 de 3 ejecuciones completas en la 309.
-   - **Queda abierto:** que Verificar marque la etapa como hecha con una calibración del histórico al mostrarse es un comportamiento de carga y no escribe nada. Lo dejo anotado para el rediseño de estados.
+## 1. Fallo A — «Cromatogrames KHP» sin alinear
 
-## 3. `REGISTRY` real: propuesta para `Samples_Index.json` (NO aplicada)
+- **Búsqueda previa (regla 8):** no había ninguna función equivalente.
+- **Función nueva:** `replica_shift_min(rep, calibration=None)` en `hpsec_calibrate.py`. Devuelve `shift_min` si existe; si no, `shift_sec / 60`; si no, el de la calibración (`shift_min`, `shift_sec/60` o `shift_direct`). Si no hay ninguno devuelve `None` y nunca un 0 inventado.
+- **Gráfico:** `graph_widgets.py` usa esa función. Sin desplazamiento, la etiqueta dice «sense alinear (rèplica sense desplaçament)».
+- **Lo que no se toca:** al abrir no se recalcula ni se escribe nada, y `hpsec_analyze.py` queda igual.
+- **Resultado en copias:** la separación entre el máximo del DOC dibujado y el del 254 pasa a 0 en todas las réplicas.
 
-**Estado actual.** El fichero es idéntico a `Samples_Index.json.bak_20261211_incident_regla3`. La aparición KHP2 / 309_SEQ está así:
-```
-"seq_path": "C:\\Users\\maria\\AppData\\Local\\Temp\\hpsec_test_gfuoz6kg\\309_SEQ"
-"date_processed": "2026-12-11T11:52:07.851116"
-raíz "updated": "2026-12-11T11:52:07.851116"
-```
-**Cambio propuesto.** Solo tres campos, con escritura atómica y copia previa `Samples_Index.json.bak_20261214_antes_fix_309`:
-```
-samples.KHP2.appearances[seq_name == "309_SEQ"].seq_path       = "C:/Users/maria/Proyectos/Dades3\\309_SEQ"
-samples.KHP2.appearances[seq_name == "309_SEQ"].date_processed = "2026-12-10T09:11:20.006539"
-updated (raíz)                                                 = "2026-12-10T09:21:56.314611"
-```
-El resto de la aparición (áreas, ppm) no cambia.
+| Seq | Réplica | Antes: desplazamiento / DOC / 254 / separación (min) | Después |
+|---|---|---|---|
+| 297 | KHP2_R1 | 0 / 22,55 / 20,89 / 1,66 | −1,659 / 20,89 / 20,89 / 0,00 |
+| 297 | KHP2_R2 | 0 / 22,47 / 20,89 / 1,58 | −1,575 / 20,89 / 20,89 / 0,00 |
+| 309 | KHP2_R1 / R2 | 0 / 24,20 / 21,93 / 2,27 | −2,269 / 21,93 / 21,93 / 0,00 |
+| 268_BP | KHP5_R1 / R2 | 0 / 4,00 / 1,09 / 2,91 | −2,906 / −2,912 / 1,09 / 1,09 / 0,00 |
 
-**`KHP_History.json`.** La entrada de la 309 tiene los datos correctos, pero el `cal_id` y el `date_processed` son del 04/12 y no `CAL_20261210_091238`. Queda anotado y no lo toco.
+## 2. Fallo B — tabla de retardos de la 297
 
-**Pregunta para Maria:** ¿aplico este cambio en `Dades3/REGISTRY/Samples_Index.json`?
+- **Arreglo:**
+  - las inyecciones sin DAD salen en la tabla con «–»;
+  - se usa `.get()` para `is_control` y `name`;
+  - la tabla se vacía al empezar `_update_toc_alignment`.
+- **Tabla de la secuencia anterior en pantalla:** sí podía quedarse, porque ese método no la vaciaba antes de llegar a la tabla. Ahora se vacía al empezar.
+- **Qué más se dejaba de ejecutar después del error:** nada más. La tabla es el último paso de `_update_toc_alignment`, y el gráfico del continuo ya estaba dibujado. Las actualizaciones siguientes del panel (gráficos, métricas, validación, histórico) van en un bucle con su propio `try`, así que se ejecutaban.
 
-## 4. Entregables
+## 3. Fallo C — MasterFile sin carpeta
 
-1. **Tabla antes/después:** `_verificacio/regla3_abans_despres.csv` (separador `;`).
-   - **Cómo se hizo:** se compara 038dacc con el código actual, sobre copias de la 309 y la 288 sin `CHECK`. Pipeline por funciones: importar → verificar → analizar → cuantificar.
-   - **Resultado: 0 diferencias numéricas.** Lo comparado es:
-     - 585 áreas por fracción (65 en la 309, 520 en la 288), de cada muestra y réplica;
-     - el ppm y la réplica DOC seleccionada de cada muestra;
-     - el KHP: área y t de retención (309: 3340,19 / 24,2; 288: 598,16 / 20,93);
-     - el retardo usado para cortar el DOC (309: 43,637 min; 288: 5,066 min);
-     - el shift del KHP aplicado (309: −2,269 min; 288: −0,029 min).
-   - **Ficheros escritos por etapa al llamar a la función:**
-     - **Antes:** Importar escribía el MasterFile; Verificar escribía `KHP_History` en las dos secuencias, más `QC_History` en la 309; Analitzar escribía `Samples_Index`.
-     - **Ahora:** ninguna de las tres funciones escribe en el MasterFile ni en `REGISTRY`, y lo escrito en `CHECK/data` no cambia. Estos registros los escribe el botón de la etapa.
-   - **Interfaz:**
-     - **Clics para procesar la secuencia entera:** antes 3 («Següent» ×3; Importar se ejecutaba al abrir y el export iba solo). Ahora 1 («Processar tot») o 4 («Executar» en cada etapa).
-     - **Ficheros escritos solo con abrir y recorrer las pestañas:** antes 15 en la 309 y 32 en la 288; ahora 0 en las dos.
-2. **Recuento de tests** (`python test_robustesa_audit.py`, 14/12):
-   - **Última ejecución completa:** 45 tests ejecutados, 0 sin datos, 0 saltados, 266 comprobaciones; 265 pasan, 0 fallan y 1 es fallo conocido (KHP2 de la 309: 11,48 ppm con la recta del régimen inicial). Dades3 queda intacto (0 ficheros cambiados).
-   - **Ejecución anterior, ya con la corrección de «Processar tot»:** 262 pasan y fallan 3. Son las tres comprobaciones de `test_regla3_processar_tot_igual_que_etapes`: «Processar tot» se paró después de Verificar, con estados `ok, ok, pending, pending, pending`.
-   - **Por separado:** el mismo test pasa 4 de 4 veces, y la batería siguiente pasó entera.
-   - **Conclusión:** queda una carrera intermitente que solo aparece en la batería larga. No la he cerrado; está en «Pendiente».
-3. **Pendiente:**
-   - La sensibilidad UIB todavía se escribe en `0-INFO!B5` desde el lote del Dashboard (`dashboard_panel.py:117`) y desde el diálogo de Importar.
-   - Calibrar y analizar todavía escriben `CHECK/data` cuando se llaman desde un script.
-   - El cambio de `Samples_Index.json` del punto 3 espera permiso.
-   - El `cal_id` de la 309 en `KHP_History.json` queda anotado y no se toca.
-   - La réplica «outlier» por RSD > 25 % sigue como BLOCKER (regla 6).
-   - **«Processar tot» intermitente.** Ha fallado 1 vez en 3 baterías completas desde la corrección, y en ningún caso ejecutado por separado. Para localizarlo he dejado un `logger.info` por etapa terminada en `_process_all_step_done`. Mi hipótesis, sin comprobar: es el mismo origen de antes, la carga del histórico en Verificar emitiendo «etapa terminada».
-4. **`CANVIS.md`:** entrada «2026-12-14 (1)».
+- **Arreglo:** `resolve_master_path(seq_path, master_file)` en `hpsec_import.py` resuelve la ruta contra la carpeta de la secuencia y, si no está, la busca allí.
+- **Dónde se usa:** en los dos sitios donde se reconstruyen los datos importados desde el manifest: `import_from_manifest` y `_build_lightweight_imported` del wizard. También en `ensure_data_loaded`, que tenía la misma lógica duplicada.
+- **El manifest no cambia.**
+
+**Usos de `master_file`:**
+
+| Uso | ¿Recibía solo el nombre? | Ahora |
+|---|---|---|
+| `calibrate_panel/panel.py:2595` (retardo del continuo) | sí | ruta completa |
+| `calibrate_panel/panel.py:2980` (diagnóstico de delay) | sí | ruta completa |
+| `hpsec_analyze.py:3436` | sí | ruta completa; solo afecta al texto de un aviso BP («Delay vigent ? min»), no a ningún número |
+| `dashboard_panel.py:111`, `import_panel/panel.py:812` (escriben la sensibilidad UIB en `0-INFO!B5`) | sí; por eso no escribían cuando los datos venían del manifest | **ver abajo** |
+| `export_panel.py:101`, `hpsec_import.py:5932` (`_abs_master_path`), `hpsec_reports.py:1630`, `hpsec_import.py:3177` | no: leen el manifest y resuelven la ruta por su cuenta, o solo usan el nombre | sin cambio |
+
+**Efecto colateral detectado y neutralizado (regla 3).** Con la ruta completa, las dos escrituras de `0-INFO!B5` se habrían activado también para datos cargados desde el manifest, cosa que antes no pasaba. He mantenido el comportamiento anterior: si `from_manifest`, no se escribe. Así la excepción de la regla 3 no crece. La escritura de B5 sigue pendiente de retirar.
+
+## 4. Tests
+
+- **`test_verificar_carrega_des_de_disc`.** Sobre copias de la 297, la 309 y la 268_BP, abre Verificar sin pulsar nada (la calibración guardada no se recalcula) y comprueba:
+  - todas las réplicas tienen desplazamiento;
+  - en cada réplica, el máximo del DOC desplazado queda a 0,1 min o menos del 254, según lo que recibe el gráfico;
+  - no aparece `Error a _update_toc_alignment` ni `Error llegint delay`;
+  - la tabla de retardos de la 297 está llena;
+  - `master_file` es absoluta y existe;
+  - el recuadro de diagnóstico de la 309 se ve;
+  - no se escribe ningún fichero.
+- **Tolerancias:** solo están en el test (regla 1).
+- **Recuento real de la batería completa** (`python test_robustesa_audit.py`, 14/12): 46 tests ejecutados, 0 sin datos, 0 saltados; 286 comprobaciones, de las que pasan 285, fallan 0 y 1 es el fallo conocido (KHP2 de la 309, 11,48 ppm). Dades3 intacto (0 ficheros cambiados). «Processar tot» queda igual que etapa a etapa.
+
+## 5. Tabla antes/después (regla 11)
+
+`_verificacio/verificar_carga_abans_despres.csv` (separador `;`) compara `d376d9f` con el estado actual. `_verificacio/` está en `.gitignore`, así que la tabla está en disco, como las anteriores. Contenido:
+- por réplica de KHP: desplazamiento usado, máximo del DOC dibujado, máximo del 254 y separación;
+- por secuencia: warnings del log al abrir Verificar. Antes, `Error llegint delay` en las tres y `Error a _update_toc_alignment: 'delay_real'` en la 297; ahora ninguno.
+- recuadro de diagnóstico: antes no se veía en ninguna; ahora se ve en la 309 y la 268_BP. En la 297 está oculto por diseño (COLUMN con |shift| = 1,62 min ≤ 2), antes y ahora.
+- ficheros escritos al abrir y recorrer las pestañas: 0 antes y 0 después;
+- área del KHP, rf_mass, rf_direct y shift guardados: 0 diferencias.
+
+## 6. Pendiente
+
+- No se unifica «Cromatogrames KHP» con el continuo; es el siguiente encargo.
+- La escritura de la sensibilidad UIB en `0-INFO!B5` (lote del Dashboard y diálogo de Importar) sigue pendiente de retirar. Ahora está acotada para que no crezca.
+- Que Verificar marque la etapa como hecha al cargar una calibración del histórico. No escribe nada, pero confunde el estado; es para el rediseño de estados.
+- `Samples_Index.json` (KHP2 / 309) sigue esperando el permiso de Maria; la propuesta está en la respuesta anterior.
 
 Nada de este encargo contradice una regla.

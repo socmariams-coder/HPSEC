@@ -126,8 +126,11 @@ class KHPReplicaGraphWidget(QWidget):
         # Correcció d'alineació TOC↔DAD: desplaça DOC Direct pel seu shift (vs 254nm)
         # perquè el pic quedi sobre el 254 (mateixa correcció que aplica l'anàlisi
         # normal a les dades). El 254 és la referència i no es mou.
-        shift_d = float(rep_direct.get('shift_min', 0) or 0)
-        if abs(shift_d) > 1e-6:
+        # Font única: shift_min, o shift_sec/60 de la calibració guardada (en obrir-la
+        # des de disc les rèpliques només porten shift_sec); None = sense alinear.
+        from hpsec_calibrate import replica_shift_min
+        shift_d = replica_shift_min(rep_direct)
+        if shift_d is not None:
             t_doc = t_doc + shift_d
 
         # Colors canònics de senyal (font única: gui/styles/charts)
@@ -213,7 +216,8 @@ class KHPReplicaGraphWidget(QWidget):
         # delay fix) i aplicat per fer coincidir DOC amb 254nm. Transparència del
         # que es fa; si el MasterFile tingués els temps malament, es veuria aquí.
         if has_254:
-            note = f"alineat a 254nm:  Direct {shift_d:+.2f} min"
+            note = (f"alineat a 254nm:  Direct {shift_d:+.2f} min" if shift_d is not None
+                    else "sense alinear (rèplica sense desplaçament)")
             ax.text(0.015, 0.97, note, transform=ax.transAxes, fontsize=6,
                     va='top', ha='left', color='#555',
                     bbox=dict(boxstyle='round,pad=0.25', facecolor='#FFFDE7',

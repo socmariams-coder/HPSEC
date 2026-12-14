@@ -4596,6 +4596,30 @@ def mark_calibration_as_outlier(seq_path, seq_name, mode="COLUMN", is_outlier=Tr
 COLUMN_DELAY_PLAUSIBLE_MAX_MIN = 3.0   # |shift DOC−254| màxim físic en columna (min)
 
 
+def replica_shift_min(rep, calibration=None):
+    """Desplaçament DOC→254 d'una rèplica KHP, en minuts (font única per dibuixar).
+
+    Ordre: `shift_min` de la rèplica (calcul recent) → `shift_sec`/60 (és el que desa
+    `replicas_info` a la calibració guardada) → el de la calibració (`shift_min`,
+    `shift_sec`/60 o `shift_direct`). Si no n'hi ha cap, retorna None («sense alinear»):
+    mai s'inventa un 0."""
+    def _num(v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        return v if np.isfinite(v) else None
+
+    for src in (rep or {}), (calibration or {}):
+        v = _num(src.get('shift_min'))
+        if v is not None:
+            return v
+        v = _num(src.get('shift_sec'))
+        if v is not None:
+            return v / 60.0
+    return _num((calibration or {}).get('shift_direct'))
+
+
 def is_delay_implausible(method, shift_min) -> bool:
     """True si el shift DOC↔254 del KHP és físicament implausible.
     Només COLUMN (en BP el shift és el delay sencer i pot ser gran)."""

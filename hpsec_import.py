@@ -502,6 +502,22 @@ def detect_master_format(filepath):
         return None
 
 
+def resolve_master_path(seq_path, master_file):
+    """Ruta absoluta del MasterFile d'una SEQ (font única en reconstruir les dades
+    importades). El manifest en desa només el nom: es resol contra la carpeta de la
+    seqüència; si no hi és, es busca a la carpeta. Retorna "" si no es troba."""
+    mp = master_file or ""
+    if mp and not os.path.isabs(mp) and seq_path:
+        mp = os.path.join(seq_path, mp)
+    if mp and os.path.exists(mp):
+        return mp
+    if seq_path:
+        found, _ = trobar_excel_mestre(seq_path)
+        if found:
+            return found
+    return ""
+
+
 def trobar_excel_mestre(folder_seq, prefer_new=True):
     """
     Troba Excel mestre (compatible amb format antic i nou).
@@ -6490,20 +6506,13 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         result.setdefault("warnings_structured", []).extend(_anoms)
         result["warnings"].extend(a["message"] for a in _anoms)
 
-    # Verificar que MasterFile existeix (pot ser relatiu al manifest)
-    master_path = mf_info.get("path", "")
-    if master_path and not os.path.isabs(master_path):
-        # Path relatiu → reconstruir absolut dins seq_path
-        master_path = os.path.join(seq_path, master_path)
-    if not master_path or not os.path.exists(master_path):
-        # Intentar trobar-lo
-        master_path_new, _ = trobar_excel_mestre(seq_path)
-        if master_path_new:
-            master_path = master_path_new
-            result["master_file"] = master_path
-        elif load_data:
-            result["errors"].append("MasterFile no trobat")
-            return result
+    # El manifest desa només el nom del MasterFile: ruta completa contra la SEQ
+    master_path = resolve_master_path(seq_path, mf_info.get("path", ""))
+    if master_path:
+        result["master_file"] = master_path
+    elif load_data:
+        result["errors"].append("MasterFile no trobat")
+        return result
 
     # Llegir MasterFile per obtenir dades DOC Direct + DAD KHP
     # Quan load_data=False, saltem la lectura (molt més ràpid per mostrar la taula)
@@ -7047,20 +7056,15 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
     mode = "BP" if method == "BP" else "COLUMN"
 
     # Llegir MasterFile
-    master_path = imported_data.get("master_file", "")
-    if master_path and not os.path.isabs(master_path):
-        master_path = os.path.join(seq_path, master_path)
-    if not master_path or not os.path.exists(master_path):
-        master_path_new, _ = trobar_excel_mestre(seq_path)
-        if master_path_new:
-            master_path = master_path_new
-            imported_data["master_file"] = master_path
-        else:
-            logger.error("ensure_data_loaded: MasterFile no trobat per %s", seq_path)
-            # No deixar data_deferred=True en silenci: marcar l'error perquè el
-            # cridador (worker) pugui avortar en lloc de calibrar amb senyals buits.
-            imported_data["load_error"] = "MasterFile no trobat en carregar les dades"
-            return imported_data
+    master_path = resolve_master_path(seq_path, imported_data.get("master_file", ""))
+    if master_path:
+        imported_data["master_file"] = master_path
+    if not master_path:
+        logger.error("ensure_data_loaded: MasterFile no trobat per %s", seq_path)
+        # No deixar data_deferred=True en silenci: marcar l'error perquè el
+        # cridador (worker) pugui avortar en lloc de calibrar amb senyals buits.
+        imported_data["load_error"] = "MasterFile no trobat en carregar les dades"
+        return imported_data
 
     toc_df = None
     master_khp_data = None

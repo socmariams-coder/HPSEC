@@ -109,6 +109,11 @@ def run_import(seq_path, default_uib_sensitivity=None, siblings=None):
                 # Actualitzar MasterFile si existeix
                 try:
                     master_file = result.get("master_file")
+                    # Des del manifest aquesta ruta arribava sense carpeta i no s'escrivia;
+                    # ara arriba completa: es manté el comportament d'abans (no escriure)
+                    # fins que es tregui l'escriptura del B5 (pendent regla 3).
+                    if result.get("from_manifest"):
+                        master_file = None
                     if master_file and os.path.exists(master_file):
                         import openpyxl
                         wb = openpyxl.load_workbook(master_file)

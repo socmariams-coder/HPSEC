@@ -1851,7 +1851,12 @@ class _GuiSession:
         import time
         t0, q = time.time(), None
         while time.time() - t0 < maxwait:
+            tp = time.time()
             self.app.processEvents()
+            if time.time() - tp > 0.2:
+                # Feina llarga al fil principal (p. ex. dibuixar resultats): la calma es
+                # compta des d'ara; si no, «Processar tot» quedava a mitja cadena.
+                q = None
             time.sleep(0.05)
             busy = False
             for th in list(self._threads):
@@ -2145,6 +2150,127 @@ def test_regla3_quantificar_es_buida():
     check("quantificar: B (309 sense anàlisi) queda buida", n_b == 0 and empty and not res)
 
 
+class _LogCapture:
+    """Recull els WARNING/ERROR del logging mentre dura el bloc."""
+
+    def __enter__(self):
+        import logging
+        self.records = []
+        outer = self
+
+        class _H(logging.Handler):
+            def emit(self, rec):
+                outer.records.append(f"{rec.name}: {rec.getMessage()}")
+        self.h = _H(level=logging.WARNING)
+        logging.getLogger().addHandler(self.h)
+        return self
+
+    def __exit__(self, *exc):
+        import logging
+        logging.getLogger().removeHandler(self.h)
+        return False
+
+
+def _verificar_obrir(name):
+    """Obre una còpia de la SEQ, mostra Verificar sense prémer res i retorna el que
+    rep el gràfic «Cromatogrames KHP» (per rèplica), els avisos del log i l'estat
+    de la taula de retards i del diagnòstic de delay."""
+    import numpy as np
+    from gui.widgets.calibrate_panel.graph_widgets import KHPReplicaGraphWidget
+    try:
+        from hpsec_calibrate import replica_shift_min
+    except ImportError:            # codi anterior (taula abans/després): el que usava el gràfic
+        def replica_shift_min(rep):
+            return float(rep.get('shift_min', 0) or 0)
+    got = []
+    orig = KHPReplicaGraphWidget._plot_unified
+
+    def _spy(self, ax, rep, num):
+        try:
+            t_doc, y_doc = np.asarray(rep.get('t_doc'), float), np.asarray(rep.get('y_doc'), float)
+            t_d, y_d = np.asarray(rep.get('t_dad'), float), np.asarray(rep.get('y_dad_254'), float)
+            sh = replica_shift_min(rep)
+            got.append({"rep": rep.get('filename') or f"R{num}", "shift": sh,
+                        "t_doc_max": float(t_doc[np.nanargmax(y_doc)]) + (sh or 0.0),
+                        "t_254_max": float(t_d[np.nanargmax(y_d)]) if len(y_d) else None})
+        except Exception as e:                     # noqa: BLE001
+            got.append({"rep": f"R{num}", "error": str(e)})
+        return orig(self, ax, rep, num)
+    out = {}
+    KHPReplicaGraphWidget._plot_unified = _spy
+    try:
+        with _SandboxSeq(name) as seq:
+            reg = os.path.join(os.path.dirname(seq), "REGISTRY")
+            before = _sha_tree(seq, reg)
+            with _LogCapture() as lc:
+                with _GuiSession(seq) as g:
+                    pp = g.open_seq()
+                    pp.tab_widget.setCurrentIndex(1)
+                    g.pump()
+                    cp = pp.calibrate_panel
+                    imp = g.win.imported_data or {}
+                    out["master_file"] = imp.get("master_file")
+                    _mf = out["master_file"] or ""
+                    out["master_ok"] = os.path.isabs(_mf) and os.path.isfile(_mf)
+                    out["table"] = cp._toc_align_table.text()
+                    out["diag_visible"] = not cp.delay_group.isHidden()
+                    cal = g.win.calibration_data or {}
+                    out["cal"] = {k: cal.get(k) for k in ("khp_area", "rf_mass", "rf_direct",
+                                                          "shift_direct")}
+                    for i in range(pp.tab_widget.count()):
+                        pp.tab_widget.setCurrentIndex(i)
+                        g.pump()
+            out["all_warnings"] = list(lc.records)
+            out["warnings"] = [r for r in lc.records
+                               if "_update_toc_alignment" in r or "Error llegint delay" in r]
+            out["written"] = _diff(before, _sha_tree(seq, reg))
+    finally:
+        KHPReplicaGraphWidget._plot_unified = orig
+    out["replicas"] = got
+    return out
+
+
+def test_verificar_carrega_des_de_disc():
+    """Verificar en obrir una calibració guardada (sense recalcular), còpies de la 297,
+    la 309 i la 268_BP: (A) a cada rèplica KHP, el màxim del DOC desplaçat queda a
+    ≤ 0,1 min del màxim del 254; (B) la 297 sense l'avís de _update_toc_alignment i la
+    taula de retards amb les seves injeccions; (C) master_file amb carpeta i existent,
+    sense «Error llegint delay», i diagnòstic de delay visible (309); res escrit."""
+    TOL_MIN = 0.1
+    seqs = ["297_SEQ", "309_SEQ", "268_SEQ_BP"]
+    if not all(os.path.isdir(os.path.join(DADES3, s)) for s in seqs):
+        _sense_dades("Verificar càrrega des de disc")
+        return
+    print("\n[Verificar] càrrega des de disc: alineació KHP, taula de retards, MasterFile")
+    for s in seqs:
+        r = _verificar_obrir(s)
+        reps = [x for x in r["replicas"] if "error" not in x]
+        print(f"   {s}: rèpliques={len(reps)} avisos={len(r['warnings'])} "
+              f"diag={r['diag_visible']} escrits={len(r['written'])}")
+        for x in reps:
+            sep = (abs(x["t_doc_max"] - x["t_254_max"])
+                   if x["t_254_max"] is not None else None)
+            print(f"      {x['rep']}: shift={x['shift']} DOC={x['t_doc_max']:.2f} "
+                  f"254={x['t_254_max']} sep={sep}")
+        check(f"{s}: el gràfic KHP rep rèpliques", bool(reps))
+        check(f"{s}: totes les rèpliques amb desplaçament (no «sense alinear»)",
+              bool(reps) and all(x["shift"] is not None for x in reps))
+        check(f"{s}: màxim DOC desplaçat a ≤ {TOL_MIN} min del màxim 254",
+              bool(reps) and all(x["t_254_max"] is not None
+                                 and abs(x["t_doc_max"] - x["t_254_max"]) <= TOL_MIN
+                                 for x in reps))
+        check(f"{s}: master_file amb carpeta i existent ({os.path.basename(r['master_file'] or '')})",
+              r["master_ok"])
+        check(f"{s}: sense avisos de _update_toc_alignment ni «Error llegint delay»",
+              not r["warnings"])
+        check(f"{s}: obrir i recórrer pestanyes no escriu res ({len(r['written'])})",
+              not r["written"])
+        if s == "297_SEQ":
+            check("297: taula de retards amb injeccions", bool(r["table"].strip()))
+        if s == "309_SEQ":
+            check("309: diagnòstic de delay visible", r["diag_visible"])
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2192,7 +2318,8 @@ if __name__ == "__main__":
               test_regla3_obrir_i_recorrer_pestanyes,
               test_regla3_processar_tot_igual_que_etapes,
               test_regla3_export_carpeta_del_worker,
-              test_regla3_quantificar_es_buida):
+              test_regla3_quantificar_es_buida,
+              test_verificar_carrega_des_de_disc):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

@@ -2534,6 +2534,10 @@ class CalibratePanel(QWidget):
             self._toc_align_group.setVisible(False)
             return
 
+        # Buidar la taula de retards abans d'actualitzar: si alguna cosa falla més avall,
+        # no ha de quedar a la vista la taula d'una altra seqüència.
+        self._toc_align_table.setText("")
+
         align = imported.get("bp_alignment")
         if not align:
             # El manifest no desa bp_alignment: en carregar una calibració existent
@@ -2688,11 +2692,11 @@ class CalibratePanel(QWidget):
         # Delay table (compact)
         lines = []
         for p in inj_list:
-            if p['is_control']:
+            if p.get('is_control'):
                 continue
-            name = p['name'][:12]
-            d = p['delay_real']
-            d_str = f"{d:.1f}" if d is not None else "  -"
+            name = str(p.get('name', '?'))[:12]
+            d = p.get('delay_real')          # injeccions sense DAD: no en tenen
+            d_str = f"{d:.1f}" if d is not None else "  –"
             lines.append(f"{name:>12}  {d_str:>4}")
 
         if lines:

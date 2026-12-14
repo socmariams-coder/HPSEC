@@ -2112,7 +2112,9 @@ class ProcessWizardPanel(QWidget):
         mf_info = manifest.get("master_file", {})
         method = manifest.get("method") or seq_info.get("method", "COLUMN")
         data_mode = manifest.get("data_mode") or seq_info.get("data_mode", "DUAL")
-        master_path = manifest.get("masterfile_path") or mf_info.get("path", "")
+        from hpsec_import import resolve_master_path
+        master_path = resolve_master_path(
+            seq_path, manifest.get("masterfile_path") or mf_info.get("path", ""))
 
         manifest_samples = manifest.get("samples", [])
         samples_dict = {}
