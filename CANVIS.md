@@ -1265,3 +1265,36 @@ avís per fitxer ambigu; 284_BP KHP2 R1/R2 pic 254 a 1,08 min i 2,01/2,02 ppm.
 
 **Pendent.** Les injeccions amb nom repetit (262, 284_BP) queden sense DAD/UIB fins que la usuària
 resolgui l'ambigüitat a Importar.
+
+## 2026-12-15 (5) — Tasca B: QC de línia base i carboni inorgànic a Verificar, amb històric
+
+**Fitxers:** `hpsec_qc_linia_base.py` (nou), `gui/widgets/calibrate_panel/baseline_qc_view.py` (nou),
+`gui/widgets/calibrate_panel/panel.py`, `hpsec_baseline_checks.py`, `hpsec_config.py`,
+`hpsec_config.json`, `_verificacio/qc_linia_base_totes.py` (delega al mòdul),
+`_verificacio/ic_totes.py`, `qc_linia_base_historic_inicial.py`, `qc_verificar_abans_despres.py`,
+`qc_verificar_arees.py` (nous) i sortides, `test_robustesa_audit.py` (`test_qc_linia_base_verificar`),
+`FLUX_DADES.md`, `ESTAT_FUNCIONALITATS.md`, `WORKING_NOTES.md`, `_revisora/RESPOSTA.md`.
+
+**Què i per què** (encàrrec 15/12 18:30; decisions de Maria: dos indicadors en ppm eq., llindars
+provisionals BP max(0,1; 5 %) i COLUMN max(0,2; 5 %), avisen i no exclouen; ho vol veure a
+Verificar amb històric): mòdul únic amb el càlcul de `qc_linia_base_totes.py` (sortida idèntica);
+recuadre «Línia base i carboni inorgànic» (resum + taula per injecció, avisos en groc, salts en
+vermell) i bloc a «Històric QA/QC» (BP/COLUMN × base, deriva, incertesa, IC; règims; SEQ oberta).
+Obrir Verificar calcula en un fil, sense escriure ni recalcular la calibració; el botó Verificar
+escriu l'entrada de la SEQ a `REGISTRY/QC_LiniaBase_History.json` (fitxer nou, una entrada per
+SEQ). IC/TC/cabals del 2-TOC per nom de capçalera. Llindars de `baseline_checks` moguts a
+`hpsec_config.json` (un sol lloc; mateixos 24 valors) i secció nova `baseline_qc`.
+
+**Resultat.** Àrees, posicions i ppm (camí actual) de 292, 288, 308 i 309: 2.545 valors, 0
+diferències. Verificar = taula: 292 208/208, 308 312/312, 309 78/78; 292 MQ3 i 288 difereixen per
+les dades del manifest desat (import antic / 1-HPLC-SEQ amb el primer bloc buit), no pel càlcul.
+0 fitxers escrits en obrir. Obertura sense canvi apreciable (recuadre omplert 5–9 s després;
+15 s a la 288). Càrrega inicial (còpia, 53 SEQ): avisen 340 de 1.183 (BP 12 %, COLUMN 42 %).
+IC: 0 a gairebé tot; continu a 206, 305/306 i 309; no segueix el règim; cabals constants.
+
+**Tests.** `test_qc_linia_base_verificar` (config, columnes per nom, 309 = taula, GUI: obrir no
+escriu, històric només amb el botó). Bateria: 51 tests, 359 comprovacions, 358 OK, 0 fallades,
+1 coneguda (KHP2 309); Dades3 intacte.
+
+**Pendent.** Permís de Maria per copiar la càrrega inicial al REGISTRY real; llindars definitius;
+288 (manifest) i 292 (manifest antic): reimportar és decisió de Maria.

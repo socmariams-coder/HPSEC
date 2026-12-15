@@ -45,6 +45,14 @@ Mark features as DONE only when code is fully functional end-to-end, not when pl
   àrea del KHP al pic identificat al 254, finestra BP fixa; taula `continuo_unico_fase1b.csv`,
   test `test_continu_unic_fase1b`. QC de línia base (15/12): DADES de totes les SEQ
   (`_verificacio/qc_linia_base_totes.py`), proposta d'indicador en ppm eq.; NO activat.
+- [x] Verificar: recuadre «Línia base i carboni inorgànic» + històric per SEQ — DONE (15/12/2026,
+  tasca B). Mòdul `hpsec_qc_linia_base.py` (font única, també de l'script de totes les SEQ);
+  dos indicadors en ppm eq. (incertesa i deriva), llindars provisionals a `hpsec_config.json`
+  `baseline_qc` (BP max(0,1; 5 %), COLUMN max(0,2; 5 %)); avisa, no exclou. IC/TC/cabals del
+  2-TOC per nom de capçalera. Obrir = càlcul en fil, sense escriure; botó Verificar = entrada a
+  `REGISTRY/QC_LiniaBase_History.json`. Càrrega inicial NOMÉS sobre còpia
+  (`_verificacio/QC_LiniaBase_History_carrega_inicial.json`) fins al permís de la usuària.
+  Paràmetres de `baseline_checks` ara només al JSON. Test `test_qc_linia_base_verificar`.
 - [x] Calibration: flux renovació calibració global (UI panel + regression) — DONE (GlobalCalibrationPanel → consulta-only)
 - [x] Calibration: auto-fit rf_mass_cal + intercept from KHP history (regression) — DONE (fit_calibration_from_history)
 - [x] Calibration: separació SEQ_CAL vs producció KHP al panell global — DONE

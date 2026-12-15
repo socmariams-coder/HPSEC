@@ -43,20 +43,14 @@ import os
 
 import numpy as np
 
-_DEFAULTS = {
-    "pre_from_min": -2.0, "pre_to_min": 0.0, "tail_from_min": -4.0,
-    "post_from_min": 2.0, "post_to_min": 8.0, "end_window_min": 2.0,
-    "tol_abs": 2.0, "tol_k_noise": 5.0, "tol_rel": 0.03,
-    "area_win_from_min": 32.0, "area_win_to_min": 77.0, "blank_area_max_pct": 25.0,
-    "blank_ref_ppm_fallback": 1.0, "blank_max_run_min": 5.0,
-    "end_abs": 20.0, "end_rel": 0.05, "prepost_abs": 20.0, "prepost_rel": 0.03,
-    # Salt de línia base (COLUMN): mesurat als blancs; marca en ppm equivalents
-    "salt_ppm_eq_max": 0.1, "salt_blank_agree_pct": 25.0, "salt_min_run_min": 10.0,
-    "salt_smooth_min": 2.0,
-    # KHP amb avís de línia base: pic integrat al continu, base local lineal a
-    # [t254 − before, t254 + after] (medianes de 0,5 min a fora de cada extrem)
-    "khp_local_before_min": 3.0, "khp_local_after_min": 5.0,
-}
+# Paràmetres i llindars: NOMÉS a hpsec_config.json, secció 'baseline_checks' (regla 1).
+# Abans eren aquí i a hpsec_config.DEFAULT_CONFIG (duplicats); mateixos valors.
+PARAM_KEYS = ("pre_from_min", "pre_to_min", "tail_from_min", "post_from_min", "post_to_min",
+              "end_window_min", "tol_abs", "tol_k_noise", "tol_rel", "area_win_from_min",
+              "area_win_to_min", "blank_area_max_pct", "blank_ref_ppm_fallback", "blank_max_run_min",
+              "end_abs", "end_rel", "prepost_abs", "prepost_rel", "salt_ppm_eq_max",
+              "salt_blank_agree_pct", "salt_min_run_min", "salt_smooth_min",
+              "khp_local_before_min", "khp_local_after_min")
 
 CSV_FIELDS = ["seq", "mode", "line", "name", "replica", "is_blank", "is_parada", "t_inj_min", "duration_min",
               "delay_min", "delay_measured", "base", "noise", "ripple_p95_p5", "pre_slope_per_min",
@@ -65,17 +59,19 @@ CSV_FIELDS = ["seq", "mode", "line", "name", "replica", "is_blank", "is_parada",
               "blank_area_pct_khp", "warn_blank_area", "warn_end", "warn_prepost"]
 
 
-def get_params(overrides=None):
-    p = dict(_DEFAULTS)
-    try:
+def get_params(overrides=None, config=None):
+    """Paràmetres de hpsec_config.json['baseline_checks'] (únic lloc). Falta la secció o
+    una clau → KeyError (no hi ha valors per defecte al codi)."""
+    if config is None:
         from hpsec_config import get_config
-        cfg = get_config()
-        for k in p:
-            v = cfg.get("baseline_checks", k, default=None)
-            if v is not None:
-                p[k] = float(v)
-    except Exception:
-        pass
+        config = get_config()
+    sec = config.get("baseline_checks", default=None)
+    if not sec:
+        raise KeyError("hpsec_config.json: falta la secció 'baseline_checks'")
+    falten = [k for k in PARAM_KEYS if k not in sec]
+    if falten:
+        raise KeyError("hpsec_config.json['baseline_checks']: falten %s" % ", ".join(falten))
+    p = {k: float(sec[k]) for k in PARAM_KEYS}
     p.update(overrides or {})
     return p
 

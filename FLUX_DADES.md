@@ -269,7 +269,9 @@ dolenta al registre hi apareix i es pot carregar (cas 309, 04/12: entrada «BP»
   portar un fingerprint de les dades i caducar si canvien. (Parcial 04/12: ja només
   compta la confirmació explícita; el fingerprint segueix pendent.)
 - **Registre (`KHP_History`/`QC_History`/`Samples_Index`)**: només s'escriu en executar
-  l'etapa (botó). Verificar → `register_calibration_registry` (KHP + QC); Analitzar →
+  l'etapa (botó). Verificar → `register_calibration_registry` (KHP + QC) i, en acabar, el
+  QC de línia base i IC → `QC_LiniaBase_History.json` (una entrada per SEQ; obrir Verificar
+  el calcula però no l'escriu; `hpsec_qc_linia_base`); Analitzar →
   `Samples_Index` amb àrees i `ppm_status="pendent"`; Quantificar → ppm. `calibrate_from_import`
   i `analyze_sequence` ja no hi escriuen. Un KHP amb avís es registra `decision="pendent"`:
   visible a QC/KHP però fora de la recta (`fit_calibration_from_history`) fins que la usuària

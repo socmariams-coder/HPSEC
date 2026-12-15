@@ -171,33 +171,8 @@ DEFAULT_CONFIG = {
         "patterns": ["MQ", "BLANK", "BLK", "H2O", "WATER", "MILLI", "BLANC"],
     },
 
-    # --- COMPROVACIONS DE LÍNIA BASE DOC (hpsec_baseline_checks, 10/12) ---
-    # Eix: DOC encaixat al 254 (min 0 = injecció). Unitats del 2-TOC (ppb).
-    "baseline_checks": {
-        "pre_from_min": -2.0,          # tram previ = línia base [-2, 0) (COLUMN i BP)
-        "pre_to_min": 0.0,             # mai passat de 0: el DOC BP ja puja a 0-0,4 min
-        "tail_from_min": -4.0,         # tram [-4,-2) per veure cua del pic anterior
-        "post_from_min": 2.0,          # tram posterior (només COLUMN: en BP hi ha el pic)
-        "post_to_min": 8.0,
-        "end_window_min": 2.0,         # nivell final = darrers N min abans de la següent
-        "tol_abs": 2.0,                # "lluny de la base" = |y-base| > max(tol_abs, tol_k_noise*soroll, tol_rel*base)
-        "tol_k_noise": 5.0,            # sense sòl de 10 ppb: a la 298 (base 32) amagava un escaló de 6-8 ppb
-        "tol_rel": 0.03,
-        "blank_max_run_min": 5.0,      # només informatiu (tram seguit lluny de la base)
-        "area_win_from_min": 32.0,     # àrea del replà/escaló GRAD (COLUMN)
-        "area_win_to_min": 77.0,
-        "blank_area_max_pct": 25.0,    # (1) blanc: àrea lluny de la base > X % de l'àrea del KHP de menor conc.
-        "blank_ref_ppm_fallback": 1.0, # sense KHP a la seqüència: àrea de N ppm segons la calibració
-        "end_abs": 20.0,               # (2) final vs inici: avís si > max(end_abs, end_rel*base)
-        "end_rel": 0.05,
-        "prepost_abs": 20.0,           # (3) previ vs posterior: avís si > max(abs, rel*base)
-        "prepost_rel": 0.03,
-        # Salt de línia base (COLUMN): es mesura als blancs i s'expressa en ppm equivalents
-        "salt_ppm_eq_max": 0.1,        # marca flag_salt_linia_base si el fons > N ppm equivalents
-        "salt_blank_agree_pct": 25.0,  # blanc vàlid = àrea 32-77 a <= X % de la mediana dels blancs
-        "salt_min_run_min": 10.0,      # el salt ha de ser un tram seguit d'almenys N min
-        "salt_smooth_min": 2.0,        # mediana mòbil del perfil mitjà (min)
-    },
+    # --- COMPROVACIONS DE LÍNIA BASE DOC (hpsec_baseline_checks) i QC de línia base ---
+    # Definides NOMÉS a hpsec_config.json ('baseline_checks', 'baseline_qc'); no aquí.
 
     # --- INJECCIONS CONTROL ---
     # Patrons de nom que identifiquen injeccions de control (neteja, verificació)

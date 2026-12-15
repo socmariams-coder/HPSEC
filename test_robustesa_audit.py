@@ -2603,6 +2603,128 @@ def test_import_fitxers_ambigus():
         check("284_BP KHP2 R%s: %s ppm (1,8–2,2)" % (rk, v), v is not None and 1.8 <= v <= 2.2)
 
 
+def test_qc_linia_base_verificar():
+    """Tasca B (15/12/2026, encàrrec 18:30): QC de línia base i carboni inorgànic a Verificar.
+    - config: els paràmetres de baseline_checks només a hpsec_config.json (ni a DEFAULT_CONFIG
+      ni al mòdul) i amb els mateixos valors que abans; 'baseline_qc' amb els llindars de Maria;
+    - columnes del 2-TOC per NOM: amb les columnes reordenades, el mateix IC; amb la capçalera
+      d'IC canviada, IC absent i dit (cap fallback per posició);
+    - 309 (còpia): el càlcul de Verificar (manifest + calibració desada, sense recalcular) dona
+      els valors de qc_linia_base_totes.csv a totes les injeccions (base, deriva, incertesa,
+      ppm dels KHP i mostres, avís);
+    - GUI real (còpia de la 309): obrir i recórrer les pestanyes mostra el recuadre i no escriu
+      cap fitxer; l'històric NOMÉS s'escriu amb el botó Verificar (una entrada per a la SEQ)."""
+    import csv as _csv
+    import logging
+    import numpy as np
+    import pandas as pd
+    import hpsec_config as hcfg
+    import hpsec_baseline_checks as hbc
+    import hpsec_qc_linia_base as ql
+    print("\n[QC línia base a Verificar]")
+    abans = {"pre_from_min": -2.0, "pre_to_min": 0.0, "tail_from_min": -4.0, "post_from_min": 2.0,
+             "post_to_min": 8.0, "end_window_min": 2.0, "tol_abs": 2.0, "tol_k_noise": 5.0, "tol_rel": 0.03,
+             "area_win_from_min": 32.0, "area_win_to_min": 77.0, "blank_area_max_pct": 25.0,
+             "blank_ref_ppm_fallback": 1.0, "blank_max_run_min": 5.0, "end_abs": 20.0, "end_rel": 0.05,
+             "prepost_abs": 20.0, "prepost_rel": 0.03, "salt_ppm_eq_max": 0.1, "salt_blank_agree_pct": 25.0,
+             "salt_min_run_min": 10.0, "salt_smooth_min": 2.0, "khp_local_before_min": 3.0,
+             "khp_local_after_min": 5.0}
+    check("baseline_checks: un sol lloc (JSON), valors d'abans (%d paràmetres)" % len(abans),
+          hbc.get_params() == abans and "baseline_checks" not in hcfg.DEFAULT_CONFIG
+          and not hasattr(hbc, "_DEFAULTS"))
+    q = ql.qc_params()
+    check("baseline_qc: BP max(%g; %g %%), COLUMN max(%g; %g %%), salt ×%g" % (
+        q["bp"]["ppm_eq_min"], q["bp"]["pct_ppm"], q["column"]["ppm_eq_min"], q["column"]["pct_ppm"],
+        q["salt_nivell_ratio"]),
+        (q["bp"]["ppm_eq_min"], q["bp"]["pct_ppm"], q["column"]["ppm_eq_min"], q["column"]["pct_ppm"],
+         q["salt_nivell_ratio"]) == (0.1, 5.0, 0.2, 5.0, 1.5))
+    # Columnes per nom
+    n = 50
+    t0 = pd.Timestamp("2026-11-03 11:46:51")
+    df = pd.DataFrame({"Date Started": [t0 + pd.Timedelta(seconds=4 * i) for i in range(n)],
+                       "TOC(ppb)": np.full(n, 700.0), "IC(ppb)": np.linspace(0.5, 1.6, n),
+                       "TC(ppb)": np.full(n, 702.0), "Acid Flow Rate(uL/min)": np.full(n, 5.0),
+                       "Oxidizer Flow Rate(uL/min)": np.full(n, 2.0), "Flush Time (seconds)": np.full(n, 240.0)})
+    e1 = ql.read_toc_extra({"master_data": {"toc": df}})
+    e2 = ql.read_toc_extra({"master_data": {"toc": df[list(reversed(df.columns))]}})
+    e3 = ql.read_toc_extra({"master_data": {"toc": df.rename(columns={"IC(ppb)": "XX"})}})
+    check("2-TOC per nom: columnes reordenades = mateix IC; capçalera d'IC canviada = IC absent (%s)"
+          % e3["falten"], np.array_equal(e1["ic"], e2["ic"]) and np.allclose(e1["ic"], df["IC(ppb)"])
+          and e3["ic"] is None and e3["falten"] == ["IC(ppb)"] and e3["tc"] is not None)
+    if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
+        _sense_dades("QC línia base Verificar")
+        return
+    taula = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_verificacio", "qc_linia_base_totes.csv")
+    if not os.path.exists(taula):
+        _sense_dades("QC línia base Verificar (falta _verificacio/qc_linia_base_totes.csv)")
+        return
+    ref = [r for r in _csv.DictReader(open(taula, encoding="utf-8-sig"), delimiter=";") if r["seq"] == "309_SEQ"]
+
+    def _n(v):
+        if v in (None, "", "None"):
+            return None
+        if isinstance(v, bool) or v in ("True", "False"):
+            return v in (True, "True")
+        return round(float(v), 4)
+    import hpsec_import as hi
+    from hpsec_calibrate import load_local_calibrations
+    logging.disable(logging.WARNING)
+    try:
+        with _SandboxSeq("309_SEQ") as seq:
+            imp = hi.import_from_manifest(seq, load_data=False)
+            hi.ensure_data_loaded(imp)
+            res = ql.compute_sequence(imp, ql.pick_calibration(load_local_calibrations(seq)), seq_path=seq)
+    finally:
+        logging.disable(logging.NOTSET)
+    cols = ("bc_base", "bc_noise", "bc_ripple_p95_p5", "deriva_qc_ppm_eq", "incertesa_ppm_eq", "ppm_regla_avui",
+            "k_area_per_ppm", "primera", "ultima")
+    n_eq = n_tot = 0
+    for a, b in zip(res["rows"], ref):
+        for c in cols:
+            n_tot += 1
+            n_eq += _n(a.get(c)) == _n(b.get(c))
+    khp = [(r["replica"], r["ppm_regla_avui"]) for r in res["rows"] if r["tipus"] == "KHP"]
+    check("309 Verificar = taula: %d/%d valors (%d injeccions); KHP2 ppm %s" % (n_eq, n_tot, len(ref), khp),
+          len(res["rows"]) == len(ref) == 6 and n_eq == n_tot)
+    check("309: avís de deriva a la MQ R1 (1,73 > 0,24 ppm eq.); IC mediana %s ppb (2-TOC)"
+          % res["resum"]["ic_mediana_ppb"],
+          res["rows"][0]["avis_deriva"] and not res["rows"][0]["avis_incertesa"]
+          and res["resum"]["n_avis"] == 1 and res["resum"]["ic_mediana_ppb"] == 3.89)
+    # GUI: obrir no escriu; botó → històric
+    with _SandboxSeq("309_SEQ") as seq:
+        reg = os.path.join(os.path.dirname(seq), "REGISTRY")
+        hpath = os.path.join(reg, q["history_filename"])
+        before = _sha_tree(seq, reg)
+        with _GuiSession(seq) as g:
+            pp = g.open_seq()
+            pp.tab_widget.setCurrentIndex(1)
+            g.pump()
+            cp = pp.calibrate_panel
+            box = cp.qc_lb_box
+            shown = box.result or {}
+            txt = box.summary.text()
+            nrow = box.table.rowCount()
+            for i in range(pp.tab_widget.count()):
+                pp.tab_widget.setCurrentIndex(i)
+                g.pump()
+            written_open = _diff(before, _sha_tree(seq, reg))
+            hist_after_open = os.path.exists(hpath)
+            pp.tab_widget.setCurrentIndex(1)
+            g.pump()
+            cp._run_calibrate()
+            g.pump()
+            hist = ql.load_history(hpath) if os.path.exists(hpath) else {"entries": {}}
+        check("GUI 309: recuadre visible amb %d files i resum (%s…)" % (nrow, txt[:60]),
+              box is not None and nrow == 6 and "avisen 1 de 5" in txt
+              and [r.get("bc_base") for r in shown.get("rows") or []] == [r.get("bc_base") for r in res["rows"]])
+        check("GUI 309: obrir i recórrer pestanyes no escriu cap fitxer (%d) ni l'històric"
+              % len(written_open), not written_open and not hist_after_open)
+        e = (hist.get("entries") or {}).get("309_SEQ") or {}
+        check("botó Verificar: històric amb l'entrada de la 309 (n_avis %s, IC %s)"
+              % (e.get("n_avis"), e.get("ic_mediana_ppb")),
+              list((hist.get("entries") or {}).keys()) == ["309_SEQ"] and e.get("origen") == "Verificar")
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2655,7 +2777,8 @@ if __name__ == "__main__":
               test_continu_unic_fase1,
               test_continu_unic_fase1b,
               test_qc_linia_base_dades,
-              test_import_fitxers_ambigus):
+              test_import_fitxers_ambigus,
+              test_qc_linia_base_verificar):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

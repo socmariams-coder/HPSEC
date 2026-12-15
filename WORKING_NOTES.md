@@ -8,6 +8,22 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 
 
+### Error d'importació + QC de línia base i IC a Verificar — 15/12/2026 (vespre)
+
+Tasca A: tret l'import local de `create_anomaly` a `import_sequence` (f88d82c); 262, 262B,
+282B, 283, 284_BP s'importen; les 48 d'abans idèntiques (78.313 cel·les). 257: MasterFile zip
+truncat (sense directori central, 02/12 23:00). Fitxers ambigus = injeccions amb nom repetit.
+Tasca B: `hpsec_qc_linia_base.py` (càlcul únic; l'script de totes les SEQ hi delega, sortida
+idèntica). Verificar calcula en fil (≈6 s després que la UI respongui; l'arrencada del fil es
+difereix amb QTimer perquè no alenteixi l'obertura). ppm per al 5 %: camí nou + calibració local
+principal desada (`pick_calibration` = la mateixa tria que calibrate_from_import: més conc., més
+volum). 292: el manifest desat (import antic) té MQ3 com a mostra R1; la re-importació d'avui la
+fa PARADA → Verificar mostra 17 injeccions i la taula 16. IC: 0 a gairebé tot; continu > 0 a 206
+(2024, 8,4 ppb), 305/306 (CAL, juliol 2026) i 309 (3,9); no segueix el canvi de règim del 14/05
+(299/300/303 = 0). Cabals àcid 5 / oxidant 2 / flush 240 constants a totes. Històric nou:
+`REGISTRY/QC_LiniaBase_History.json` (una entrada per SEQ); càrrega inicial a `_verificacio/`,
+pendent de permís per copiar-la al REGISTRY.
+
 ### QC de línia base: dades de totes les SEQ — 15/12/2026
 
 `_verificacio/qc_linia_base_totes.py` (memòria cau per SEQ a `_verificacio/_cache_qc_lb/`,

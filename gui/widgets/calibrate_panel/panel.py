@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QColor
 
+import os
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent))
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 # Importar components del paquet
 from .worker import CalibrateWorker, SiblingCalibrateWorker
 from .graph_widgets import KHPReplicaGraphWidget, HistoryBarWidget, CalibrationLineWidget
+from .baseline_qc_view import BaselineQCBox, BaselineHistoryWidget, BaselineQCWorker
 # Importar estils compartits
 from gui.widgets.styles import (
     PANEL_MARGINS, PANEL_SPACING, STYLE_GROUPBOX,
@@ -95,6 +97,10 @@ class CalibratePanel(QWidget):
         self._active_sibling_path = None
         # Netejar cards dinàmiques
         self._clear_sibling_cards()
+        if hasattr(self, 'qc_lb_box'):
+            self._qc_lb_gen += 1          # resultats endarrerits d'una altra SEQ: fora
+            self.qc_lb_box.setVisible(False)
+            self.qc_lb_box.set_running()
 
         # Reset UI elements
         self.condition_selector_frame.setVisible(False)
@@ -456,6 +462,9 @@ class CalibratePanel(QWidget):
             f"Calibració carregada ({source}): {cal.get('condition_key', 'N/A')}", 3000
         )
 
+        # Línia base i IC: es calcula en un fil, sense escriure (obrir ≠ registrar)
+        self._start_baseline_qc(register=False)
+
         self.calibration_completed.emit(result)
 
     def _setup_ui(self):
@@ -760,6 +769,14 @@ class CalibratePanel(QWidget):
         # Alias per backward compat
         self.calibration_line_graph = self.prominent_cal_line_graph
 
+        # === LÍNIA BASE I CARBONI INORGÀNIC (només lectura; encàrrec 15/12/2026) ===
+        self.qc_lb_box = BaselineQCBox()
+        self.qc_lb_box.setVisible(False)
+        content_layout.addWidget(self.qc_lb_box)
+        self._qc_lb_worker = None
+        self._qc_lb_gen = 0
+        self._qc_lb_history_override = None   # tests: històric d'una còpia
+
         # === PROCEDÈNCIA DE FITXERS (traçabilitat fitxer ↔ injecció) ===
         from gui.widgets.provenance_table import ProvenanceTable
         self.provenance_group = QGroupBox("Procedència de fitxers")
@@ -815,6 +832,10 @@ class CalibratePanel(QWidget):
         history_content.addWidget(self.history_doc254_graph)
 
         history_layout.addLayout(history_content)
+
+        # Línia base, deriva, incertesa i IC per SEQ (històric propi, una entrada per SEQ)
+        self.qc_lb_history = BaselineHistoryWidget()
+        history_layout.addWidget(self.qc_lb_history)
 
         # Resum i botons
         history_footer = QHBoxLayout()
@@ -1205,10 +1226,69 @@ class CalibratePanel(QWidget):
 
         self._reload_condition_selector()
 
+        # Botó Verificar (acció explícita): línia base i IC, i entrada a l'històric
+        self._start_baseline_qc(register=True)
+
         self.main_window.enable_tab(2)
         self.main_window.set_status("QA/QC KHP completat", 5000)
 
         self.calibration_completed.emit(result)
+
+    # =========================================================================
+    # LÍNIA BASE I CARBONI INORGÀNIC
+    # =========================================================================
+    def _start_baseline_qc(self, register=False):
+        """Calcula el QC de línia base + IC en un fil. register=True només des del botó
+        Verificar (escriu l'entrada de la SEQ a l'històric de REGISTRY)."""
+        seq_path = getattr(self.main_window, "seq_path", None)
+        if not seq_path or getattr(self.main_window, "sibling_imported", None) and \
+                len(self.main_window.sibling_imported) > 1:
+            return
+        imp = getattr(self.main_window, "imported_data", None)
+        # Dades diferides: el fil en carrega una còpia pròpia (no muta la compartida)
+        if imp is not None and (imp.get("data_deferred") or not imp.get("bp_alignment")):
+            imp = None
+        self._qc_lb_gen += 1
+        gen = self._qc_lb_gen
+        self.qc_lb_box.setVisible(True)
+        self.qc_lb_box.set_running()
+        w = BaselineQCWorker(imp, seq_path, calibration=(self.calibration_data or {}).get("calibration"),
+                             register=register)
+        w.finished_ok.connect(lambda res, g=gen: self._on_baseline_qc(res, g))
+        w.failed.connect(lambda msg, g=gen: self._on_baseline_qc_failed(msg, g))
+        if self._qc_lb_worker is not None:
+            self._qc_lb_worker.wait()
+        self._qc_lb_worker = w
+        # Comença quan Verificar ja s'ha dibuixat (el càlcul competeix pel GIL amb la UI)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda g=gen, w_=w: w_.start() if g == self._qc_lb_gen else None)
+
+    def _on_baseline_qc_failed(self, msg, gen):
+        if gen != self._qc_lb_gen:
+            return
+        self.qc_lb_box.set_error(msg)
+
+    def _baseline_history_path(self):
+        if self._qc_lb_history_override:
+            return self._qc_lb_history_override
+        import hpsec_qc_linia_base as ql
+        return ql.history_path()
+
+    def _on_baseline_qc(self, res, gen):
+        if gen != self._qc_lb_gen:
+            return
+        self.qc_lb_box.set_result(res)
+        try:
+            import hpsec_qc_linia_base as ql
+            path = self._baseline_history_path()
+            hist = ql.load_history(path)
+            src = path if (path and os.path.exists(path)) else None
+            self.qc_lb_history.load(hist.get("entries"), res.get("resum"), source=src)
+            self.history_group.setVisible(True)
+        except Exception as e:
+            logger.warning("Històric de línia base: %s", e)
+        if res.get("registrat"):
+            self.main_window.set_status("Línia base i IC registrats a l'històric", 4000)
 
     def _reload_condition_selector(self):
         """Recarrega el selector de condicions després d'una nova calibració."""
