@@ -1,6 +1,6 @@
 # RESPUESTA — Error de importación, y QC de línea base y carbono inorgánico en Verificar con histórico
 
-Fecha: 15/12/2026. Commits: tarea A `f88d82c` (arreglo) y `0c3a59a` (test y CANVIS); tarea B `{COMMIT_B}`.
+Fecha: 15/12/2026. Commits: tarea A `f88d82c` (arreglo) y `0c3a59a` (test y CANVIS); tarea B `1ed8faa`.
 (Encargo anterior, datos de línea base: `dd30ff7`.)
 
 ## 0. Resumen
