@@ -1,17 +1,17 @@
-Injeccions (sense PARADA): 1098; amb indicador i canvi calculables: 950.
+Injeccions (sense PARADA): 1183; amb indicador i canvi calculables: 1028.
 
 ### 1. Canvi de ppm entre regles per trams de deriva
 
-- Spearman entre |canvi| i `deriva_ppm_eq`: 0.411 (n = 950)
-- Spearman entre |canvi| i `deriva_tall_ppm_eq`: 0.523 (n = 959)
-- Spearman entre |canvi| i `deriva_qc_ppm_eq`: 0.464 (n = 951)
-- Spearman entre |canvi| i `incertesa_ppm_eq`: 0.99 (n = 955)
+- Spearman entre |canvi| i `deriva_ppm_eq`: 0.405 (n = 1028)
+- Spearman entre |canvi| i `deriva_tall_ppm_eq`: 0.511 (n = 1038)
+- Spearman entre |canvi| i `deriva_qc_ppm_eq`: 0.444 (n = 1029)
+- Spearman entre |canvi| i `incertesa_ppm_eq`: 0.99 (n = 1033)
 
 | mode | zona de la regla | n | |Δb| mediana | |Δb| p90 | r(Δb, zona − previ) | r(Δb, final − base) |
 |---|---|---|---|---|---|---|
-| BP | inici | 196 | 0.015 | 0.655 | 0.02 | -0.08 |
-| BP | final | 310 | 0.403 | 2.972 | 1.00 | 0.95 |
-| COLUMN | inici | 578 | 0.403 | 2.217 | 0.45 | 0.36 |
+| BP | inici | 205 | 0.015 | 0.599 | 0.02 | -0.08 |
+| BP | final | 321 | 0.402 | 2.891 | 1.00 | 0.95 |
+| COLUMN | inici | 642 | 0.404 | 2.097 | 0.45 | 0.36 |
 
 **BP · REG_20260129** — n = 102; Spearman |canvi| amb deriva (revisora) 0.44, amb deriva proposada 0.507
 
@@ -55,15 +55,15 @@ Injeccions (sense PARADA): 1098; amb indicador i canvi calculables: 950.
 | 0.1–0.3 | 8 | 0.1102 | 0.1866 | 13.2 | 52.6 |
 | 0.3–∞ | 6 | 0.1759 | 1.3024 | 21.5 | 78.8 |
 
-**BP · abans del primer règim** — n = 271; Spearman |canvi| amb deriva (revisora) 0.434, amb deriva proposada 0.679
+**BP · abans del primer règim** — n = 290; Spearman |canvi| amb deriva (revisora) 0.443, amb deriva proposada 0.654
 
 #### BP · abans del primer règim — tram de deriva_ppm_eq
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 102 | 0.0089 | 0.1115 | 0.3 | 96.0 |
-| 0.01–0.03 | 80 | 0.0186 | 0.2916 | 0.7 | 68.2 |
-| 0.03–0.1 | 73 | 0.0473 | 0.8743 | 1.9 | 74.2 |
+| 0–0.01 | 113 | 0.0079 | 0.1115 | 0.3 | 96.0 |
+| 0.01–0.03 | 86 | 0.0173 | 0.2916 | 0.7 | 68.2 |
+| 0.03–0.1 | 75 | 0.0488 | 0.8743 | 1.9 | 74.2 |
 | 0.1–0.3 | 10 | 0.0228 | 0.2658 | 0.4 | 79.2 |
 | 0.3–∞ | 6 | 0.4038 | 1.8423 | 8.3 | 68.6 |
 
@@ -71,11 +71,11 @@ Injeccions (sense PARADA): 1098; amb indicador i canvi calculables: 950.
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 74 | 0.0017 | 0.0336 | 0.3 | 75.7 |
-| 0.01–0.03 | 79 | 0.0127 | 0.1107 | 0.5 | 59.8 |
-| 0.03–0.1 | 95 | 0.0456 | 0.6111 | 1.6 | 96.0 |
+| 0–0.01 | 82 | 0.0017 | 0.0336 | 0.3 | 75.7 |
+| 0.01–0.03 | 85 | 0.0123 | 0.1107 | 0.4 | 59.8 |
+| 0.03–0.1 | 99 | 0.0456 | 0.6111 | 1.6 | 96.0 |
 | 0.1–0.3 | 16 | 0.1102 | 0.2658 | 4.4 | 79.2 |
-| 0.3–∞ | 7 | 0.2471 | 1.8423 | 4.4 | 68.6 |
+| 0.3–∞ | 8 | 0.1643 | 1.8423 | 3.2 | 68.6 |
 
 **COLUMN · REG_20260129** — n = 106; Spearman |canvi| amb deriva (revisora) 0.242, amb deriva proposada 0.242
 
@@ -101,51 +101,51 @@ Injeccions (sense PARADA): 1098; amb indicador i canvi calculables: 950.
 | 0.1–0.3 | 17 | 0.0470 | 0.4374 | 0.8 | 5.0 |
 | 0.3–∞ | 23 | 0.0274 | 2.3123 | 0.6 | 66.4 |
 
-**COLUMN · abans del primer règim** — n = 339; Spearman |canvi| amb deriva (revisora) 0.126, amb deriva proposada 0.126
+**COLUMN · abans del primer règim** — n = 398; Spearman |canvi| amb deriva (revisora) 0.118, amb deriva proposada 0.118
 
 #### COLUMN · abans del primer règim — tram de deriva_ppm_eq
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 32 | 0.0970 | 0.5559 | 3.4 | 26.1 |
-| 0.01–0.03 | 43 | 0.0743 | 0.4925 | 2.8 | 11.0 |
-| 0.03–0.1 | 98 | 0.0879 | 0.7395 | 3.0 | 41.8 |
-| 0.1–0.3 | 90 | 0.0809 | 0.8072 | 3.1 | 87.0 |
-| 0.3–∞ | 76 | 0.1386 | 2.9974 | 7.8 | 465.7 |
+| 0–0.01 | 38 | 0.0970 | 0.5559 | 3.3 | 26.1 |
+| 0.01–0.03 | 52 | 0.0835 | 0.4925 | 2.8 | 11.0 |
+| 0.03–0.1 | 110 | 0.0906 | 0.7395 | 3.2 | 41.8 |
+| 0.1–0.3 | 110 | 0.0792 | 0.8072 | 2.6 | 87.0 |
+| 0.3–∞ | 88 | 0.1406 | 2.9974 | 7.2 | 465.7 |
 
 #### tipus blanc — tram de deriva_qc_ppm_eq
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 18 | 0.0082 | 0.1933 | 8.1 | 75.7 |
-| 0.01–0.03 | 33 | 0.0159 | 0.0335 | 6.5 | 59.8 |
-| 0.03–0.1 | 61 | 0.0457 | 0.5978 | 15.2 | 96.0 |
-| 0.1–0.3 | 52 | 0.1030 | 0.8072 | 7.3 | 87.0 |
-| 0.3–∞ | 65 | 0.1562 | 2.5102 | 18.3 | 465.7 |
+| 0–0.01 | 21 | 0.0085 | 0.1933 | 6.4 | 75.7 |
+| 0.01–0.03 | 34 | 0.0158 | 0.0335 | 6.3 | 59.8 |
+| 0.03–0.1 | 66 | 0.0455 | 0.5978 | 12.9 | 96.0 |
+| 0.1–0.3 | 55 | 0.1040 | 0.8072 | 5.3 | 87.0 |
+| 0.3–∞ | 73 | 0.1562 | 2.5102 | 18.3 | 465.7 |
 
 #### tipus KHP — tram de deriva_qc_ppm_eq
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 16 | 0.0030 | 0.2226 | 0.1 | 6.2 |
-| 0.01–0.03 | 26 | 0.0174 | 0.2559 | 0.5 | 12.6 |
+| 0–0.01 | 17 | 0.0044 | 0.2863 | 0.2 | 6.2 |
+| 0.01–0.03 | 28 | 0.0148 | 0.2559 | 0.4 | 12.6 |
 | 0.03–0.1 | 44 | 0.0261 | 0.7395 | 1.3 | 15.6 |
-| 0.1–0.3 | 28 | 0.0372 | 0.7387 | 0.9 | 50.1 |
-| 0.3–∞ | 28 | 0.0272 | 2.3123 | 0.9 | 43.0 |
+| 0.1–0.3 | 33 | 0.0268 | 0.7387 | 0.8 | 50.1 |
+| 0.3–∞ | 30 | 0.0509 | 2.3123 | 0.9 | 43.0 |
 
 #### tipus mostra — tram de deriva_qc_ppm_eq
 
 | tram (ppm eq.) | n | canvi mediana (ppm eq.) | canvi màx. | canvi mediana (%) | canvi màx. (%) |
 |---|---|---|---|---|---|
-| 0–0.01 | 129 | 0.0045 | 0.5559 | 0.3 | 26.1 |
-| 0.01–0.03 | 155 | 0.0213 | 0.4925 | 0.7 | 26.7 |
-| 0.03–0.1 | 185 | 0.0531 | 0.7256 | 1.6 | 25.6 |
-| 0.1–0.3 | 76 | 0.0999 | 0.7339 | 2.5 | 15.8 |
-| 0.3–∞ | 34 | 0.1474 | 2.9974 | 3.8 | 59.0 |
+| 0–0.01 | 139 | 0.0047 | 0.5559 | 0.3 | 26.1 |
+| 0.01–0.03 | 167 | 0.0223 | 0.4925 | 0.7 | 26.7 |
+| 0.03–0.1 | 196 | 0.0546 | 0.7256 | 1.7 | 25.6 |
+| 0.1–0.3 | 88 | 0.0975 | 0.7339 | 2.4 | 15.8 |
+| 0.3–∞ | 37 | 0.1487 | 2.9974 | 3.2 | 59.0 |
 
 ### 2. Regles > 5 % i deriva proposada baixa (< 0.03 ppm eq.)
 
-n = 55
+n = 56
 
 | SEQ | mostra | R | tipus | ppm avui | ppm mediana | Δ % | Δ ppm eq. | deriva | deriva tall | incertesa | zona | primera/última |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -201,6 +201,7 @@ n = 55
 | 282_SEQ | FR2591 | 1 | mostra | 3.5214 | 3.3144 | -5.9 | -0.2292 | 0.0145 | 1.0137 | 0.2575 | inici |  |
 | 307_SEQ_BP | LQ4172 | 2 | mostra | 1.6467 | 1.5525 | -5.7 | -0.0163 | 0.0378 | 0.0 | 0.0239 | inici |  |
 | 281_SEQ_BP | MQ | 4 | blanc | 0.4209 | 0.3972 | -5.6 | -0.0252 | 0.0214 | 0.0268 | 0.043 | final |  |
+| 283_SEQ | FR2613 | 1 | mostra | 1.843 | 1.7402 | -5.6 | -0.1113 | 0.0128 | 0.9704 | 0.1269 | inici |  |
 | 290_SEQ | LQ0304 | 2 | mostra | 2.2907 | 2.1631 | -5.6 | -0.1365 | 0.0264 | 0.9376 | 0.1579 | inici |  |
 | 266_SEQ | EX9L2506 | 2 | mostra | 2.7109 | 2.8589 | 5.5 | 0.2251 | 0.0166 | 0.1664 | 0.2938 | inici |  |
 | 307_SEQ_BP | LQ4175 | 1 | mostra | 6.8792 | 7.2264 | 5.0 | 0.0601 | 0.0126 | 0.0189 | 0.0743 | inici |  |
@@ -211,11 +212,11 @@ n = 55
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | BP · REG_20260129 | 104 | 0 | 53 | 17 | 7 | 1 | 0 | 46 | 25 | 9 | 6 | 5 |
 | BP · REG_20260514 | 83 | 8 | 40 | 21 | 14 | 8 | 6 | 41 | 21 | 15 | 7 | 4 |
-| BP · abans del primer règim | 323 | 5 | 160 | 78 | 27 | 14 | 8 | 140 | 87 | 45 | 14 | 8 |
+| BP · abans del primer règim | 344 | 5 | 168 | 80 | 28 | 15 | 9 | 144 | 89 | 45 | 14 | 8 |
 | COLUMN · REG_20260129 | 129 | 6 | 96 | 69 | 43 | 31 | 22 | 100 | 66 | 49 | 21 | 14 |
 | COLUMN · REG_20260514 | 58 | 24 | 53 | 52 | 47 | 35 | 30 | 42 | 35 | 25 | 14 | 11 |
-| COLUMN · abans del primer règim | 401 | 20 | 310 | 257 | 187 | 128 | 92 | 295 | 242 | 199 | 134 | 82 |
-| TOTAL | 1098 | 63 | 712 | 494 | 325 | 217 | 158 | 664 | 476 | 342 | 196 | 124 |
+| COLUMN · abans del primer règim | 465 | 23 | 362 | 303 | 223 | 152 | 108 | 346 | 286 | 239 | 155 | 99 |
+| TOTAL | 1183 | 66 | 772 | 542 | 362 | 242 | 175 | 719 | 522 | 382 | 217 | 141 |
 
 #### Combinat: incertesa > max(llindar, 5 % de la ppm de la injecció, regla d'avui)
 
@@ -223,8 +224,8 @@ n = 55
 |---|---|---|---|---|---|---|
 | BP · REG_20260129 | 104 | 27 | 19 | 9 | 6 | 5 |
 | BP · REG_20260514 | 83 | 16 | 12 | 9 | 6 | 4 |
-| BP · abans del primer règim | 323 | 58 | 44 | 34 | 13 | 8 |
+| BP · abans del primer règim | 344 | 60 | 46 | 34 | 13 | 8 |
 | COLUMN · REG_20260129 | 129 | 43 | 38 | 34 | 21 | 14 |
 | COLUMN · REG_20260514 | 58 | 12 | 11 | 11 | 7 | 6 |
-| COLUMN · abans del primer règim | 401 | 187 | 168 | 158 | 126 | 81 |
-| TOTAL | 1098 | 343 | 292 | 255 | 179 | 118 |
+| COLUMN · abans del primer règim | 465 | 211 | 190 | 179 | 140 | 92 |
+| TOTAL | 1183 | 369 | 316 | 276 | 193 | 129 |

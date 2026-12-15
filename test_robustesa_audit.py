@@ -2549,6 +2549,60 @@ def test_qc_linia_base_dades():
     check("292: |dif. area total| <= |dif. bases| x D a totes (%d fora: %s)" % (len(bad), bad), not bad)
 
 
+def test_import_fitxers_ambigus():
+    """Tasca A (15/12/2026, encàrrec 18:30): un `import` local de create_anomaly dins
+    import_sequence la feia variable local de tota la funció i petava (UnboundLocalError)
+    a l'avís IMP_AMBIGUOUS_FILE: 262, 262B, 282B, 283 i 284_BP no s'importaven.
+    - estàtic: cap import local de create_anomaly dins import_sequence;
+    - 262 (COLUMN) i 284_BP (BP), còpies: s'importen, un IMP_AMBIGUOUS_FILE per fitxer ambigu
+      (i el fitxer no s'assigna: avís «resol-ho a Importar»);
+    - 284_BP: KHP2 R1/R2 amb el pic del 254 dins la finestra BP (0,6–1,8 min) i ppm (regla
+      d'avui del continu, recta activa) entre 1,8 i 2,2.
+    Les 48 SEQ que ja s'importaven: taules de totes les SEQ idèntiques abans/després
+    (78.313 cel·les; _revisora/RESPOSTA.md)."""
+    import ast
+    import importlib.util
+    import logging
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hpsec_import.py"),
+               encoding="utf-8").read()
+    fn = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "import_sequence")
+    local = [n.lineno for n in ast.walk(fn) if isinstance(n, (ast.Import, ast.ImportFrom))
+             and any((a.asname or a.name) == "create_anomaly" for a in n.names)]
+    check("import_sequence sense import local de create_anomaly (%s)" % local, not local)
+    if not all(os.path.isdir(os.path.join(DADES3, n)) for n in ("262_SEQ", "284_SEQ_BP")):
+        _sense_dades("import fitxers ambigus")
+        return
+    import hpsec_import as hi
+    from hpsec_calibrate import calibrate_from_import
+    print("\n[import fitxers ambigus] 262 i 284_BP (còpies)")
+    logging.disable(logging.WARNING)
+    try:
+        for n in ("262_SEQ", "284_SEQ_BP"):
+            with _SandboxSeq(n) as seq:
+                imp = hi.import_sequence(seq)
+                amb = imp.get("ambiguous_files") or []
+                an = [a for a in imp.get("warnings_structured_extra") or [] if a.get("code") == "IMP_AMBIGUOUS_FILE"]
+                msgs = [w for w in imp.get("warnings") or [] if "ambigu" in str(w) and "No s'ha assignat" in str(w)]
+                check("%s: importa (%d mostres), %d fitxers ambigus = %d avisos IMP_AMBIGUOUS_FILE"
+                      % (n, len(imp.get("samples") or {}), len(amb), len(an)),
+                      imp.get("success") and imp.get("samples") and amb and len(an) == len(amb) == len(msgs))
+                if n == "284_SEQ_BP":
+                    k = calibrate_from_import(imp).get("khp_data_direct") or {}
+                    t254 = [r.get("t_dad_max") for r in k.get("replicas") or []]
+                    check("284_BP KHP%s: pic 254 a %s min (finestra BP 0,6–1,8)" % (k.get("conc_ppm"), t254),
+                          len(t254) == 2 and all(t is not None and 0.6 <= t <= 1.8 for t in t254))
+    finally:
+        logging.disable(logging.NOTSET)
+    spec = importlib.util.spec_from_file_location(
+        "qc_lb", os.path.join(os.path.dirname(os.path.abspath(__file__)), "_verificacio", "qc_linia_base_totes.py"))
+    Q = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(Q)
+    rows = Q.run_seq("284_SEQ_BP")["rows"]
+    for rk in ("1", "2"):
+        v = next((r.get("ppm_regla_avui") for r in rows if r["mostra"] == "KHP2" and str(r["replica"]) == rk), None)
+        check("284_BP KHP2 R%s: %s ppm (1,8–2,2)" % (rk, v), v is not None and 1.8 <= v <= 2.2)
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2600,7 +2654,8 @@ if __name__ == "__main__":
               test_verificar_carrega_des_de_disc,
               test_continu_unic_fase1,
               test_continu_unic_fase1b,
-              test_qc_linia_base_dades):
+              test_qc_linia_base_dades,
+              test_import_fitxers_ambigus):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

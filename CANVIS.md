@@ -1241,3 +1241,27 @@ en ppm eq.; recomptes per llindar a RESPOSTA §3. 8 SEQ no importables; 5 per un
 
 **Pendent.** Decisió de la usuària: indicador i llindars del QC, després finestra BP i regla;
 arreglar l'error d'importació `create_anomaly`; llindars de `baseline_checks` fora del json.
+
+## 2026-12-15 (4) — Tasca A: error d'importació `create_anomaly` (fitxers ambigus)
+
+**Fitxers:** `hpsec_import.py` (commit `f88d82c`), `test_robustesa_audit.py`
+(`test_import_fitxers_ambigus`), `_verificacio/qc_linia_base_analisi.md` (regenerada amb 53 SEQ).
+
+**Què i per què** (encàrrec 15/12 18:30, autoritzat): l'`import` local de `create_anomaly` dins
+`import_sequence` (antiga línia 5618, a la branca d'error de la reassignació BP) la feia variable
+local de tota la funció; amb algun fitxer ambigu, l'avís `IMP_AMBIGUOUS_FILE` (línia 5170) petava
+amb `UnboundLocalError`. Es treu l'import local (la funció ja s'importa a nivell de mòdul).
+
+**Resultat.** 262, 262B, 282B, 283 i 284_BP s'importen (85 injeccions). Els fitxers ambigus són
+d'injeccions amb el mateix nom repetides a la seqüència (262: EX6L2502 R1 dues vegades; 284_BP: MQ
+R1 tres vegades); es deixen sense assignar amb l'avís «resol-ho a Importar», com estava dissenyat.
+Les 48 SEQ que ja s'importaven: script de totes les SEQ re-executat sobre còpies amb el codi nou,
+1.103 files × 71 columnes = 78.313 cel·les idèntiques a les de `dd30ff7`, resum per SEQ idèntic
+(excepte el temps d'execució). Dades3: 0 fitxers canviats. 257: `257_MasterFile.xlsx` (4,5 MB, del
+02/12 23:00) és un zip truncat (6 capçaleres locals, sense directori central); no s'ha tocat.
+
+**Tests.** `test_import_fitxers_ambigus`: cap import local (AST); 262 i 284_BP s'importen amb un
+avís per fitxer ambigu; 284_BP KHP2 R1/R2 pic 254 a 1,08 min i 2,01/2,02 ppm.
+
+**Pendent.** Les injeccions amb nom repetit (262, 284_BP) queden sense DAD/UIB fins que la usuària
+resolgui l'ambigüitat a Importar.
