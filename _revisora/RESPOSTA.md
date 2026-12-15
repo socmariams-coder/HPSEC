@@ -1,6 +1,6 @@
 # RESPUESTA — Continuo único, fase 1b: línea base de hoy, área del KHP y ventana de bypass
 
-Fecha: 15/12/2026. Commit: COMMIT_PENDIENTE. (La respuesta de la fase 1 está en el historial: `c190cdb`.)
+Fecha: 15/12/2026. Commit: 4aa2b72. (La respuesta de la fase 1 está en el historial: `c190cdb`.)
 
 ## 0. Resumen
 
