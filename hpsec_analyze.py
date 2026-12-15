@@ -1667,9 +1667,26 @@ def _asample_detect_peak_and_repairs(sig, sample_data, config, result,
 
     # Detectar pic principal
     y_smooth = apply_smoothing(y_doc_net)
-    peak_info = detect_main_peak(t_doc, y_smooth, config.get("peak_min_prominence_pct", 5.0), is_bp=is_bp)
+    # KHP identificat al 254 (només el camí del continu, hpsec_continuum, posa aquestes
+    # claus): el pic DOC és el que cau sobre el 254; sense pic de KHP no hi ha àrea.
+    # Sense les claus, el comportament és l'habitual (pic més prominent).
+    _khp_no_peak = sample_data.get("khp_no_peak")
+    _khp_target = sample_data.get("khp_peak_target_min")
+    if _khp_no_peak:
+        peak_info = {"valid": False, "khp_no_peak": True, "reason": _khp_no_peak}
+    elif _khp_target is not None:
+        peak_info = detect_main_peak(t_doc, y_smooth, config.get("peak_min_prominence_pct", 5.0),
+                                     is_bp=is_bp, target_t=_khp_target,
+                                     target_tol_min=sample_data.get("khp_peak_tol_min"))
+    else:
+        peak_info = detect_main_peak(t_doc, y_smooth, config.get("peak_min_prominence_pct", 5.0), is_bp=is_bp)
 
-    if not peak_info.get("valid"):
+    if _khp_no_peak or peak_info.get("no_target_peak"):
+        result["khp_no_peak"] = _khp_no_peak or (
+            "cap pic DOC a ±%.2f min del 254 (%.2f min)" % (peak_info["target_tol_min"], peak_info["target_t"]))
+        result["anomalies"].append(create_anomaly("NO_PEAK", details={
+            "khp_no_peak": result["khp_no_peak"], "decision": "pendent (sense pic de KHP)"}))
+    elif not peak_info.get("valid"):
         result["anomalies"].append(create_anomaly("NO_PEAK"))
     else:
         # Cim irregular DOC Direct (ja detectat per detect_main_peak pre-repair)
@@ -2565,6 +2582,10 @@ def _flatten_samples_for_processing(imported_data, data_mode="DUAL"):
             # Extreure dades segons data_mode (DUAL, DIRECT, UIB)
             uib = rep_data.get("uib", {})
             direct = rep_data.get("direct", {})
+            # Identitat del KHP (només la posa el camí del continu; si no hi és, res canvia)
+            for _k in ("khp_peak_target_min", "khp_peak_tol_min", "khp_no_peak"):
+                if isinstance(direct, dict) and direct.get(_k) is not None:
+                    flat_sample[_k] = direct[_k]
             has_uib = uib and "t" in uib and "y" in uib
             has_direct = direct and "t" in direct and "y" in direct
 

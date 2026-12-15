@@ -8,6 +8,17 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 
 
+### Continu únic, fase 1b — 15/12/2026
+
+Línia base FORA d'abast (decisió de la usuària): el camí nou fa servir la regla d'avui. La
+regla sobre la finestra actual reprodueix el valor actual sempre; les diferències vénen només
+de la finestra. KHP: `detect_main_peak(target_t=…)`, sense pic → sense àrea. BP [−1, 9].
+Troballes: 308 el Sievers puja de 127 a 430 durant MQ3 R2 i cau a 15,6 al final (MQ2 R2,
+base actual 15,65 → 86,6 ppm); 300 inestable de +16 a +19 després de l'última injecció. Les
+petites diferències de fracció entre camins = desalineació sub-mostra (0,5–2,5 s) en vores
+amb pendent + punts dins la fracció. `baseline.bp_end_pct` de la config no el llegeix ningú.
+Comprovació «camí actual intacte»: worktree de HEAD + bolcat (3.732 valors, 0 diferències).
+
 ### Continu únic, fase 1 (camí en paral·lel) — 15/12/2026
 
 `hpsec_continuum.py` + `_verificacio/continuo_unico_fase1.py` (taula a disc, .csv ignorat).

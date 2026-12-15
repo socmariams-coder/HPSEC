@@ -1,7 +1,17 @@
 # Plan: continuo único encajado por KHP (10/12/2026)
 
-**Estado (15/12/2026): FASE 1 HECHA — camino nuevo en paralelo + tabla. No sustituye nada.**
+**Estado (15/12/2026): FASE 1 y 1b HECHAS — camino nuevo en paralelo + tabla. No sustituye nada.**
 Pendiente: que Maria decida, con la tabla delante, si se sustituye (fase 2).
+
+**La línea base sale del alcance de este plan (decisión de Maria, 15/12).** El camino
+nuevo usa la regla de hoy (`get_baseline_value` sobre el corte); la mediana del tramo
+previo [−2, 0) queda solo como columna alternativa de la tabla. Se decidirá aparte.
+
+Fase 1b (encargo del 15/12, 12:00): `continuum.baseline_rule = regla_actual`; el área del
+KHP se integra en el pico DOC que cae sobre el 254 identificado (`detect_main_peak` con
+`target_t`, por defecto sin cambios); sin pico de KHP no hay área (marcado, decide Maria);
+BP con ventana fija `continuum.bp_window_min` para todas las inyecciones. Tabla:
+`_verificacio/continuo_unico_fase1b.py` → `.csv`. Test: `test_continu_unic_fase1b`.
 
 - Código: `hpsec_continuum.py` (identidad del KHP al 254, retardo DOC/UIB por secuencia,
   corte desde el continuo, copia de `imported` con las trazas nuevas). Umbrales en
@@ -18,8 +28,8 @@ Decisiones tomadas en la fase 1 (para revisar):
   0-INFO/horas). Medido: el retardo KHP queda a −0,49…+0,99 min del de horas en las 7
   secuencias. Pico UIB: ±1 min alrededor del esperado por el origen del CSV.
   Si el máximo toca el borde de la ventana, no mide.
-- Línea base del corte nuevo: mediana del tramo previo [−2, 0) (como dice el diseño).
-  Es la causa principal de los cambios de área en COLUMN (288, 309).
+- ~~Línea base del corte nuevo: mediana del tramo previo [−2, 0)~~ → fuera de alcance
+  (fase 1b): regla de hoy; la mediana es la columna alternativa.
 
 Sustituye el recorte por ventanas con delay supuesto + correcciones posteriores.
 
@@ -36,8 +46,11 @@ Sustituye el recorte por ventanas con delay supuesto + correcciones posteriores.
    - Sin KHP válido: delay por horas (0-INFO B12, o horas + flush) y marca «alineación no medida».
    - Si el KHP mide un delay lejos del de horas (más de, por ejemplo, 2 min), aviso, pero manda el KHP.
 3. **Cortar** cada inyección del continuo ya encajado (`t − Δ`), con el **minuto 0 en la inyección** para las tres señales. Igual en COLUMN y BP.
-   - Cada inyección se corta desde su inicio hasta el de la siguiente.
-   - **Tramo previo de línea base: de −2 a 0 min exactos, igual en COLUMN y BP** (medido en la 303, 306, 309, 292, 300 y 308; ver `_verificacio/linia_base.csv`). Nunca pasa de 0: en BP el DOC ya sube entre 0 y 0,4 min (+10 a +18 ppb en la 300 y la 308). Solo sirve para la línea base; **la integración del pico puede empezar en 0**.
+   - Cada inyección se corta desde su inicio hasta el de la siguiente. **BP (fase 1b):**
+     ventana fija `continuum.bp_window_min` = [−1, 9] min respecto a la inyección, igual para
+     todas, también la última (ver RESPOSTA 15/12, fase 1b).
+   - *(Línea base: fuera de alcance desde la fase 1b; lo que sigue queda como referencia.)*
+     **Tramo previo de línea base: de −2 a 0 min exactos, igual en COLUMN y BP** (medido en la 303, 306, 309, 292, 300 y 308; ver `_verificacio/linia_base.csv`). Nunca pasa de 0: en BP el DOC ya sube entre 0 y 0,4 min (+10 a +18 ppb en la 300 y la 308). Solo sirve para la línea base; **la integración del pico puede empezar en 0**.
    - Los blancos llevan, junto al área, el **rizado de la línea base** (p95−p5 del tramo previo): en BP es de 1–5 ppb en la 300 y de 2–19 en la 308, entre el 3 y el 10 % del pico de un blanco.
    - Los límites de integración siguen saliendo de `find_peak_boundaries`.
 4. **Nada se escribe en el MasterFile.** El delay es un resultado del import, guardado en el manifest y en `provenance`.

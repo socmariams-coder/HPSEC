@@ -431,6 +431,12 @@
         "uib_min_height": 1.0,
         "replica_agreement_min": 0.3,
         "hours_tolerance_min": 2.0,
-        "doc_254_ratio_tol_frac": 0.25
+        "doc_254_ratio_tol_frac": 0.25,
+        "baseline_rule": "regla_actual",
+        "_baseline_rule": "regla_actual = get_baseline_value sobre el tall (com avui); mediana_tram_previ = mediana de [pre_from_min, pre_to_min) de baseline_checks (columna alternativa)",
+        "khp_doc_peak_tol_min": 1.0,
+        "_khp_doc_peak_tol_min": "pic DOC integrat del KHP: el de més prominència a ±tol del pic de 254 identificat; cap → sense pic de KHP",
+        "bp_window_min": [-1.0, 9.0],
+        "_bp_window_min": "BP: finestra fixa d'integració respecte a la injecció, igual per a totes (també l'última); ha de cabre a la cadència més curta (10,67 min a la 292)"
     }
 }

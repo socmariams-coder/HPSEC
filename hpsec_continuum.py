@@ -13,10 +13,14 @@ genera, en una clau a part, les traces DOC directe i UIB de cada injecció:
    voltant d'on ha de caure (pic 254 + retard per hores). Igual per a la UIB (pic UIB −
    pic 254, temps relatiu del seu CSV).
 3. Tall: t_rel = t_rellotge − retard − t_injecció. Es resta el retard a l'eix; els punts
-   són els del Sievers (regla 5: ni remostreig ni suavitzat). Cada injecció va de
-   l'inici del tram previ (baseline_checks.pre_from_min, −2) fins a l'inici de la
-   següent. Línia base = mediana del tram previ [pre_from_min, pre_to_min), la mateixa
-   definició que hpsec_baseline_checks.
+   són els del Sievers (regla 5: ni remostreig ni suavitzat). COLUMN: de l'inici del
+   tram previ (baseline_checks.pre_from_min, −2) fins a l'inici de la injecció següent.
+   BP (fase 1b): finestra fixa `bp_window_min`, igual per a totes les injeccions.
+   Línia base (fase 1b): la regla d'avui (get_baseline_value sobre el tall); la mediana
+   del tram previ queda com a alternativa (`baseline_rule`, `baseline_alt`).
+4. KHP (fase 1b): el tall porta la posició del 254 identificat (khp_peak_target_min) i
+   l'anàlisi integra el pic DOC que hi cau a sobre; sense pic de 254, khp_no_peak (sense
+   àrea, pendent de decisió). Sense aquestes claus l'anàlisi no canvia.
 
 Res d'aquest mòdul escriu a disc. Els llindars viuen a hpsec_config.json, secció
 `continuum` (regla 1).
@@ -400,23 +404,31 @@ def measure_sequence_delays(imported, config=None, toc_raw=None):
 # ---------------------------------------------------------------------------
 # 3. Tall de cada injecció des del continu encaixat
 # ---------------------------------------------------------------------------
-def build_injections_from_continuum(imported, delays=None, config=None):
+def build_injections_from_continuum(imported, delays=None, config=None, baseline_rule=None):
     """Traces DOC directe i UIB per rèplica, tallades del continu ja encaixat.
 
     Retorna {'delays': ..., 'replicas': {(mostra, rèp): {'direct': {...}, 'uib': {...}}}}.
-    DOC: t_rel = t_rellotge − retard_DOC − t_injecció, des de l'inici del tram previ fins
-    a l'inici de la injecció següent (l'última: durada de mostra de la config). Punts del
-    Sievers tal qual. UIB: t_CSV − retard_UIB. Línia base = mediana del tram previ
-    (baseline_checks); y_net = y − base. No toca `imported`."""
+    DOC: t_rel = t_rellotge − retard_DOC − t_injecció. Tram: COLUMN, des de l'inici del
+    tram previ fins a l'inici de la injecció següent (l'última: durada de mostra de la
+    config); BP, la finestra fixa `continuum.bp_window_min`, igual per a totes. Punts del
+    Sievers tal qual. UIB: t_CSV − retard_UIB, mateix tram. Línia base: `baseline_rule`
+    (per defecte `continuum.baseline_rule`): 'regla_actual' = get_baseline_value sobre el
+    tall, com avui; 'mediana_tram_previ' = mediana de [pre_from, pre_to) de baseline_checks.
+    Les dues es guarden (baseline_alt). KHP: posa la posició del 254 identificat
+    (khp_peak_target_min) o, si no n'hi ha, khp_no_peak. No toca `imported`."""
     from hpsec_core import get_baseline_value, map_timeouts_to_injection
     from hpsec_config import get_config
     cfg = _cfg(config)
     config = config or get_config()
+    rule = baseline_rule or cfg["baseline_rule"]
+    if rule not in ("regla_actual", "mediana_tram_previ"):
+        raise ValueError("continuum.baseline_rule desconeguda: %r" % rule)
     raw = _toc_raw(imported)
     if delays is None:
         delays = measure_sequence_delays(imported, config, toc_raw=raw)
     mode = delays["mode"]
     is_bp = mode == "bp"
+    base_mode = "BP" if is_bp else "COLUMN"
     al = imported.get("bp_alignment") or {}
     if raw is None:
         return {"delays": delays, "replicas": {}, "error": "sense Sievers"}
@@ -426,57 +438,89 @@ def build_injections_from_continuum(imported, delays=None, config=None):
     from hpsec_baseline_checks import get_params as _bl_params
     blp = _bl_params()
     pre_from, pre_to = blp["pre_from_min"], blp["pre_to_min"]
+    bp_win = cfg["bp_window_min"]
 
-    def _base(t, y):
-        """Mediana del tram previ; si no n'hi ha (p. ex. la primera injecció), la funció
-        de la importació, i es diu."""
+    def _bases(t, y):
+        """(valor, origen) de cada regla: regla d'avui sobre el tall i mediana del tram
+        previ (si no n'hi ha, None)."""
+        cur = (float(get_baseline_value(t, y, mode=base_mode)),
+               "regla actual: get_baseline_value %s sobre el tall" % base_mode)
         m_ = (t >= pre_from) & (t < pre_to)
-        if m_.sum() >= 3:
-            return float(np.median(y[m_])), "mediana tram previ [%g, %g)" % (pre_from, pre_to)
-        return float(get_baseline_value(t, y, mode=base_mode)), "sense tram previ: get_baseline_value"
+        pre = ((float(np.median(y[m_])), "mediana tram previ [%g, %g)" % (pre_from, pre_to))
+               if m_.sum() >= 3 else (None, "sense tram previ"))
+        if rule == "regla_actual":
+            return cur, pre
+        return (pre if pre[0] is not None else
+                (cur[0], "sense tram previ: " + cur[1])), cur
+
+    khp = {(r["sample"], r["replica"]): r for r in delays.get("replicas") or []}
+    tol = cfg["khp_doc_peak_tol_min"]
     dur = config.get("sequence", "sample_duration_bp" if is_bp else "sample_duration_column")
     injs = sorted((p for p in al.get("per_injection") or []), key=lambda p: p["inj_idx"])
-    base_mode = "BP" if is_bp else "COLUMN"
     out = {}
     for j, p in enumerate(injs):
         if not p.get("sample") or p.get("t_hplc") is None:
             continue
         t_inj = p["t_hplc"]
         nxt = next((q["t_hplc"] for q in injs[j + 1:] if q.get("t_hplc") is not None), None)
-        end_rel = (nxt - t_inj) if nxt is not None else dur
+        if is_bp:
+            start_rel, end_rel = float(bp_win[0]), float(bp_win[1])
+            cad = (nxt - t_inj) if nxt is not None else None
+        else:
+            start_rel, end_rel = pre_from, ((nxt - t_inj) if nxt is not None else dur)
+            cad = None
         t_rel_all = t_toc - d_doc - t_inj
-        m = (t_rel_all >= pre_from) & (t_rel_all < end_rel)
+        m = (t_rel_all >= start_rel) & (t_rel_all < end_rel)
         entry = {}
+        kr = khp.get((p["sample"], str(p["replica"])))
+        khp_keys = {}
+        if kr is not None:
+            k = kr.get("k254") or {}
+            if k.get("found"):
+                khp_keys = {"khp_peak_target_min": float(k["t_peak"]), "khp_peak_tol_min": float(tol)}
+            else:
+                khp_keys = {"khp_no_peak": "sense pic de KHP al 254: " + (
+                    k.get("reason") or kr.get("reason_doc") or "sense traça de 254")}
         if m.sum() > 10:
             t = t_rel_all[m]
             y = y_toc[m]
             rows = idx_df[m]
-            bl, bl_src = _base(t, y)
+            (bl, bl_src), (bl_alt, bl_alt_src) = _bases(t, y)
             rs, re_ = int(rows[0]) + 8, int(rows[-1]) + 8   # convenció TOC_Row (fila Excel)
             ti = map_timeouts_to_injection(imported.get("seq_timeouts") or [], rs, re_,
                                            t_rel=t, is_bp=is_bp)
-            entry["direct"] = {
+            entry["direct"] = dict({
                 "path": "continu:2-TOC", "t": t, "y": y, "y_net": y - bl, "baseline": bl,
-                "baseline_source": bl_src,
+                "baseline_source": bl_src, "baseline_alt": bl_alt, "baseline_alt_source": bl_alt_src,
                 "row_start": rs, "row_end": re_, "timeout_info": ti,
                 "timeout_at_boundary": ti.get("timeout_at_boundary", False),
                 "boundary_timeout": ti.get("boundary_timeout"),
-                "delay_doc_min": d_doc, "t_injection_clock": t_inj, "end_rel_min": end_rel}
+                "delay_doc_min": d_doc, "t_injection_clock": t_inj,
+                "window_rel_min": (start_rel, end_rel), "cadence_min": cad,
+                "window_overlaps_next": bool(cad is not None and end_rel - start_rel > cad),
+                "end_rel_min": end_rel}, **khp_keys)
         rd = (((imported.get("samples") or {}).get(p["sample"]) or {}).get("replicas") or {}).get(
             str(p["replica"])) or {}
         u = _read_uib(rd) if d_uib is not None else None
         if u is not None:
             tu = u[0] - d_uib
             yu = u[1]
-            blu, blu_src = _base(tu, yu)
-            old_u = rd.get("uib") or {}
-            entry["uib"] = {"path": old_u.get("path"), "df": old_u.get("df"), "t": tu, "y": yu,
-                            "y_net": yu - blu, "baseline": blu, "baseline_source": blu_src,
-                            "timeout_info": old_u.get("timeout_info"),
-                            "timeout_at_boundary": old_u.get("timeout_at_boundary", False),
-                            "delay_uib_min": d_uib}
+            if is_bp:
+                mu = (tu >= start_rel) & (tu < end_rel)
+                tu, yu = tu[mu], yu[mu]
+            if len(tu) > 10:
+                (blu, blu_src), (blu_alt, blu_alt_src) = _bases(tu, yu)
+                old_u = rd.get("uib") or {}
+                entry["uib"] = {"path": old_u.get("path"), "df": old_u.get("df"), "t": tu, "y": yu,
+                                "y_net": yu - blu, "baseline": blu, "baseline_source": blu_src,
+                                "baseline_alt": blu_alt, "baseline_alt_source": blu_alt_src,
+                                "timeout_info": old_u.get("timeout_info"),
+                                "timeout_at_boundary": old_u.get("timeout_at_boundary", False),
+                                "delay_uib_min": d_uib}
+        if khp_keys and "direct" not in entry:
+            entry["khp_keys"] = khp_keys
         out[(p["sample"], str(p["replica"]))] = entry
-    return {"delays": delays, "replicas": out}
+    return {"delays": delays, "replicas": out, "baseline_rule": rule}
 
 
 def imported_with_continuum(imported, continuum):

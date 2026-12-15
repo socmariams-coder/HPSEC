@@ -2370,6 +2370,126 @@ def test_continu_unic_fase1():
               any(r["sample"] == "KHP025" and r["replica"] == "2" and not r["valid_doc"] for r in low))
 
 
+def test_continu_unic_fase1b():
+    """Continu únic, fase 1b (hpsec_continuum + identitat del KHP a l'anàlisi). Còpies de
+    la 292, 300, 308, 309, 303, 288 i 306, analitzades pel camí nou (sense shift):
+    - a cada KHP vàlid (no en desacord), el màxim del senyal DINS els límits d'integració
+      del pic queda a < 0,2 min del seu 254; si el retard propi de la rèplica s'aparta
+      ≥ 0,2 min del de la seqüència (306 KHP05 R2: −0,22), el màxim queda on diu aquest
+      retard propi (el pic integrat és el seu, no un altre);
+    - 303 KHP2 R2 integra el pic de 21,0 min (els límits el contenen), no el de 3,5;
+      303 KHP2 R1 i 306 KHP025 R2 no tenen pic de KHP: sense àrea i marcats;
+    - el camí actual no canvia: detect_main_peak sense target = com sempre, i a la 309
+      l'anàlisi actual dona les mateixes àrees i pics abans i després del camí nou;
+    - BP: la finestra és la de la config per a totes les injeccions."""
+    import numpy as np
+    TOL_PIC = 0.2
+    seqs = ["292_SEQ_CAL_BP", "300_SEQ_BP", "308_SEQ_BP", "309_SEQ", "303_SEQ", "288_SEQ", "306_SEQ_CAL"]
+    if not all(os.path.isdir(os.path.join(DADES3, s)) for s in seqs):
+        _sense_dades("continu únic fase 1b")
+        return
+    print("\n[continu únic fase 1b] àrea del KHP al pic identificat; finestra BP; camí actual intacte")
+    import copy
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    import hpsec_continuum as hc
+    from hpsec_core import detect_main_peak
+    from hpsec_calibrate import calibrate_from_import
+
+    def no_shift(c):
+        c = copy.copy(c)
+        for k in ("shift_direct", "shift_uib", "shift_min", "shift_min_u", "shift"):
+            if k in c:
+                c[k] = 0.0
+        return c
+
+    def fp(res):
+        out = {}
+        for sn, sg in (res.get("samples_grouped") or {}).items():
+            for rk, r in (sg.get("replicas") or {}).items():
+                for f, v in ((r.get("areas") or {}).get("DOC") or {}).items():
+                    if isinstance(v, (int, float)):
+                        out[(sn, rk, f)] = float(v)
+                pi = r.get("peak_info") or {}
+                out[(sn, rk, "peak")] = (pi.get("area"), pi.get("t_start"), pi.get("t_end"))
+        return out
+
+    # detect_main_peak sense target: idèntic (senyal sintètic amb dos pics)
+    tt = np.linspace(0, 60, 3000)
+    yy = 50 * np.exp(-((tt - 5) / 0.5) ** 2) + 30 * np.exp(-((tt - 21) / 0.4) ** 2)
+    p0, p1 = detect_main_peak(tt, yy), detect_main_peak(tt, yy, target_t=None, target_tol_min=None)
+    p2 = detect_main_peak(tt, yy, target_t=21.0, target_tol_min=1.0)
+    p3 = detect_main_peak(tt, yy, target_t=40.0, target_tol_min=1.0)
+    check("detect_main_peak: sense target = com sempre (pic de 5); amb target = pic de 21; "
+          "target sense pic = no vàlid",
+          p0["t_max"] == p1["t_max"] and p0["area"] == p1["area"] and abs(p0["t_max"] - 5) < 0.05
+          and abs(p2["t_max"] - 21) < 0.05 and not p3["valid"] and bool(p3.get("no_target_peak")))
+
+    win = hc._cfg()["bp_window_min"]
+    for s in seqs:
+        with _SandboxSeq(s) as seq:
+            imp = hi.import_sequence(seq)
+            cal = calibrate_from_import(imp)
+            res_a0 = fp(ha.analyze_sequence(imp, cal, do_quantify=False)) if s == "309_SEQ" else None
+            cont = hc.build_injections_from_continuum(imp)
+            d = cont["delays"]
+            imp_n = hc.imported_with_continuum(imp, cont)
+            _orig = ha.get_all_active_calibrations
+            ha.get_all_active_calibrations = lambda *a, **k: [no_shift(c) for c in _orig(*a, **k)]
+            try:
+                res = ha.analyze_sequence(imp_n, no_shift(cal), do_quantify=False)
+            finally:
+                ha.get_all_active_calibrations = _orig
+            grp = res.get("samples_grouped") or {}
+            dis = {(n, str(r)) for n, r, _ in d["doc"]["disagree"]}
+            seps, no_area = {}, []
+            for r in d["replicas"]:
+                rep = ((grp.get(r["sample"]) or {}).get("replicas") or {}).get(r["replica"]) or {}
+                pi = rep.get("peak_info") or {}
+                if not (r.get("k254") or {}).get("found"):
+                    no_area.append((r["sample"], r["replica"], bool(rep.get("khp_no_peak")),
+                                    bool(pi.get("valid", False))))
+                    continue
+                if not r["valid_doc"] or not pi.get("valid"):
+                    continue
+                t = np.asarray(rep["t_doc"], float)
+                yv = rep.get("y_doc_direct_net")
+                y = np.asarray(yv if yv is not None else rep["y_doc_net"], float)
+                m = (t >= pi["t_start"]) & (t <= pi["t_end"])
+                # retard propi de la rèplica respecte al de la seqüència (el tall usa el de la SEQ)
+                own = float(r["delay_doc"] - d["doc"]["delay_min"])
+                seps["%s R%s" % (r["sample"], r["replica"])] = (
+                    float(t[m][np.argmax(y[m])] - r["k254"]["t_peak"]), pi["t_start"], pi["t_end"], pi["area"], own)
+            print("    %s: màxim integrat − 254 (retard propi − retard SEQ): %s; sense pic de KHP: %s" % (
+                s, {k: (round(v[0], 3), round(v[4], 3)) for k, v in seps.items()}, no_area))
+            strict = {k: v for k, v in seps.items() if abs(v[4]) < TOL_PIC
+                      and tuple(k.replace(" R", "|").split("|")) not in dis}
+            check(f"{s}: a cada KHP vàlid, el màxim dins els límits d'integració a < {TOL_PIC} min del 254",
+                  bool(strict) and all(abs(v[0]) < TOL_PIC for v in strict.values()))
+            check(f"{s}: KHP amb retard propi ≥ {TOL_PIC} min del de la SEQ: el pic integrat és el seu "
+                  f"(màxim − 254 = retard propi ± {TOL_PIC})",
+                  all(abs(v[0] - v[4]) < TOL_PIC for v in seps.values()))
+            check(f"{s}: KHP sense pic de 254 → sense àrea i marcat",
+                  all(flag and not valid for _, _, flag, valid in no_area))
+            if "BP" in s:
+                spans = [c["direct"]["window_rel_min"] for c in cont["replicas"].values() if c.get("direct")]
+                check(f"{s}: finestra BP {win[0]}–{win[1]} min per a totes les injeccions",
+                      bool(spans) and all(tuple(w) == tuple(win) for w in spans))
+            if res_a0 is not None:
+                check("309: camí actual, mateixes àrees i pics abans i després del camí nou",
+                      fp(ha.analyze_sequence(imp, cal, do_quantify=False)) == res_a0 and len(res_a0) > 0)
+            if s == "303_SEQ":
+                v = seps.get("KHP2 R2")
+                print("    303 KHP2 R2: àrea %s, límits %s–%s" % (v and round(v[3], 1), v and v[1], v and v[2]))
+                check("303 KHP2 R2: integra el pic de 21,0 min (límits el contenen; àrea 4.000–7.000, no ~12.000)",
+                      v is not None and v[1] < 21.0 < v[2] and 4000 < v[3] < 7000)
+                check("303 KHP2 R1: sense pic de KHP, sense àrea",
+                      any(n == "KHP2" and r == "1" and flag and not valid for n, r, flag, valid in no_area))
+            if s == "306_SEQ_CAL":
+                check("306 KHP025 R2: sense pic de KHP, sense àrea",
+                      any(n == "KHP025" and r == "2" and flag and not valid for n, r, flag, valid in no_area))
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2419,7 +2539,8 @@ if __name__ == "__main__":
               test_regla3_export_carpeta_del_worker,
               test_regla3_quantificar_es_buida,
               test_verificar_carrega_des_de_disc,
-              test_continu_unic_fase1):
+              test_continu_unic_fase1,
+              test_continu_unic_fase1b):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

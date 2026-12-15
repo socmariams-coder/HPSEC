@@ -41,7 +41,9 @@ Mark features as DONE only when code is fully functional end-to-end, not when pl
 - [~] Continu únic encaixat pel KHP (PLAN_CONTINUO_UNICO.md) — FASE 1 (15/12/2026): camí nou
   EN PARAL·LEL (`hpsec_continuum.py`), no connectat a la Suite ni a la GUI; taula
   `_verificacio/continuo_unico_fase1.csv`; test `test_continu_unic_fase1`. NO substitueix
-  res: la decisió és de la usuària (fase 2).
+  res: la decisió és de la usuària (fase 2). FASE 1b (15/12): línia base = regla d'avui,
+  àrea del KHP al pic identificat al 254, finestra BP fixa; taula `continuo_unico_fase1b.csv`,
+  test `test_continu_unic_fase1b`.
 - [x] Calibration: flux renovació calibració global (UI panel + regression) — DONE (GlobalCalibrationPanel → consulta-only)
 - [x] Calibration: auto-fit rf_mass_cal + intercept from KHP history (regression) — DONE (fit_calibration_from_history)
 - [x] Calibration: separació SEQ_CAL vs producció KHP al panell global — DONE

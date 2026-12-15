@@ -1187,3 +1187,32 @@ fallades, 1 coneguda (KHP2 309, 11,48 ppm); Dades3 intacte.
 **Pendent.** Decisió de la usuària sobre la línia base del pla i les finestres BP (fase 2);
 «minut 60» de la 306 no reproduït; rangs d'àrea/ppm en BP a concentracions baixes i el
 quocient DOC/254; fila `Net delay (Suite)` de la 288 al MasterFile.
+
+## 2026-12-15 (2) — Continu únic, fase 1b: línia base d'avui, àrea del KHP al pic identificat, finestra BP
+
+**Fitxers:** `hpsec_continuum.py`, `hpsec_core.py` (`detect_main_peak`: paràmetres opcionals
+`target_t`, `target_tol_min`), `hpsec_analyze.py` (claus `khp_peak_target_min`,
+`khp_peak_tol_min`, `khp_no_peak`, només del camí del continu), `hpsec_config.json`
+(`continuum.baseline_rule`, `khp_doc_peak_tol_min`, `bp_window_min`),
+`_verificacio/continuo_unico_fase1b.py` (nou) i `.csv`, `test_robustesa_audit.py`
+(`test_continu_unic_fase1b`), `PLAN_CONTINUO_UNICO.md`, `_revisora/RESPOSTA.md`.
+
+**Què i per què** (encàrrec de la revisora, 15/12 12:00):
+- Línia base del camí nou = la regla d'avui (`get_baseline_value` sobre el tall); la mediana
+  de [−2, 0) passa a columna alternativa. La línia base surt de l'abast del pla.
+- L'àrea del KHP s'integra al pic DOC que cau sobre el 254 identificat (±1 min); sense pic de
+  KHP no hi ha àrea (marcat, decideix la usuària).
+- BP: finestra fixa [−1, 9] min respecte a la injecció, igual per a totes (també l'última).
+
+**Resultat.** Camí actual: 0 diferències en 3.732 valors (àrees, pics, ppm, anomalies) contra
+`f92d495`, a les 7 SEQ. 303 KHP2 R2: 5.422 (límits 19,76–23,22) en lloc d'11.969; 303 KHP2 R1 i
+306 KHP025 R2 sense àrea. La identitat no canvia cap altre KHP (0,000 %). Les 14 files sense
+causa de la fase 1: desalineació residual de 0,5–2,5 s entre camins en vores de fracció amb
+pendent + punts dins la fracció (desplaçant el tall nou, ≤ 0,24 %); el remostreig del shift
+queda descartat. Queden sense explicar 2 ppm de la 306 (només desglossada a nivell de pic).
+
+**Tests.** `test_continu_unic_fase1b`. Bateria: 48 tests, 338 comprovacions, 337 OK, 0
+fallades, 1 coneguda (KHP2 309, 11,48 ppm); Dades3 intacte.
+
+**Pendent.** Decisió de la usuària sobre la finestra BP; trams de Sievers inestable a
+l'inici o al final de la 300 i la 308 (descrits, no corregits); `baseline.bp_end_pct` no es llegeix.

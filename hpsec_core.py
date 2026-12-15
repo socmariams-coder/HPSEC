@@ -2501,7 +2501,7 @@ def _find_peak_boundaries_threshold(t, y, peak_idx, baseline_level, threshold_pc
     return int(left_idx), int(right_idx)
 
 
-def detect_main_peak(t, y, min_prominence_pct=5.0, is_bp=None):
+def detect_main_peak(t, y, min_prominence_pct=5.0, is_bp=None, target_t=None, target_tol_min=None):
     """
     Detecta el pic principal d'un cromatograma amb límits d'integració correctes.
 
@@ -2515,6 +2515,10 @@ def detect_main_peak(t, y, min_prominence_pct=5.0, is_bp=None):
         y: Array de senyal (mAU)
         min_prominence_pct: Prominència mínima com a % del màxim (defecte: 5%)
         is_bp: Si és mode BP (auto-detectat si None basant-se en durada)
+        target_t, target_tol_min: si es donen (pic d'un KHP identificat al 254), només
+            es consideren els pics amb |t − target_t| ≤ target_tol_min; si no n'hi ha cap,
+            torna valid=False amb no_target_peak=True (mai el pic d'una altra posició).
+            Per defecte (None) el comportament és l'habitual: el pic més prominent.
 
     Returns:
         Dict amb:
@@ -2552,6 +2556,14 @@ def detect_main_peak(t, y, min_prominence_pct=5.0, is_bp=None):
 
     # Trobar pics
     peaks, props = find_peaks(y, prominence=min_prominence, width=3)
+
+    if target_t is not None and target_tol_min is not None:
+        keep = np.abs(t[peaks] - float(target_t)) <= float(target_tol_min)
+        if not keep.any():
+            return {"valid": False, "no_target_peak": True, "target_t": float(target_t),
+                    "target_tol_min": float(target_tol_min)}
+        peaks = peaks[keep]
+        props = {k: v[keep] for k, v in props.items()}
 
     if len(peaks) == 0:
         # Fallback: usar màxim global
