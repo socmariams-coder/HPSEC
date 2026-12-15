@@ -38,6 +38,10 @@ Mark features as DONE only when code is fully functional end-to-end, not when pl
 - [x] Analyze panel: mostrar timeouts amb icones/tooltip — DONE (rellotge ⏱ al nom de la fila quan n_timeouts>0 + tooltip amb nombre/severitat/zones i avís si cau dins el pic; _fill_sample_row)
 - [x] Analyze backend: UIB timeout estimation from DOC Direct pattern — DONE (estimate_timeout_for_uib + _estimate_uib_timeouts_from_sequence)
 - [ ] Analyze backend: detecció deriva baseline DAD per replica selection — PENDING (TODO a hpsec_analyze.py L1210)
+- [~] Continu únic encaixat pel KHP (PLAN_CONTINUO_UNICO.md) — FASE 1 (15/12/2026): camí nou
+  EN PARAL·LEL (`hpsec_continuum.py`), no connectat a la Suite ni a la GUI; taula
+  `_verificacio/continuo_unico_fase1.csv`; test `test_continu_unic_fase1`. NO substitueix
+  res: la decisió és de la usuària (fase 2).
 - [x] Calibration: flux renovació calibració global (UI panel + regression) — DONE (GlobalCalibrationPanel → consulta-only)
 - [x] Calibration: auto-fit rf_mass_cal + intercept from KHP history (regression) — DONE (fit_calibration_from_history)
 - [x] Calibration: separació SEQ_CAL vs producció KHP al panell global — DONE

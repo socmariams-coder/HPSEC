@@ -4,8 +4,21 @@ Historial detallat de decisions i troballes per sessió. Separat de
 CLAUDE.md perquè el context de sessió no carregui ~700 línies de diari;
 consultar quan es necessiti el context històric d'un tema concret.
 
-> Last updated: 2026-12-10
+> Last updated: 2026-12-15
 
+
+
+### Continu únic, fase 1 (camí en paral·lel) — 15/12/2026
+
+`hpsec_continuum.py` + `_verificacio/continuo_unico_fase1.py` (taula a disc, .csv ignorat).
+Troballes: el retard KHP mesurat = l'actual a ≤ 0,0001 a 7 SEQ; un sol retard per SEQ basta.
+`analyze_sequence` NO usa el shift de la calibració que se li passa: carrega les calibracions
+actives del disc (`get_all_active_calibrations`) i n'agafa `shift_direct`; per comparar sense
+shift cal pegar aquesta funció. El 2-TOC s'allibera en acabar la importació (s'ha de rellegir).
+303: la calibració activa té shift +15,22 (alinea un pic DOC a 3,5 min, no el KHP) → tot
+desalineat 17,5 min. 288: el Sievers s'acaba a 2.669,8 min (LQ0204 R2… sense DOC directe).
+UIB 306 saturada sencera (≈999,6). La línia base del pla (mediana [−2,0)) baixa els blancs
+de la 288 un 26–32 %: decisió pendent de la usuària.
 
 
 ### Regla 3 (res escriu sense botó) — 11/12/2026

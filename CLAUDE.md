@@ -35,7 +35,7 @@ per sessió amb repro concret (plantilla al final de `FLUX_DADES.md`).
 
 ```bash
 python hpsec_suite_qt.py           # Main GUI (wizard 5 passos + panells globals)
-python test_robustesa_audit.py     # Tests de robustesa (46 tests, 286 comprovacions; sense dades = FALLA)
+python test_robustesa_audit.py     # Tests de robustesa (47 tests, 309 comprovacions; sense dades = FALLA)
 pip install -r requirements.txt
 ```
 

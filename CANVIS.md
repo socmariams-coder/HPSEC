@@ -1151,3 +1151,39 @@ delay visible a la 309; 0 fitxers escrits. Taula abans (d376d9f) / després a
 
 **Pendent.** «Cromatogrames KHP» i el continu no s'unifiquen (continu únic, encàrrec següent);
 l'escriptura del B5 de la sensibilitat UIB (regla 3).
+
+## 2026-12-15 — Continu únic, fase 1: camí nou en paral·lel i taula (encàrrec de la revisora)
+
+**Fitxers:** `hpsec_continuum.py` (nou), `hpsec_config.json` (secció nova `continuum`),
+`_verificacio/continuo_unico_fase1.py` (nou) i `.csv`, `test_robustesa_audit.py`
+(`test_continu_unic_fase1`, `_fp_imported`), `PLAN_CONTINUO_UNICO.md`, `ESTAT_FUNCIONALITATS.md`,
+`_revisora/RESPOSTA.md`.
+
+**Què i per què.** Primera fase de `PLAN_CONTINUO_UNICO.md`: el camí nou al costat de l'actual,
+sense substituir res ni tocar la GUI, i la taula perquè la usuària decideixi.
+- Identitat del KHP: el pic de 254 es busca dins una finestra de retenció i amb FWHM màxima
+  (mai el màxim de la traça). 303 KHP2 R1 no mesura; R2 tria 21,02; 306 KHP025 R2 (avui 254 a
+  0,56 min) no mesura. Àrea 254 comprovada contra la taula de pics de l'HPLC (309: 850 vs 858).
+- Retard DOC i UIB: un per seqüència, mediana dels KHP amb pic de 254; el pic DOC es busca a
+  ±2 min de (pic 254 + retard de referència). Coincideix amb el retard actual a ≤ 0,0001 min a
+  les 7 seqüències; diferència retard KHP − hores entre −0,49 i +0,99 min.
+- Tall: t_rel = t_rellotge − retard − t_injecció, de −2 fins a la injecció següent; lectures
+  del Sievers sense remostrejar; línia base = mediana de [−2, 0) (`baseline_checks`). El 2-TOC
+  es rellegeix del MasterFile (només lectura): la importació l'allibera.
+- Res escriu a disc. Llindars a `hpsec_config.json` → `continuum` (regla 1).
+
+**Resultat (taula `_verificacio/continuo_unico_fase1.csv`, 1.832 files).** Pic DOC dels KHP
+vàlids a ≤ 0,053 min del 254. Àrea de KHP sense canvis > 0,5 % amb la línia base actual; amb la
+del pla, 292 KHP01 R2 −3,8 % i KHP025 R1 −7,9 %. Canvis > 1 % a les mostres, amb la causa
+mesurada a cada fila: línia base (288, 309), 303 desalineada 17,5 min al camí actual (shift
++15,22 de la calibració activa), finestres BP amb origen fora de la injecció, timeouts i
+zeros d'`apply_shift` a la 309, mostres de la 288 sense Sievers (DOC estimat des de la UIB).
+14 files petites queden sense explicar (RESPOSTA §5.5).
+
+**Tests.** `test_continu_unic_fase1`: 23 comprovacions (KHP a < 0,2 min, 303/306, importació i
+camí actual intactes). Bateria completa (15/12): 47 tests, 309 comprovacions, 308 OK, 0
+fallades, 1 coneguda (KHP2 309, 11,48 ppm); Dades3 intacte.
+
+**Pendent.** Decisió de la usuària sobre la línia base del pla i les finestres BP (fase 2);
+«minut 60» de la 306 no reproduït; rangs d'àrea/ppm en BP a concentracions baixes i el
+quocient DOC/254; fila `Net delay (Suite)` de la 288 al MasterFile.

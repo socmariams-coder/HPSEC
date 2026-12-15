@@ -2271,6 +2271,105 @@ def test_verificar_carrega_des_de_disc():
             check("309: diagnòstic de delay visible", r["diag_visible"])
 
 
+def _fp_imported(imp):
+    """Empremta de les traces DOC/UIB de la importació (per veure que no es toquen)."""
+    import hashlib
+    import numpy as np
+    h = hashlib.sha256()
+    for sn in sorted(imp.get("samples") or {}):
+        for rk, rd in sorted((imp["samples"][sn].get("replicas") or {}).items()):
+            for sig in ("direct", "uib"):
+                d = rd.get(sig) or {}
+                for k in ("t", "y", "y_net"):
+                    if d.get(k) is not None:
+                        h.update(np.asarray(d[k], float).tobytes())
+                h.update(repr(d.get("baseline")).encode())
+    return h.hexdigest()
+
+
+def test_continu_unic_fase1():
+    """Continu únic, fase 1 (camí nou en paral·lel, hpsec_continuum). Còpies de la 292,
+    300, 308, 309, 303 i 288: el pic DOC de cada KHP vàlid queda a < 0,2 min del seu 254
+    al tall nou (llevat de les rèpliques que la mesura marca en desacord, > 0,3 min de
+    la mediana); la importació no canvia (empremta de les traces) ni el camí actual
+    (mateixes àrees abans i després de construir el continu). Identitat del KHP: 303
+    KHP2 R1 sense pic → no mesura; 303 KHP2 R2 tria 21,02 (no 3,80); 306 KHP 0,25 i 0,5
+    dins la finestra de retenció."""
+    import numpy as np
+    TOL_PIC = 0.2
+    seqs = ["292_SEQ_CAL_BP", "300_SEQ_BP", "308_SEQ_BP", "309_SEQ", "303_SEQ", "288_SEQ"]
+    if not all(os.path.isdir(os.path.join(DADES3, s)) for s in seqs + ["306_SEQ_CAL"]):
+        _sense_dades("continu únic fase 1")
+        return
+    print("\n[continu únic fase 1] KHP alineats al tall nou; camí actual intacte")
+    import hpsec_import as hi
+    import hpsec_analyze as ha
+    import hpsec_continuum as hc
+    from hpsec_calibrate import calibrate_from_import
+
+    def areas(res):
+        out = {}
+        for sn, sg in (res.get("samples_grouped") or {}).items():
+            for rk, r in (sg.get("replicas") or {}).items():
+                for f, v in ((r.get("areas") or {}).get("DOC") or {}).items():
+                    if isinstance(v, (int, float)):
+                        out[(sn, rk, f)] = float(v)
+                out[(sn, rk, "peak")] = (r.get("peak_info") or {}).get("area")
+        return out
+
+    for s in seqs:
+        with _SandboxSeq(s) as seq:
+            imp = hi.import_sequence(seq)
+            fp0 = _fp_imported(imp)
+            res0 = None
+            if s == "309_SEQ":
+                cal = calibrate_from_import(imp)
+                res0 = areas(ha.analyze_sequence(imp, cal, do_quantify=False))
+            cont = hc.build_injections_from_continuum(imp)
+            d = cont["delays"]
+            dis = {(n, str(r)) for n, r, _ in d["doc"]["disagree"]}
+            seps = {}
+            for r in d["replicas"]:
+                if not r["valid_doc"] or (r["sample"], r["replica"]) in dis:
+                    continue
+                c = cont["replicas"][(r["sample"], r["replica"])]["direct"]
+                t, y = np.asarray(c["t"]), np.asarray(c["y_net"])
+                t254 = r["k254"]["t_peak"]
+                m = (t >= t254 - 3) & (t <= t254 + 3)
+                seps["%s R%s" % (r["sample"], r["replica"])] = float(t[m][np.argmax(y[m])] - t254)
+            print("    %s: retard DOC %.3f (%s), UIB %s; DOC−254: %s; desacord: %s"
+                  % (s, d["doc"]["delay_min"], d["doc"]["source"], d["uib"]["delay_min"],
+                     {k: round(v, 3) for k, v in seps.items()}, sorted(dis)))
+            check(f"{s}: retard DOC mesurat amb KHP", d["doc"]["measured"] and bool(seps))
+            check(f"{s}: pic DOC de cada KHP vàlid a < {TOL_PIC} min del 254 al tall nou",
+                  bool(seps) and all(abs(v) < TOL_PIC for v in seps.values()))
+            check(f"{s}: la importació no canvia en construir el continu",
+                  _fp_imported(imp) == fp0 and hc.PARALLEL_KEY not in imp)
+            if res0 is not None:
+                res1 = areas(ha.analyze_sequence(imp, cal, do_quantify=False))
+                check("309: camí actual, mateixes àrees abans i després del continu",
+                      res0 == res1 and len(res0) > 0)
+            if s == "303_SEQ":
+                rr = {r["replica"]: r for r in d["replicas"] if r["sample"] == "KHP2"}
+                check("303 KHP2 R1: sense pic de 254 a la finestra → no mesura",
+                      not rr["1"]["valid_doc"] and not (rr["1"].get("k254") or {}).get("found"))
+                check("303 KHP2 R2: tria el pic de 21,02 min (no el de 3,80) i mesura",
+                      rr["2"]["valid_doc"] and abs(rr["2"]["k254"]["t_peak"] - 21.02) < 0.05
+                      and abs(d["doc"]["delay_min"] - rr["2"]["delay_doc"]) < 1e-9)
+    with _SandboxSeq("306_SEQ_CAL") as seq:
+        imp = hi.import_sequence(seq)
+        d = hc.measure_sequence_delays(imp)
+        lo, hi_ = hc._cfg()["khp_254"]["column"]["rt_window_min"]
+        low = [r for r in d["replicas"] if r["sample"] in ("KHP025", "KHP05")]
+        print("    306:", [(r["sample"], r["replica"], (r.get("k254") or {}).get("t_peak"),
+                             r["valid_doc"], r["reason_doc"]) for r in low])
+        check("306 KHP 0,25 i 0,5: pic de 254 dins %.1f–%.1f min o cap (mai fora)" % (lo, hi_),
+              len(low) == 4 and all((not (r.get("k254") or {}).get("found"))
+                                    or lo <= r["k254"]["t_peak"] <= hi_ for r in low))
+        check("306 KHP025 R2 (sense pic de patró al 254) no mesura",
+              any(r["sample"] == "KHP025" and r["replica"] == "2" and not r["valid_doc"] for r in low))
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2319,7 +2418,8 @@ if __name__ == "__main__":
               test_regla3_processar_tot_igual_que_etapes,
               test_regla3_export_carpeta_del_worker,
               test_regla3_quantificar_es_buida,
-              test_verificar_carrega_des_de_disc):
+              test_verificar_carrega_des_de_disc,
+              test_continu_unic_fase1):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

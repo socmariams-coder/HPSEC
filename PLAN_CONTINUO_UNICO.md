@@ -1,7 +1,27 @@
 # Plan: continuo único encajado por KHP (10/12/2026)
 
-**Estado: PROPUESTA. No hay código escrito.** Sustituye el recorte por ventanas
-con delay supuesto + correcciones posteriores.
+**Estado (15/12/2026): FASE 1 HECHA — camino nuevo en paralelo + tabla. No sustituye nada.**
+Pendiente: que Maria decida, con la tabla delante, si se sustituye (fase 2).
+
+- Código: `hpsec_continuum.py` (identidad del KHP al 254, retardo DOC/UIB por secuencia,
+  corte desde el continuo, copia de `imported` con las trazas nuevas). Umbrales en
+  `hpsec_config.json`, sección `continuum`; tramo previo y su mediana = `baseline_checks`.
+- Comparación: `_verificacio/continuo_unico_fase1.py` → `_verificacio/continuo_unico_fase1.csv`
+  (292, 300, 308, 309, 303, 288; la 306 solo en la localización de los KHP).
+- Test: `test_continu_unic_fase1`.
+- Resultado y casos > 1 %: `_revisora/RESPOSTA.md` (15/12).
+
+Decisiones tomadas en la fase 1 (para revisar):
+- Pico de 254 del KHP: máximo local más alto dentro de la ventana de retención con FWHM
+  máxima; nunca el máximo de la traza.
+- Pico DOC: ventana de ±2 min alrededor de (pico 254 + retardo de referencia del
+  0-INFO/horas). Medido: el retardo KHP queda a −0,49…+0,99 min del de horas en las 7
+  secuencias. Pico UIB: ±1 min alrededor del esperado por el origen del CSV.
+  Si el máximo toca el borde de la ventana, no mide.
+- Línea base del corte nuevo: mediana del tramo previo [−2, 0) (como dice el diseño).
+  Es la causa principal de los cambios de área en COLUMN (288, 309).
+
+Sustituye el recorte por ventanas con delay supuesto + correcciones posteriores.
 
 ## Diseño
 

@@ -406,5 +406,31 @@
                 "description": "Informatiu, no bloqueja"
             }
         }
+    },
+    "continuum": {
+        "_comment": "Continu unic, fase 1 (PLAN_CONTINUO_UNICO.md). Identitat del KHP al 254, finestra de cerca del pic DOC/UIB, acord entre rèpliques i tall.",
+        "khp_254": {
+            "column": {
+                "rt_window_min": [20.5, 22.5],
+                "max_fwhm_min": 0.6,
+                "min_height": 1.0,
+                "area_half_width_fwhm": 3.0,
+                "area_per_ppm_range": [415, 545]
+            },
+            "bp": {
+                "rt_window_min": [0.6, 1.8],
+                "max_fwhm_min": 0.6,
+                "min_height": 1.0,
+                "area_half_width_fwhm": 3.0,
+                "area_per_ppm_range": [105, 150]
+            }
+        },
+        "doc_search_half_width_min": 2.0,
+        "doc_min_height": 5.0,
+        "uib_search_half_width_min": 1.0,
+        "uib_min_height": 1.0,
+        "replica_agreement_min": 0.3,
+        "hours_tolerance_min": 2.0,
+        "doc_254_ratio_tol_frac": 0.25
     }
 }
