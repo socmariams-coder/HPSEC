@@ -5615,7 +5615,9 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                     "Reassignació BP per DAD254 fallida: les finestres BP usen valors "
                     "per defecte i poden ser imprecises. Revisar el DAD / l'alineació.")
                 try:
-                    from hpsec_warnings import create_anomaly
+                    # create_anomaly ja s'importa a nivell de mòdul. Un `import` local aquí
+                    # la feia variable local de tota import_sequence i petava (UnboundLocalError)
+                    # a l'avís de fitxer ambigu (IMP_AMBIGUOUS_FILE), més amunt.
                     result.setdefault("warnings_structured", []).append(
                         create_anomaly(
                             "IMP_INCOMPLETE",
