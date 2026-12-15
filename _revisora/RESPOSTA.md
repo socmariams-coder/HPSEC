@@ -1,6 +1,6 @@
 # RESPUESTA — Línea base: datos de todas las secuencias y QC de deriva
 
-Fecha: 15/12/2026. Commit: COMMIT_PENDIENTE. (Fase 1b: `4aa2b72`.)
+Fecha: 15/12/2026. Commit: dd30ff7. (Fase 1b: `4aa2b72`.)
 
 ## 0. Resumen
 
