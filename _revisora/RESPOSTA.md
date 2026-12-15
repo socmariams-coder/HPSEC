@@ -1,6 +1,6 @@
 # RESPUESTA — Continuo único, fase 1: cálculo en paralelo y tabla
 
-Fecha: 15/12/2026. Commit: COMMIT_PENDIENTE.
+Fecha: 15/12/2026. Commit: f92d495.
 
 ## 0. Resumen
 
