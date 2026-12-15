@@ -2490,6 +2490,65 @@ def test_continu_unic_fase1b():
                       any(n == "KHP025" and r == "2" and flag and not valid for n, r, flag, valid in no_area))
 
 
+def test_qc_linia_base_dades():
+    """QC de línia base, dades (15/12, encàrrec 14:00). Còpia de la 292 (BP, règim inicial)
+    per l'script _verificacio/qc_linia_base_totes.py:
+    - les columnes de hpsec_baseline_checks que l'script recull (bc_*) són les del mòdul
+      cridat directament sobre la mateixa importació (el mòdul no canvia);
+    - ppm amb la regla d'avui dels KHP (posició ja comprovada a test_continu_unic_fase1b):
+      KHP1 R1/R2 entre 0,9 i 1,2; KHP2 R1/R2 entre 1,8 i 2,6;
+    - el cas de la revisora: MQ2 R2 final − base = −2,7 sense avís d'avui; 0,38 ppm amb la
+      regla d'avui i < 0,15 amb la mediana del tram previ;
+    - |canvi d'àrea total entre regles| ≤ |diferència de bases| × D (cota exacta: la
+      integral de max(y − b, 0) és 1-Lipschitz en b), a totes les injeccions."""
+    import importlib.util
+    if not os.path.isdir(os.path.join(DADES3, "292_SEQ_CAL_BP")):
+        _sense_dades("QC línia base dades")
+        return
+    print("\n[QC línia base dades] 292 (còpia temporal)")
+    spec = importlib.util.spec_from_file_location(
+        "qc_lb", os.path.join(os.path.dirname(os.path.abspath(__file__)), "_verificacio", "qc_linia_base_totes.py"))
+    Q = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(Q)
+    out = Q.run_seq("292_SEQ_CAL_BP")
+    rows = [r for r in out["rows"] if r["tipus"] != "PARADA"]
+    import hpsec_import as hi
+    from hpsec_baseline_checks import baseline_checks
+    with _SandboxSeq("292_SEQ_CAL_BP") as seq:
+        imp = hi.import_sequence(seq)
+        ref = baseline_checks(imp["bp_alignment"], imp["method"], "292_SEQ_CAL_BP")["rows"]
+    refx = {(str(r["name"]), str(r["replica"]), r["t_inj_min"]): r for r in ref}
+    cols = ("base", "noise", "ripple_p95_p5", "pre_slope_per_min", "tail_minus_base",
+            "end_minus_base", "tol", "frac_near_base", "area_total", "area_far", "warn_end")
+    n_eq = n_tot = 0
+    for r in out["rows"]:
+        rr = refx.get((str(r.get("mostra")), str(r.get("replica")), r.get("t_inj_min")))
+        if rr is None:
+            continue
+        n_tot += 1
+        n_eq += all(r.get("bc_" + c) == rr.get(c) for c in cols)
+    check("292: columnes bc_* = baseline_checks directe (%d/%d injeccions)" % (n_eq, n_tot),
+          n_tot >= 16 and n_eq == n_tot)
+    by = {(r["mostra"], str(r["replica"])): r for r in rows}
+    for nm, lo, hi_ in (("KHP1", 0.9, 1.2), ("KHP2", 1.8, 2.6)):
+        for rk in ("1", "2"):
+            v = (by.get((nm, rk)) or {}).get("ppm_regla_avui")
+            check("292 %s R%s: ppm regla d'avui %s dins %.1f–%.1f" % (nm, rk, v, lo, hi_),
+                  v is not None and lo <= v <= hi_)
+    m = by.get(("MQ2", "2")) or {}
+    check("292 MQ2 R2: final-base %s sense avís; ppm %s (avui) i %s (mediana)"
+          % (m.get("bc_end_minus_base"), m.get("ppm_regla_avui"), m.get("ppm_mediana_previ")),
+          m.get("bc_end_minus_base") is not None and abs(m["bc_end_minus_base"] + 2.7) < 0.05
+          and m.get("bc_warn_end") is False and abs((m.get("ppm_regla_avui") or 0) - 0.38) < 0.01
+          and (m.get("ppm_mediana_previ") or 1) < 0.15)
+    bad = [(r["mostra"], r["replica"]) for r in rows
+           if r.get("area_total_regla_avui") is not None and r.get("area_total_mediana_previ") is not None
+           and r.get("dif_bases") is not None
+           and abs(r["area_total_mediana_previ"] - r["area_total_regla_avui"])
+           > abs(r["dif_bases"]) * r["D_min"] * 1.001 + 0.05]
+    check("292: |dif. area total| <= |dif. bases| x D a totes (%d fora: %s)" % (len(bad), bad), not bad)
+
+
 if __name__ == "__main__":
     _TESTS_RUN, _TESTS_NO_DATA, _TESTS_EMPTY = [], [], []
     _mt0 = _mtimes_dades3() if os.path.isdir(DADES3) else {}
@@ -2540,7 +2599,8 @@ if __name__ == "__main__":
               test_regla3_quantificar_es_buida,
               test_verificar_carrega_des_de_disc,
               test_continu_unic_fase1,
-              test_continu_unic_fase1b):
+              test_continu_unic_fase1b,
+              test_qc_linia_base_dades):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

@@ -8,6 +8,17 @@ consultar quan es necessiti el context històric d'un tema concret.
 
 
 
+### QC de línia base: dades de totes les SEQ — 15/12/2026
+
+`_verificacio/qc_linia_base_totes.py` (memòria cau per SEQ a `_verificacio/_cache_qc_lb/`,
+~55 min la passada sencera; `--nomes-taules` refà taules). k = àrea del PIC del KHP per ppm
+(l'àrea total amb una sola conc. arrossega el fons: total/pic 1,4–2,4 COLUMN, 5,4 a la 303).
+Troballes: BP regla tria final (61 %) → diferència = deriva dins la finestra; COLUMN diferència =
+nivell 0–10 min vs [−2,0), no deriva. Proposta QC = incertesa |b_regla − b_mediana|·D/k.
+Bug real: `hpsec_import.py:5170` UnboundLocalError create_anomaly (import local a 5618) →
+262, 262B, 282B, 283, 284_BP no s'importen. Avisos de línia base: cap pantalla pròpia (només
+tooltip genèric del dashboard). Llindars a hpsec_config.py + duplicats al mòdul, no al json.
+
 ### Continu únic, fase 1b — 15/12/2026
 
 Línia base FORA d'abast (decisió de la usuària): el camí nou fa servir la regla d'avui. La

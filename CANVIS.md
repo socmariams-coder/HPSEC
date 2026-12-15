@@ -1216,3 +1216,28 @@ fallades, 1 coneguda (KHP2 309, 11,48 ppm); Dades3 intacte.
 
 **Pendent.** Decisió de la usuària sobre la finestra BP; trams de Sievers inestable a
 l'inici o al final de la 300 i la 308 (descrits, no corregits); `baseline.bp_end_pct` no es llegeix.
+
+## 2026-12-15 (3) — QC de línia base: dades de totes les seqüències (només dades)
+
+**Fitxers:** `_verificacio/qc_linia_base_totes.py` (nou), `_verificacio/qc_linia_base_analisi.md`
+(nou), CSV `qc_linia_base_totes.csv`, `qc_linia_base_resum.csv`, `qc_linia_base_no_importades.csv`
+(gitignored, al disc), `test_robustesa_audit.py` (`test_qc_linia_base_dades`), `_revisora/RESPOSTA.md`.
+
+**Què i per què** (encàrrec de la revisora, 15/12 14:00; la usuària: «la deriva de la línia base
+hauria de ser un QC»): per injecció, a les 48 SEQ importables de Dades3 (1.103 injeccions), línia
+base amb la regla d'avui i amb la mediana de [−2, 0), ppm amb cada una (mateixa recta), incertesa
+de línia base i deriva en ppm equivalents (k = àrea del pic dels KHP de la SEQ), primera/última,
+salts de nivell del Sievers. Cap càlcul de la Suite canvia; `hpsec_baseline_checks.py` no es toca.
+
+**Resultat.** BP: quan la regla d'avui tria la zona final (61 %), la diferència entre regles és la
+deriva dins la finestra (r = 1,00). COLUMN: no és deriva (r = 0,36): és el nivell dels primers ~10
+min respecte a [−2, 0); 1 ppb = 0,23–0,29 ppm. Proposta (no activada): QC = incertesa de línia base
+en ppm eq.; recomptes per llindar a RESPOSTA §3. 8 SEQ no importables; 5 per un error de codi a
+`hpsec_import.py:5170` (`create_anomaly` local per l'import de la línia 5618), no arreglat.
+
+**Tests.** `test_qc_linia_base_dades` (292: columnes bc_* = mòdul directe 17/17; ppm KHP; MQ2 R2;
+|Δàrea| ≤ |Δb|·D). Dades3 intacte (0 fitxers a la passada de 48 SEQ i a la bateria). Bateria: 49 tests,
+345 comprovacions, 344 OK, 0 fallades, 1 coneguda.
+
+**Pendent.** Decisió de la usuària: indicador i llindars del QC, després finestra BP i regla;
+arreglar l'error d'importació `create_anomaly`; llindars de `baseline_checks` fora del json.

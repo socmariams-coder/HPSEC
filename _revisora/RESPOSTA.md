@@ -1,269 +1,235 @@
-# RESPUESTA — Continuo único, fase 1b: línea base de hoy, área del KHP y ventana de bypass
+# RESPUESTA — Línea base: datos de todas las secuencias y QC de deriva
 
-Fecha: 15/12/2026. Commit: 4aa2b72. (La respuesta de la fase 1 está en el historial: `c190cdb`.)
+Fecha: 15/12/2026. Commit: COMMIT_PENDIENTE. (Fase 1b: `4aa2b72`.)
 
 ## 0. Resumen
 
-**Qué hace ahora el camino nuevo** (sigue en paralelo; el camino actual no cambia):
-- **Línea base:** la regla de hoy, `get_baseline_value` sobre el corte. La mediana de [−2, 0) es la columna alternativa.
-- **KHP:** el área se integra en el pico DOC que cae sobre el 254 identificado. Sin pico de KHP no hay área, y la réplica queda marcada.
-- **BP:** ventana fija de [−1, 9] min respecto a la inyección, para todas.
+- **Alcance.** Solo datos: no he cambiado ningún cálculo, ni del camino actual ni del nuevo, ni `hpsec_baseline_checks.py`. Todo se ha hecho sobre copias, y **Dades3 está intacto: 0 ficheros cambiados**.
+- **Cobertura.** 56 carpetas; se importan **48 secuencias (1.103 inyecciones)** y no se importan 8 (§5).
+- **Q1, BP.** La diferencia entre las dos reglas **sí es deriva cuando la regla de hoy elige la zona final** de la ventana: es el 61 % de las inyecciones de BP. En esos casos, Δbase = nivel final − tramo previo, con r = 1,00, y r = 0,95 con tu `final − base`.
+- **Q1, COLUMN.** La diferencia **no es deriva** (r = 0,36). Viene del nivel de los primeros ~10 min de la inyección frente a [−2, 0): la regla de hoy usa la moda del primer 15 % del corte.
+- **Q1, un ppb no pesa igual en todas partes.** En COLUMN, 1 ppb equivale a 0,23–0,29 ppm (régimen antiguo). Por eso la mediana del cambio entre reglas en COLUMN ya es de 0,05–0,10 ppm eq., con deriva baja o alta.
+- **Propuesta de QC (decide Maria; no está activado).** Usar como indicador la propia **incertidumbre de línea base en ppm eq.** (|b_regla − b_mediana| × D ÷ k), y la deriva como causa descriptiva. La deriva, por definición de modo:
+  - en BP, la del interior de la ventana integrada;
+  - en COLUMN, la tuya.
+- **Tu tabla del §1, comprobada:**
 
-**Resultados:**
-- **Camino actual: 0 diferencias en 3.732 valores.** Comparé el código de este commit con `f92d495` (worktree aparte) en las 7 secuencias: áreas por fracción, área y límites del pico, ppm y códigos de anomalía.
-- **303 KHP2 R2:** integra el pico de 21,0 min entre 19,76 y 23,22 min. Área **5.422** (tú: ~5.300; con base lineal local −3/+4, 5.246).
-- **303 KHP2 R1 y 306 KHP025 R2:** sin pico de KHP, sin área, marcadas.
-- **Resto de KHP:** la identidad no cambia el área en ninguno (0,000 %). Solo cambian los pocos en los que el pico de hoy era otro: los dos de arriba y 306 KHP025 R1 / KHP05 R2, que eran los picos de 57–64 min.
-- **Cambios > 1 %:** todos tienen causa medida salvo 2 filas de ppm de la 306 (§5).
+  | Caso | k (área del pic por ppm) | 1 ppb equivale a |
+  |---|---|---|
+  | 292 | 49,6 (pico de 12 KHP) | 0,20 ppm |
+  | 292, con la recta de la secuencia | 68,4 | 0,15 ppm (lo que tú usaste) |
+  | 288 | 278 (D 64–81 min) | 0,23–0,29 ppm |
+  | 308 | 600 | 0,017 ppm |
 
-**§4 (párate si no encaja):** no hace falta pararse. La regla de hoy se reproduce sobre el corte nuevo: aplicada sobre la ventana actual, da el valor actual en **todas** las muestras. Donde no coincide es solo porque la ventana es otra (§2). La ventana de BP admite una definición única (§4). Lo que no encaja son tramos de señal inestable del Sievers al principio o al final de la 300 y la 308. Son datos y están descritos en §4.3; no los he corregido.
+  292 MQ2 R2: final − base −2,7 ppb, sin aviso (el umbral de hoy es 20 ppb), ppm 0,380 frente a 0,094 con la mediana. Confirmado.
 
-## 1. Revisión de la fase 1, tu corrección
+## 1. ¿Explica la deriva la diferencia de ppm entre reglas?
 
-- **«Minuto 60» de la 306:** tienes razón, era el análisis. En la tabla 1b:
+### 1.1 De dónde sale la diferencia
 
-  | KHP | Hoy integra | Área hoy | Camino nuevo | Área nueva |
-  |---|---|---|---|---|
-  | KHP025 R1 | 56,68–62,92 min | 4.003 | 20,74–23,94 min | 1.156 |
-  | KHP05 R2 | 54,75–64,18 min | 9.560 | 11,47–25,74 min | 1.229 (ya marcada por área/ppm y DOC/254; los límites son anchos) |
-  | KHP025 R2 | 56,40–67,23 min | 11.807 | sin pico de KHP | — |
+Δb = base con la regla de hoy − mediana de [−2, 0), sobre el corte nuevo (BP: [−1, 9]; COLUMN: [−2, inyección siguiente)).
 
-- **303 KHP2 R2:** en la fase 1 dije que el +9,1 % venía de la desalineación. Era el pico equivocado: en la fase 1 el camino nuevo integraba 1,62–6,34 min (13.054), el pico temprano. Corregido en §3.
+| Modo | Zona que usa la regla | n | \|Δb\| mediana (ppb) | \|Δb\| p90 | r(Δb, zona − previo) | r(Δb, final − base) |
+|---|---|---|---|---|---|---|
+| BP | inicio | 196 | 0,015 | 0,66 | 0,02 | −0,08 |
+| BP | **final** | **310** | 0,40 | 2,97 | **1,00** | **0,95** |
+| COLUMN | inicio (siempre) | 578 | 0,40 | 2,22 | 0,45 | 0,36 |
 
-## 2. Línea base: la regla de hoy sobre el corte nuevo (punto 2a)
+**Lectura:**
+- **BP.**
+  - Cuando la regla elige el final (la zona final está más baja que la inicial), la diferencia es exactamente la deriva dentro de la ventana.
+  - Cuando elige el inicio, las dos reglas miden casi el mismo tramo y la diferencia es pequeña (moda frente a mediana).
+- **COLUMN.** La regla toma la moda del primer 15 % del corte (de −2 a ~10 min), no el final. La diferencia es el nivel de esos 10 min frente a los 2 previos (mediana de \|zona − previo\| = 0,40 ppb), y no la deriva hasta la inyección siguiente.
 
-- **Config:** `continuum.baseline_rule = "regla_actual"`.
-- **Cálculo:** `get_baseline_value(t, y, mode)` sobre el corte nuevo, sin ejecutar el camino actual:
-  - COLUMN: moda robusta del primer 15 % de los puntos;
-  - BP: el menor de las medianas del primer y el último 15 %.
-- **Columna alternativa:** `baseline_alt` (mediana de [−2, 0)).
-- **Tabla:** fila «baseline DOC» por muestra y réplica: valor actual, valor nuevo, mediana alternativa y, si no coinciden, las dos zonas usadas.
+### 1.2 Cambio de ppm entre reglas por tramos de deriva
 
-**Reproducibilidad:** la regla aplicada sobre la ventana del camino actual devuelve el valor actual en el 100 % de las réplicas (0 casos con nota «el valor actual es de otra ventana»). Las diferencias vienen solo de qué puntos caen en la zona.
+- **Cambio** = \|Δ área total\| ÷ k, en ppm eq. (k = área del pico de los KHP de la secuencia).
+- **Deriva:**
+  - BP: la del corte (\|zona final − zona inicio\| × D ÷ 2 ÷ k);
+  - COLUMN: la tuya (\|final − base\| × D ÷ 2 ÷ k).
 
-| SEQ | Coinciden (≤ 0,5 %) | No coinciden | Por qué |
+En `_verificacio/qc_linia_base_analisi.md` están las dos definiciones para cada grupo.
+
+Las cifras de cada tramo son el **cambio entre reglas en ppm eq.: mediana / máximo**, con el número de inyecciones (n) delante.
+
+| Grupo | Spearman (tuya / propuesta) | < 0,01 | 0,01–0,03 | 0,03–0,1 | 0,1–0,3 | > 0,3 |
+|---|---|---|---|---|---|---|
+| BP, antes del 1.er régimen (271) | 0,43 / **0,68** | 74: 0,002 / 0,034 | 79: 0,013 / 0,11 | 95: 0,046 / 0,61 | 16: 0,11 / 0,27 | 7: 0,25 / 1,84 |
+| BP, REG_20260129 (102) | 0,44 / **0,51** | 23: 0,002 / 0,029 | 41: 0,001 / 0,040 | 31: 0,040 / 0,12 | 7: 0,25 / 0,39 | — |
+| BP, REG_20260514 (82) | 0,24 / **0,51** | 24: 0,001 / 0,021 | 24: 0,013 / 0,060 | 20: 0,033 / 0,11 | 8: 0,11 / 0,19 | 6: 0,18 / 1,30 |
+| COLUMN, antes del 1.er régimen (339) | 0,13 | 32: 0,097 / 0,56 | 43: 0,074 / 0,49 | 98: 0,088 / 0,74 | 90: 0,081 / 0,81 | 76: 0,14 / 3,00 |
+| COLUMN, REG_20260129 (106) | 0,24 | 8: 0,050 / 0,13 | 25: 0,043 / 0,17 | 40: 0,067 / 0,60 | 18: 0,032 / 0,23 | 15: 0,18 / 0,58 |
+| COLUMN, REG_20260514 (50) | 0,00 | 2: 0,048 / 0,062 | 2: 0,094 / 0,11 | 6: 0,040 / 0,13 | 17: 0,047 / 0,44 | 23: 0,027 / 2,31 |
+
+Por tipo de inyección (deriva propuesta): mediana del cambio en ppm eq. y en % de la ppm, del tramo más bajo (< 0,01) al más alto (> 0,3).
+
+| Tipo | Cambio (ppm eq.) | Cambio (%) |
+|---|---|---|
+| Blancos | 0,008 → 0,16 | 7–18 %, máximo 466 % (ppm casi cero) |
+| KHP | 0,003 → 0,027 | ≤ 1,3 % |
+| Muestras | 0,005 → 0,15 | 0,3 → 3,8 % |
+
+**Respuesta:**
+- **BP:** sí, en buena parte. Con la deriva medida dentro de la ventana, el cambio crece con ella:
+  - < 0,03 ppm eq. de mediana por debajo de 0,03;
+  - 0,11–0,25 a partir de 0,1.
+- **BP, tu definición:** explica peor (ρ 0,24–0,44). Mide el final en los 2 min antes de la inyección siguiente (10,67 o 15,67 min), y la ventana integrada acaba en 9.
+- **COLUMN:** no. El cambio entre reglas es de ~0,05–0,10 ppm eq. en todos los tramos de deriva.
+
+## 2. Inyecciones con más de un 5 % entre reglas y deriva baja (< 0,03 ppm eq.)
+
+Hay **55**. La lista completa está en `qc_linia_base_analisi.md` §2. Se reparten en tres grupos:
+
+| Grupo | n | \|cambio\| en ppm eq. | Qué pasa |
 |---|---|---|---|
-| 309 | 5 | 0 | |
-| 303 | 14 | 1 | LQ1472 R2 582,05 → 584,99: zona 0–11,40 frente a −1,96–9,71 |
-| 288 | 31 | 3 (+8 sin Sievers) | LQ0202 R1 −0,20; MQ3 R1 +0,57; NaOH +0,35. El primer 15 % empieza 2 min antes |
-| 292 BP | 9 | 7 | Detalle abajo |
-| 300 BP | 2 | 7 | Detalle abajo |
-| 308 BP | 18 | 6 | Detalle abajo |
+| BP, blancos y muestras muy bajas, la regla elige el final | 31 | mediana 0,016, máximo 0,034 | El % es grande porque la ppm es casi cero (273 MQ R1: 0,035 → 0,001). En ppm el cambio es despreciable. La deriva baja pero no nula (0,5–2 ppb) es toda la diferencia |
+| COLUMN, muestras, blancos y KHP (la regla usa los primeros ~10 min) | 21 | mediana 0,23, máximo **0,56** | Nivel de los primeros ~10 min distinto de [−2, 0). Son las que la deriva no explica |
+| BP, la regla elige el inicio | 3 | ≤ 0,06 | Moda frente a mediana del mismo tramo |
 
-**Por qué no coinciden en BP.** La ventana nueva es más corta y empieza en −1, así que la regla compara otras dos zonas y a veces elige la otra (inicio en lugar de final o al revés):
+Casos del segundo grupo:
 
-| SEQ | Caso | Actual | Nuevo | Qué pasa |
-|---|---|---|---|---|
-| 292 | MQ2 R2 | 27,48 | 25,10 | |
-| 292 | KHP01 R2 | 26,79 | 25,70 | Final de la ventana nueva en una bajada del Sievers (26,25 entre 6 y 8 min) |
-| 292 | KHP025 R1 | 25,69 | 26,81 | Zona actual = bache del Sievers entre −2,9 y −1,4 min |
-| 300 | MQ3 R1 | 143,07 | 151,01 | Zona actual 17,30–20,03 min, en el tramo inestable del final de secuencia (§4.3) |
-| 308 | MQ2 R2 | 15,65 | 419,99 | Zona actual 13,97–16,10 min, cuando el Sievers ya ha caído a 15,6 (§4.3) |
-
-El resto difiere entre 0,2 y 6,7 unidades (308 LQ4177 R2: 410,24 → 416,98; inicio frente a final).
-
-**Nota.** La config tiene `baseline.bp_end_pct = 20`, pero `get_baseline_value` lee `bp_start_pct`, que no existe, y usa el 15 % por defecto. No lo he tocado.
-
-## 3. Área del KHP en el pico identificado (punto 2b)
-
-**Mecanismo:**
-- `hpsec_core.detect_main_peak` admite dos parámetros opcionales, `target_t` y `target_tol_min`. Si se pasan, solo considera los picos a ±tol del 254; si no hay ninguno, devuelve `valid=False, no_target_peak=True`. Por defecto (`None`) hace lo mismo que antes. La comprobación son las 0 diferencias de §0, más un test sintético.
-- En el análisis, las claves `khp_peak_target_min`, `khp_peak_tol_min` y `khp_no_peak` solo las pone el corte del continuo. Si no están, todo sigue igual.
-- `continuum.khp_doc_peak_tol_min` = 1,0 min:
-  - es mayor que el mayor retardo propio de una réplica (292 KHP5 R2, −0,55);
-  - y está muy lejos del pico temprano de la 303 (17,5 min).
-- **Sin pico de KHP:** `peak_info.valid=False`, `khp_no_peak` con el motivo, y una anomalía `NO_PEAK` con `decision: pendent (sense pic de KHP)` (regla 6).
-
-**Los tres casos:**
-
-| Caso | Hoy | Camino nuevo |
-|---|---|---|
-| 303 KHP2 R2 | 11.968,6 (19,55–23,02 en el eje desplazado = pico temprano) | **5.422,2, límites 19,76–23,22 min**, máximo a 0,00 min del 254 (21,02). Con la mediana de [−2, 0): 5.465,9. Base lineal local −3/+4: 5.245,6 |
-| 303 KHP2 R1 | 2.248,4 (28,0–35,87) | Sin pico de KHP al 254 (el de 21,76 tiene FWHM 9,3). **Sin área**; marcado, pendiente |
-| 306 KHP025 R2 | 11.807,1 (56,4–67,23) | Sin pico de KHP (máximo del 254 en 0,56 min; nada en 20,5–22,5). **Sin área**; marcado, pendiente |
-
-**Resto de KHP frente a la fase 1.** El efecto de la identidad es el mismo corte analizado con y sin `target_t`. Es **0,000 %** en las 27 réplicas en las que el pico era el mismo.
-
-Los cambios respecto al «nuevo» de la fase 1 vienen de la línea base y de la ventana BP, no de la identidad:
-
-| SEQ | Réplicas | Cambio |
-|---|---|---|
-| 288 / 309 / 308 / 300 | KHP2 | +0,05 / −0,00; −0,08 / +0,08; +0,39 / −0,00; +0,00 / −0,48 % |
-| 292 | KHP025 R2 … KHP5 | −0,9 … +0,5 % |
-| 292 | KHP01 R1 | +1,9 % (línea base) |
-| 292 | **KHP01 R2** | **+27,9 %** (9,57 → 12,24). Línea base 26,79 → 25,70: el final de la ventana nueva cae en una bajada del Sievers (§2). Con el valor de hoy cambia +1,7 % |
-
-En la 306 (no estaba en la fase 1), frente a hoy: KHP05 R1 +5,2 %, KHP1 R1 +1,2 %, KHP1 R2 −3,9 %, KHP5 R1 −3,7 %. Son los **límites del pico**: entre los límites actuales, el mismo corte da −0,46 / −0,22 / −0,79 / −0,13 %.
-
-## 4. Ventana de bypass (punto 2c)
-
-### 4.1 Definición
-
-**`continuum.bp_window_min = [−1, 9]` min respecto a la inyección, igual para todas, también la última.** El UIB de BP se corta con la misma ventana.
-
-| Límite | Por qué |
-|---|---|
-| Inicio −1 | Dentro del tramo previo medido (el DOC no sube antes de 0). Deja a la regla de línea base una zona de inicio limpia: el primer 15 % es [−1, 0,5); el pico DOC está a 1,06–1,12 min (FWHM 0,35) |
-| Final 9 | La cola vuelve a la base: a 8–10 min queda a ≤ 0,5 % de la altura del pico más alto (292 KHP5: +0,55 sobre 314; 308 LQ4177: +1,5 sobre ~880) |
-| Ancho 10 min | Cabe en la cadencia más corta (292: 10,67 min; 300 y 308: 15,67). La ventana siguiente empieza a 9,67 o más |
-| Última inyección | No depende de la inyección siguiente ni de `sample_duration_bp`. Antes: 300 MQ3 R1 iba de 0 a 20,03 min y 308 MQ2 R2 de 0 a 16,10. En las dos, la ventana nueva termina antes del tramo inestable (§4.3) |
-
-`window_overlaps_next` avisa si alguna cadencia es más corta que la ventana. En estas secuencias no pasa.
-
-### 4.2 Desglose de los casos de tu tabla
-
-- **inicio** = ventana con el inicio nuevo y el final actual, con el valor de línea base actual;
-- **final** = ventana nueva entera con el valor de línea base actual;
-- **línea base** = regla de hoy sobre la ventana nueva en lugar del valor actual.
-
-Son pasos encadenados, en % del ppm actual. Columnas `aux` y `nou_valor_baseline_actual` y fila «desglossament ppm».
-
-| SEQ | Caso | Fase 1 (tu tabla) | **1b total** | Inicio | Final | Línea base | Qué pasa |
-|---|---|---|---|---|---|---|---|
-| 292 | MQ R1 | −10,1 | **−19,7** | −19,8 | +0,0 | +0,1 | Ventana actual desde −2,89 (eje nuevo). Es la primera inyección: entre −2,9 y −1 el Sievers está 1,5 ppb por encima de la base (29,05 frente a 27,5) |
-| 292 | MQ2 R1 | −8,4 | **−13,3** | −14,5 | +1,3 | −0,1 | Ventana actual desde −3,44 |
-| 292 | MQ R2 | −5,6 | **+5,4** | −10,3 | +0,5 | +15,2 | Línea base 27,10 → 27,00: el final nuevo cae algo más bajo |
-| 292 | KHP025 R1 | +11,2 | **−30,4** | −2,7 | +5,2 | −32,9 | Línea base actual 25,69 sale de un bache en −2,9…−1,4; la nueva (26,81) coincide con la mediana previa (26,8) |
-| 300 | MQ3 R1 | −21,8 | **−73,2** | +4,1 | −40,2 | −37,2 | Última inyección. La ventana actual acaba en 20,03 y su línea base (143,07) sale de 17,3–20,0, el tramo inestable del final (§4.3). La nueva acaba en 9,0 con base 151,0 |
-| 300 | MQ R1 | +8,4 | **−0,7** | −0,5 | −0,6 | +0,4 | |
-| 300 | MQ2 R1 | +7,3 | **+7,7** | 0,0 | −2,5 | +10,2 | Línea base 145,99 → 145,01 (zona 12,4–14,5 frente a 7,8–9,0) |
-| 308 | MQ3 R2 | +23,8 | **−42,3** | 0,0 | −42,0 | −0,3 | Durante esta inyección el Sievers sube de ~127 a ~430 (§4.3). La ventana actual llega a 13,2 min sobre el escalón; la nueva, a 9,0 |
-| 308 | MQ3 R1 | −13,4 | **−41,1** | −37,9 | −0,1 | −3,1 | Primera inyección de la secuencia. La ventana actual empieza en −2,38, en el transitorio de arranque (de 504 a 220 y de vuelta a ~400); la nueva empieza en −0,98 |
-| 308 | MQ2 R2 | −3,3 | **−98,7** (86,64 → 1,14) | −9,6 | −21,2 | −67,9 | Última inyección. La ventana actual (hasta 16,1) incluye la caída del Sievers a 15,6 y la regla toma esa zona como base (15,65); la nueva toma la del inicio (419,99) |
-
-La columna «Fase 1» es tu tabla (ventana [−2, inyección siguiente) y valor de línea base de hoy). En 1b cambian la ventana (−1…9) y la regla. Por eso varios casos cambian de signo.
-
-### 4.3 Qué hace la señal del Sievers en la 308 y la 300 (sin corregir)
-
-**308, inicio** (primera inyección MQ3 R1, minutos respecto a esa inyección):
-
-| Minutos | Sievers |
-|---|---|
-| −12 a −3 | 504 → 452 |
-| −2 a −1 | Cae a 220 |
-| 0 a 1 | Pico a ~400 |
-| +2 a +3 | Baja a ~136 |
-| +3 a +15 | Estable en 127–131 |
-| +16 a +20 | Sube a ~423 (es MQ3 R2, inyectada en +15,67: su tramo [4, 6) ya está en 427) |
-| Desde entonces | 410–420 el resto de la secuencia |
-
-Por eso MQ3 R1/R2 tienen base ~127–131 y el resto ~410–420: **el nivel del Sievers cambia ×3,3 durante la segunda inyección.**
-
-**308, final** (última inyección MQ2 R2):
-
-| Minutos | Sievers |
-|---|---|
-| Base | 420 |
-| +1 | Pico a ~489 |
-| +2,5 | 420 de nuevo, estable hasta +9,5 |
-| +9,71 | Timeout de 1,22 min |
-| +11,5 a +12 | Cae de 423 a 30 |
-| Hasta el fin del 2-TOC (+13,5) | 15,6 |
-
-La ventana actual (hasta 16,1 min en su eje) recoge la caída y la regla toma 15,65 como línea base.
-
-**300, final** (última inyección MQ3 R1):
-
-| Minutos | Sievers |
-|---|---|
-| Hasta +15 | 151 (pico a +1, ~183) |
-| +13,4 | Timeout de 1,23 min |
-| +16 a +19 | Oscila entre 141 y 168 |
-
-La ventana actual (hasta 20,03) toma su línea base de 17,3–20,0 (143,07).
-
-## 5. Cambios > 1 % por secuencia y causa
-
-Cuento áreas por fracción, área del pico de KHP y ppm. Una fila puede tener varias causas; el número es el de filas con esa causa. Criterios en `classify()` de `_verificacio/continuo_unico_fase1b.py`.
-
-| SEQ | > 1 % | Causas (filas) |
-|---|---|---|
-| 292 BP | 38 de 136 | ventana BP 38; camino actual desalineado (origen no en la inyección) 38; línea base 21 |
-| 300 BP | 25 de 67 | ventana BP 25; desalineado 22; línea base 14; timeout 1 |
-| 308 BP | 70 de 172 | ventana BP 70; desalineado 70; línea base 30; timeout 3 |
-| 309 | 16 de 39 | ceros de `apply_shift` 7; timeout mal situado 7; bordes de fracción 5; desalineación residual 4; línea base 1 |
-| 303 | 96 de 103 | desalineado 17,5 min 96; ceros 43; timeout 43; desalineación residual 38; pico KHP 1 |
-| 288 | 82 de 286 | línea base 30; bordes de fracción 30; desalineación residual 21; remuestreo del shift 15; timeout 13; tramo 10; sin Sievers 4 |
-| 306 (solo KHP) | 8 de 20 | límites del pico 4; pico KHP 2; **sin explicar 2** |
-
-En la 288, «línea base» son la regla sobre otra ventana (3 réplicas, §2) y el efecto de [−2, 0) en los totales; con el valor de hoy cae a ≤ 1 %.
-
-### 5.1 Las 14 filas sin causa de la fase 1 (punto 2d)
-
-**Remuestreo de `apply_shift` en la 309: descartado.**
-- El shift (−2,2697 min) es casi un múltiplo exacto del paso del Sievers (4 s): la parte fraccionaria es de ~0,2 s.
-- El corte nuevo remuestreado así no reproduce el actual (columna `aux`).
-
-**Causa real en las 4 de la 309 y las 10 de la 288: dos efectos de muestreo.** Medido fila a fila:
-1. **Desalineación residual** entre los dos caminos, de 0,008 a 0,042 min (0,5–2,5 s). El camino actual alinea cortando en la rejilla de 4 s y desplazando; el nuevo usa el retardo del KHP. En una frontera de fracción con pendiente fuerte (p. ej. SB/LMW, de 1 a 43 ppb), 0,025 min × 20–40 ppb = 0,3–1 unidades: el 1–3 % de una fracción de 25–35.
-2. **Qué puntos caen dentro de la fracción:** el análisis integra los puntos con `t_ini ≤ t < t_fi`, sin el trapecio de la frontera (tu hallazgo de `hpsec_analyze.py:274`). Con una fase de rejilla distinta, se pierde otro trozo.
-
-**Prueba**, con el mismo valor de línea base, bordes interpolados y el corte nuevo situado donde lo tiene el camino actual (desplazado por la desalineación medida): las diferencias bajan a ≤ 0,24 %. Ejemplos:
-
-| Caso | Análisis | Bordes interpolados | Corte nuevo desplazado |
+| SEQ | Inyección | ppm (hoy → mediana) | Cambio |
 |---|---|---|---|
-| 288 LQ0202 R2 SB | −3,50 % | −1,54 % | −0,02 % |
-| 288 LQ0196 R1 SB | −2,64 % | +1,78 % | −0,04 % |
-| 309 MQ R2 SB | −3,70 % | −1,48 % | −0,04 % |
-| 309 KHP2 R1 BB | −2,56 % | −1,50 % | −0,01 % |
+| 250714 | EX2L2505 R2 | 3,43 → 3,99 | +16 % |
+| 258 | CACO310 R2 | 0,74 → 0,93 | +26 % |
+| 285 | LQ0154 R2 | 1,97 → 1,73 | −12 % |
+| 282 | FR2588 R1/R2 | 4,0 → 3,6 | −10/−11 % |
+| 291 | LQ0304 R1/R2 | — | −9/−10 % |
+| 206 | KHP1 R1 | 3,57 → 3,35 | −6 % |
 
-Descarté el recorte a cero del ruido (`max(y, 0)`): en estas fracciones la señal es positiva y sin recorte la diferencia es la misma.
+Son las que la deriva no explica. En COLUMN, la diferencia entre reglas es la incertidumbre propia de elegir la zona de base.
 
-Con el corte de 1b, esas filas llevan ahora la causa «desalineación residual» o «bordes de fracción».
-- **288 MQ R1 y MQ3 R1** (total y ppm, +2,0 / −3,2 %): el corte nuevo integra además [−1,94, 0) y hasta la inyección siguiente. Dentro del tramo actual, con el valor de línea base actual, el cambio es −0,003 / −0,03 %.
+## 3. Propuesta de umbrales del QC (ppm eq.); no está activado
 
-**Sigue sin explicar:**
-- **306 KHP025 R2 y KHP05 R2, ppm** (+3,8 / +3,1 %): ppm del área total de dos réplicas sin pico de KHP o marcadas. La 306 solo se ha desglosado a nivel de área del pico; el total no.
+**Indicador propuesto: la incertidumbre de línea base, `incertesa_ppm_eq` = |b_regla − b_mediana| × D ÷ k.**
+- Es directamente lo que se mueve el ppm entre dos líneas base defendibles: Spearman 0,99 con el cambio real; |Δ área| ≤ |Δb| × D exacto, comprobado en el test.
+- No depende de que la causa sea deriva, nivel previo o estimador.
+- La deriva queda como columna descriptiva («por qué»).
 
-## 6. Tabla
+**Inyecciones marcadas por cada umbral** (columna de hoy = aviso `final − base` con el umbral de 20 ppb):
 
-**Fichero:** `_verificacio/continuo_unico_fase1b.csv` (2.331 filas, separador `;`). Lo genera `_verificacio/continuo_unico_fase1b.py`. `*.csv` está en `.gitignore`: la tabla está en disco.
+| Grupo | n | Aviso de hoy | > 0,05 | > 0,1 | > 0,2 | > 0,3 | > máx(0,1; 5 % ppm) | > máx(0,2; 5 % ppm) |
+|---|---|---|---|---|---|---|---|---|
+| BP, antes del 1.er régimen | 323 | 5 | 87 | 45 | 14 | 8 | 34 | 13 |
+| BP, REG_20260129 | 104 | 0 | 25 | 9 | 6 | 5 | 9 | 6 |
+| BP, REG_20260514 | 83 | 8 | 21 | 15 | 7 | 4 | 9 | 6 |
+| COLUMN, antes del 1.er régimen | 401 | 20 | 242 | 199 | 134 | 82 | 158 | 126 |
+| COLUMN, REG_20260129 | 129 | 6 | 66 | 49 | 21 | 14 | 34 | 21 |
+| COLUMN, REG_20260514 | 58 | 24 | 35 | 25 | 14 | 11 | 11 | 7 |
+| **Total** | 1.098 | 63 | 476 | 342 | 196 | 124 | 255 | 179 |
 
-**Columnas:**
-- Las 12 de la fase 1. La alternativa ahora es la mediana de [−2, 0): `nou_mediana_tram_previ`.
-- Al final, para separar causas:
-  - `nou_valor_baseline_actual`: corte nuevo con el valor de línea base de hoy;
-  - `aux`: BP = inicio nuevo + final actual; COLUMN = remuestreo del shift actual; área del KHP = sin identidad;
-  - `causa`.
+**Mi propuesta:**
+- **BP:** máx(0,1 ppm eq.; 5 % de la ppm). Marca el 9–11 % de las inyecciones e incluye 292 MQ2 R2 (0,50).
+- **COLUMN:** si se quiere un número parecido de marcas, máx(0,2 ppm eq.; 5 %). Aun así marca el 12–31 %. En COLUMN, un ppb pesa 0,23–0,29 ppm (régimen antiguo, 400 µL), así que la incertidumbre de base es grande de por sí.
 
-**Filas nuevas:**
+En el archivo de análisis también están los recuentos con la deriva (sola) como indicador.
 
-| Nivel | Fila |
+## 4. Dónde están hoy los umbrales y dónde se ven los avisos
+
+**Umbrales:**
+- Están en `hpsec_config.py` (valores por defecto, sección `baseline_checks`, líneas 174–200):
+  - `end_abs` 20, `end_rel` 0,05;
+  - `prepost_abs` 20, `prepost_rel` 0,03;
+  - `blank_area_max_pct` 25;
+  - `salt_ppm_eq_max` 0,1.
+- Están **duplicados** en `hpsec_baseline_checks._DEFAULTS` (líneas 47–60).
+- **No están en `hpsec_config.json`** (no hay sección `baseline_checks`), en contra de la regla 1. No lo he tocado.
+
+**Dónde se ven los avisos:**
+
+| Salida | Qué muestra |
 |---|---|
-| KHP | máximo dentro de los límites − 254 |
-| KHP | área entre los límites actuales |
-| KHP | base lineal local (COLUMN) |
-| MOSTRA | áreas por fracción con bordes interpolados, y con el nuevo desplazado por la desalineación |
-| MOSTRA | total dentro del tramo actual |
-| MOSTRA | desglose de ppm en BP |
-| MOSTRA | zonas de la regla de línea base |
-| MOSTRA | cadencia y solape de la ventana BP |
+| Análisis | `analyze_sequence` añade textos «Línia base: …» a `result["warnings"]` (`hpsec_analyze.py:3474–3513`). Se guardan en `analysis_result.json`, con las filas por inyección en `baseline_checks.rows` |
+| Interfaz | **No hay ninguna pantalla específica.** La única vía es genérica: `gui/models/sequence_state.py:446` copia todos los `warnings` del análisis a `analyze_warnings`; el dashboard pone la fase Analitzar en estado «warning» y enseña los 5 primeros avisos (sean de lo que sean) en el tooltip (`gui/widgets/dashboard_panel.py:957–990` y `1817–1838`); el botón de confirmar avisos del asistente los guarda como notas (`gui/widgets/process_wizard_panel.py:1172`) |
+| Interfaz, filas por inyección | No se muestran en ninguna parte |
+| Informes PDF | Solo el salto de línea base de COLUMN (marca † y nota: `hpsec_reports.py:2487`, `2555`, `3303`) |
+| Informe HTML | Nada |
 
-## 7. Tests (regla 9)
+Tenías razón: en `gui/` no hay ninguna referencia a la línea base como tal.
 
-**`test_continu_unic_fase1b`**, sobre copias de las 7 secuencias, analizadas por el camino nuevo:
+## 5. Secuencias no importadas y casos sin indicador
+
+**No importadas (8)** — listadas, no arregladas:
+
+| SEQ | Motivo |
+|---|---|
+| 257_SEQ | «File is not a zip file» (el MasterFile sí es un xlsx válido; no he buscado qué fichero falla) |
+| 261D_SEQ_BP | No hay hoja 1-HPLC-SEQ en el MasterFile |
+| 262_SEQ, 262B_SEQ, 282B_SEQ, 283_SEQ, 284_SEQ_BP | **Error de código en la importación:** `UnboundLocalError: create_anomaly` en `hpsec_import.py:5170`. El `from hpsec_warnings import create_anomaly` local de la línea 5618 convierte el nombre en local en toda `import_sequence`, así que cualquier secuencia con un fichero ambiguo cae ahí. No lo he arreglado (alcance); es una tarea de una línea si Maria lo autoriza |
+| NaOH_291_SEQ | Sin MasterFile |
+
+**Inyecciones sin indicador** (1.098 sin contar PARADA):
+
+| n | Motivo |
+|---|---|
+| 67 | Sin referencia de área por ppm: ni KHP válido ni recta. 256B (30), 261 (9), 261B (14), 261C (14) |
+| 10 | Sin tramo previo: 288 LQ0204 R2 a LQ0208 (8, el Sievers parado, ya conocido) y la última inyección de 267 y 269B |
+| 62 | Sin ppm, pero con indicador: limpiezas NaOH/HCl (61), que la Suite no cuantifica, y 288 LQ0208 |
+
+**Secuencias sin KHP válido** (k = la recta con la que cuantifica la Suite, y se dice en `k_font`): 206, 250714, 265 y 274.
+
+**k de los regímenes nuevos.** En 304–309, la recta activa es la del régimen antiguo (68 en BP, 318 en COLUMN, frente a 390–600 y 1.590–3.530 del KHP de la secuencia). Por eso el ppm con «la misma recta» sale ×5–11 alto en valor absoluto. El cambio en % y el cambio en ppm eq. (con el KHP de la secuencia) no se ven afectados.
+
+## 6. Saltos de nivel del Sievers entre inyecciones consecutivas
+
+Mido la base de cada inyección frente a la anterior y cuento como salto un cambio de más de ×1,5. Columna `salts_nivell` del resumen.
+
+**Ocurren al principio de la secuencia:** 275, 278, 282, 291, 297, 307, 308, todos en las inyecciones 2–3. En la 308, MQ3 R2 ×0,48 y KHP2 R1 ×3,42: es el escalón de ~127 a ~420 descrito en la fase 1b; la mediana de [−2, 0) de MQ3 R2 cae en el bache.
+
+**Otros saltos:**
+- en mitad de la secuencia: 303 MQ2 R1 (×1,66), 288 MQ3 R1 (×1,60), 306 (5 saltos en las KHP 025–1 y en NaOH2);
+- al final: 304 MQ3 (×0,07, línea sin réplica).
+
+**Primera y última inyección** marcadas en la tabla: 48 primeras y 43 últimas.
+
+## 7. Tablas y script
+
+`_verificacio/qc_linia_base_totes.py`:
+- Sin argumentos importa todas las secuencias. Tarda ~55 min; guarda una memoria caché por secuencia en `_verificacio/_cache_qc_lb/`.
+- `--nomes-taules` rehace las tablas desde la caché.
+
+| Fichero | Contenido |
+|---|---|
+| `qc_linia_base_totes.csv` | Una fila por inyección, separador `;` |
+| `qc_linia_base_resum.csv` | Una fila por secuencia: medianas y máximos de los indicadores, avisos de hoy, saltos |
+| `qc_linia_base_no_importades.csv` | Las 8 no importadas y su motivo |
+| `qc_linia_base_analisi.md` | Las tablas de §1–3 completas |
+
+Los CSV están en `.gitignore` y se quedan en disco.
+
+**Columnas por inyección:**
+- `bc_*`: las de `baseline_checks` de hoy, incluidos los avisos;
+- régimen, modo, método HPLC, orden, primera/última, cambio y ratio de base frente a la anterior;
+- `base_regla_avui`, `base_mediana_previ`, `zona_inici_mediana`, `zona_final_mediana` (con sus minutos) y la zona que elige la regla;
+- ppm con cada regla (misma recta), áreas totales, `dif_area_ppm_eq`;
+- `incertesa_ppm_eq`, `deriva_ppm_eq` (la tuya), `deriva_tall_ppm_eq`, `deriva_qc_ppm_eq` (propuesta), `ppm_eq_per_ppb`;
+- k y su fuente, y el motivo si falta el indicador.
+
+**Definición de k:** área del **pico** de los KHP válidos de la secuencia por ppm (camino nuevo, regla de hoy): pendiente si hay ≥ 2 concentraciones, mediana ÷ concentración si hay una.
+- No uso el área total del KHP: con una sola concentración arrastra el fondo de la secuencia. Total/pico = 1,4–2,4 en COLUMN y 5,4 en la 303.
+- Sin KHP, uso la recta con la que cuantifica la Suite, y lo digo.
+
+## 8. Tests (regla 9)
+
+**`test_qc_linia_base_dades`**, sobre una copia de la 292:
 
 | Comprobación | Resultado |
 |---|---|
-| Máximo de la señal **dentro de los límites de integración** de cada KHP válido < 0,2 min de su 254 | ≤ 0,077 min |
-| Réplicas cuyo retardo propio se aparta ≥ 0,2 min del de la secuencia: el máximo queda donde dice ese retardo (el pico integrado es el suyo) | 292 KHP5 R2 −0,55 / −0,55; 306 KHP05 R2 −0,22 / −0,22 |
-| 303 KHP2 R2: los límites contienen 21,0 y el área está en 4.000–7.000 | 5.422 |
-| 303 KHP2 R1 y 306 KHP025 R2 | sin área y marcados |
-| BP: ventana −1…9 en todas las inyecciones | ✓ |
-| `detect_main_peak` sin `target_t` = igual que antes (sintético) | ✓ |
-| 309: el camino actual da las mismas áreas y picos antes y después del camino nuevo | ✓ |
-
-**Camino actual sin cambios:** 0 diferencias en 3.732 valores frente a `f92d495`, en las 7 secuencias (§0).
+| Las columnas `bc_*` de la tabla = `baseline_checks` llamado directamente sobre la misma importación | 17/17 inyecciones. El módulo no ha cambiado: no tiene columnas nuevas |
+| ppm del KHP con la regla de hoy (las posiciones de pico ya las comprueba `test_continu_unic_fase1b`) | KHP1 1,06/1,06; KHP2 2,31/2,27 |
+| 292 MQ2 R2 | −2,7 ppb sin aviso; 0,380 frente a 0,094 ppm |
+| \|Δ área total\| ≤ \|Δb\| × D, en todas las inyecciones | ✓ |
 
 **Batería completa** (`python test_robustesa_audit.py`, 15/12):
-- 48 tests, 0 sin datos, 0 saltados;
-- 338 comprobaciones: 337 correctas, 0 fallos, 1 fallo conocido (KHP2 de la 309, 11,48 ppm);
-- **Dades3 intacto (0 ficheros cambiados).**
+- 49 tests, 0 sin datos, 0 saltados;
+- 345 comprobaciones: 344 correctas, 0 fallos, 1 fallo conocido (KHP2 de la 309, 11,48 ppm).
 
-## 8. Pendiente / preguntas
+**Dades3:** 0 ficheros cambiados, tanto en la pasada de las 48 secuencias como en la batería.
 
-1. **Ventana BP [−1, 9]:** decide Maria. Si se prefiere otra, es un valor de config y la tabla se regenera.
-2. **Límites de la 306 KHP05 R2 (11,47–25,74):** muy anchos. El pico es el bueno, pero a 0,5 ppm con señal ruidosa las tangentes se van lejos. Ya está marcada.
-3. **`baseline.bp_end_pct`:** la config no se lee (§2).
-4. **Tramos de Sievers inestable** al inicio y al final de las secuencias (308, 300): ¿marcarlos? No lo he hecho.
+## 9. Pendiente
+
+1. **Maria decide el QC:** qué indicador (propongo la incertidumbre) y qué umbrales (BP máx(0,1; 5 %); COLUMN, a decidir con la tabla del §3). Después, ventana de BP y regla.
+2. **Error de importación** `create_anomaly` (5 secuencias no se pueden importar): ¿lo arreglo?
+3. **Umbrales de `baseline_checks`** fuera de `hpsec_config.json` y duplicados en el módulo (regla 1).
+4. Ninguna pantalla muestra los avisos de línea base por inyección.
 5. `Samples_Index.json` sigue esperando a Maria; no lo he tocado.
