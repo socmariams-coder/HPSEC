@@ -1298,3 +1298,10 @@ escriu, històric només amb el botó). Bateria: 51 tests, 359 comprovacions, 35
 
 **Pendent.** Permís de Maria per copiar la càrrega inicial al REGISTRY real; llindars definitius;
 288 (manifest) i 292 (manifest antic): reimportar és decisió de Maria.
+
+## 2026-12-15 (6) — Càrrega inicial de l'històric de línia base al REGISTRY (amb permís de Maria)
+
+**Fitxer real escrit (un):** `Dades3/REGISTRY/QC_LiniaBase_History.json` (no existia), còpia
+byte a byte de `_verificacio/QC_LiniaBase_History_carrega_inicial.json` (53 SEQ). Permís explícit
+de Maria («tens permís per crear o modificar»). Comprovat: `load_history` el llegeix (53 entrades);
+cap altre fitxer de Dades3 canviat. A partir d'ara el botó Verificar hi substitueix l'entrada de la SEQ.

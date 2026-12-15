@@ -221,3 +221,6 @@ Los campos comparados por inyección son: base, ruido, rizado, deriva, incertidu
 - 292: el manifiesto guardado es de una importación antigua (MQ3 como muestra). Al reimportar, Verificar mostrará lo mismo que la tabla.
 - Fase 2: regla de línea base y ventana de BP (no tocadas). Informe HTML: después.
 - `Samples_Index.json`: sin tocar.
+
+
+**Actualización 15/12:** con permiso de Maria, la carga inicial (53 secuencias) está ya en `REGISTRY/QC_LiniaBase_History.json` (copia idéntica; ningún otro fichero de Dades3 cambiado). Deja de estar pendiente.
