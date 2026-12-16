@@ -1305,3 +1305,42 @@ escriu, històric només amb el botó). Bateria: 51 tests, 359 comprovacions, 35
 byte a byte de `_verificacio/QC_LiniaBase_History_carrega_inicial.json` (53 SEQ). Permís explícit
 de Maria («tens permís per crear o modificar»). Comprovat: `load_history` el llegeix (53 entrades);
 cap altre fitxer de Dades3 canviat. A partir d'ara el botó Verificar hi substitueix l'entrada de la SEQ.
+
+## 2026-12-16 (1) — Tasca B de l'encàrrec 15/12 19:50: 1-HPLC-SEQ desplaçat (287_BP, 288, 291) des del manifest
+
+**Fitxers:** `hpsec_import.py` (`ensure_data_loaded`, `read_master_acquisition_start`),
+`gui/models/sequence_state.py` (`_read_inventory_from_masterfile`),
+`gui/widgets/calibrate_panel/baseline_qc_view.py` (comentari), `test_robustesa_audit.py`
+(`test_hplc_seq_desplacat_des_del_manifest`, ajust de `test_qc_linia_base_verificar`), `_verificacio/seq288_patro_full.py`,
+`seq288_abans_despres.py`, `seq288_abans_despres_csv.py` i sortides (`seq288_patro_full.csv`,
+`seq288_abans.json`, `seq288_despres.json`, `seq288_abans_despres.csv`), `_revisora/RESPOSTA.md`.
+
+**Causa (B1).** El full `1-HPLC-SEQ` de 287_BP, 288 i 291 té la capçalera A-F repetida a G-L, amb
+A-F buides i les dades a G-L; pandas anomena les repetides `….1`. Ja era així al MasterFile original
+(les còpies de seguretat del 14/07 tenen la mateixa disposició): és un problema de lectura, no del fitxer.
+La reimportació (`llegir_masterfile_nou`) ja ho corregia amb `_autofix_shifted_columns`; la càrrega des
+del manifest (`ensure_data_loaded`), `read_master_acquisition_start` i l'inventari del dashboard llegien
+el full cru: 0 injeccions situades al continu (Verificar sense indicadors de línia base) i data de
+l'instrument None (es feia servir la del manifest, que coincideix).
+
+**Què.** Les tres lectures passen per `_autofix_shifted_columns`, com la reimportació. A
+`ensure_data_loaded`, `if not df` → `is None`. Cap fitxer de Dades3 escrit; MasterFile intacte.
+
+**Resultat** (49 SEQ amb manifest, sobre còpies, codi de `86b4380` vs nou): 287_BP 0→42, 288 0→42 i
+291 0→19 injeccions situades, a les mateixes posicions que la reimportació; data de l'instrument
+None → 2026-01-29 / 2026-02-02 / 2026-02-17 (= data del manifest, mateix règim). Les 46 restants:
+posicions i data idèntiques. Àrees DOC, pic, ppm, ppm per fracció i KHP de les tres afectades
+(calibració + anàlisi + quantificació des del manifest): 1.143 + 1.295 + 501 valors, 0 diferències.
+B3: no cal reimportar la 288. B4: la 292 no hi està afectada (full correcte, posicions idèntiques).
+
+**Tests.** `test_hplc_seq_desplacat_des_del_manifest` (287_BP i 291: totes les injeccions situades,
+mateixes posicions que la reimportació, data de l'instrument, KHP2 254/DOC/àrea = referència).
+
+A més, `test_qc_linia_base_verificar` (part GUI) suposava que el REGISTRY no tenia l'històric;
+des de `86b4380` en té 53 entrades i la còpia les porta. Ara comprova que obrir no escriu res (ni
+l'històric) i que el botó només substitueix l'entrada de la 309 (les altres 52, idèntiques).
+
+**Bateria** (UTF-8): 52 tests, 367 comprovacions, 364 OK, 1 coneguda (KHP2 309), 2 fallades = les
+dues del supòsit anterior, que ara passen (test executat de nou: 8/8). Dades3 intacte.
+
+**Pendent.** Res d'aquest encàrrec. 257 (MasterFile truncat) segueix sense tocar.

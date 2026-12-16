@@ -52,8 +52,8 @@ class BaselineQCWorker(QThread):
                 self.failed.emit("Sense continu del Sievers (bp_alignment): no es pot calcular.")
                 return
             if not any(p.get("t_hplc") is not None for p in imp["bp_alignment"].get("per_injection") or []):
-                # p. ex. 288: el 1-HPLC-SEQ carregat del manifest té el primer bloc de columnes
-                # buit i el continu no hi situa cap injecció. No s'inventa res; es diu.
+                # El continu no hi situa cap injecció (abans de B2 passava a 287/288/291 pel
+                # 1-HPLC-SEQ desplaçat a G-L; ara es corregeix en carregar). No s'inventa res; es diu.
                 self.failed.emit("Les dades carregades no situen cap injecció al continu "
                                  "(bp_alignment.per_injection buit): sense injeccions no hi ha "
                                  "indicadors. Reimportar la SEQ ho refà.")

@@ -2603,6 +2603,51 @@ def test_import_fitxers_ambigus():
         check("284_BP KHP2 R%s: %s ppm (1,8–2,2)" % (rk, v), v is not None and 1.8 <= v <= 2.2)
 
 
+def test_hplc_seq_desplacat_des_del_manifest():
+    """Encàrrec 15/12 19:50, tasca B2. 287_BP, 288 i 291 tenen el full 1-HPLC-SEQ amb les
+    columnes A-F buides i les dades a G-L ('.1'). La reimportació ho corregia
+    (_autofix_shifted_columns), però la càrrega des del manifest (ensure_data_loaded) llegia
+    el full cru: cap injecció situada al continu i Verificar sense indicadors de línia base.
+    Còpies de 287_BP (BP) i 291 (COLUMN):
+    - des del manifest, totes les injeccions situades i a les mateixes posicions que la
+      reimportació;
+    - data d'adquisició de l'instrument llegida (abans None);
+    - KHP2: pic del 254 i del DOC i àrea, iguals que abans del canvi (valors de referència)."""
+    import logging
+    if not all(os.path.isdir(os.path.join(DADES3, n)) for n in ("287_SEQ_BP", "291_SEQ")):
+        _sense_dades("1-HPLC-SEQ desplaçat des del manifest")
+        return
+    import hpsec_import as hi
+    from hpsec_calibrate import calibrate_from_import
+    print("\n[1-HPLC-SEQ desplaçat] 287_BP i 291 carregades des del manifest (còpies)")
+    # (n injeccions, data instrument, t_254 KHP, t_DOC KHP R1/R2, àrea KHP R1/R2) — codi de 86b4380
+    ref = {"287_SEQ_BP": (42, "2026-01-29", 1.091, (3.95, 4.0), (139.643, 140.059)),
+           "291_SEQ": (19, "2026-02-17", 20.878, (21.8125, 22.6), (606.128, 625.186))}
+    logging.disable(logging.WARNING)
+    try:
+        for n, (n_inj, data, t254, tdoc, area) in ref.items():
+            with _SandboxSeq(n) as seq:
+                m = hi.import_from_manifest(seq, load_data=False)
+                if m.get("data_deferred"):
+                    hi.ensure_data_loaded(m)
+                pos = [x.get("t_hplc") for x in (m.get("bp_alignment") or {}).get("per_injection") or []]
+                check("%s: %d/%d injeccions situades al continu des del manifest"
+                      % (n, sum(p is not None for p in pos), n_inj),
+                      len(pos) == n_inj and all(p is not None for p in pos))
+                check("%s: data d'adquisició de l'instrument %s" % (n, hi.read_master_acquisition_start(seq)),
+                      hi.read_master_acquisition_start(seq) == data)
+                k = calibrate_from_import(m).get("khp_data_direct") or {}
+                reps = k.get("replicas") or []
+                got = [(round(r.get("t_dad_max") or -1, 3), r.get("t_doc_max"), round(r.get("area") or 0, 3)) for r in reps]
+                check("%s KHP%s: 254 / DOC / àrea %s = referència" % (n, k.get("conc_ppm"), got),
+                      got == [(t254, tdoc[i], area[i]) for i in range(2)])
+                r = hi.import_sequence(seq)
+                pos_r = [x.get("t_hplc") for x in (r.get("bp_alignment") or {}).get("per_injection") or []]
+                check("%s: mateixes posicions que la reimportació" % n, pos == pos_r)
+    finally:
+        logging.disable(logging.NOTSET)
+
+
 def test_qc_linia_base_verificar():
     """Tasca B (15/12/2026, encàrrec 18:30): QC de línia base i carboni inorgànic a Verificar.
     - config: els paràmetres de baseline_checks només a hpsec_config.json (ni a DEFAULT_CONFIG
@@ -2695,6 +2740,9 @@ def test_qc_linia_base_verificar():
         reg = os.path.join(os.path.dirname(seq), "REGISTRY")
         hpath = os.path.join(reg, q["history_filename"])
         before = _sha_tree(seq, reg)
+        # Des de 86b4380 el REGISTRY real ja porta l'històric (càrrega inicial, 53 SEQ): la
+        # còpia el conté. Obrir no l'ha de tocar; el botó només substitueix l'entrada de la 309.
+        hist_before = ql.load_history(hpath) if os.path.exists(hpath) else {"entries": {}}
         with _GuiSession(seq) as g:
             pp = g.open_seq()
             pp.tab_widget.setCurrentIndex(1)
@@ -2708,7 +2756,6 @@ def test_qc_linia_base_verificar():
                 pp.tab_widget.setCurrentIndex(i)
                 g.pump()
             written_open = _diff(before, _sha_tree(seq, reg))
-            hist_after_open = os.path.exists(hpath)
             pp.tab_widget.setCurrentIndex(1)
             g.pump()
             cp._run_calibrate()
@@ -2717,12 +2764,14 @@ def test_qc_linia_base_verificar():
         check("GUI 309: recuadre visible amb %d files i resum (%s…)" % (nrow, txt[:60]),
               box is not None and nrow == 6 and "avisen 1 de 5" in txt
               and [r.get("bc_base") for r in shown.get("rows") or []] == [r.get("bc_base") for r in res["rows"]])
-        check("GUI 309: obrir i recórrer pestanyes no escriu cap fitxer (%d) ni l'històric"
-              % len(written_open), not written_open and not hist_after_open)
+        check("GUI 309: obrir i recórrer pestanyes no escriu cap fitxer (%d), tampoc l'històric"
+              % len(written_open), not written_open)
         e = (hist.get("entries") or {}).get("309_SEQ") or {}
-        check("botó Verificar: històric amb l'entrada de la 309 (n_avis %s, IC %s)"
-              % (e.get("n_avis"), e.get("ic_mediana_ppb")),
-              list((hist.get("entries") or {}).keys()) == ["309_SEQ"] and e.get("origen") == "Verificar")
+        eb, ea = hist_before.get("entries") or {}, hist.get("entries") or {}
+        altres_iguals = all(ea.get(k) == v for k, v in eb.items() if k != "309_SEQ")
+        check("botó Verificar: històric amb l'entrada de la 309 (n_avis %s, IC %s); les altres %d intactes"
+              % (e.get("n_avis"), e.get("ic_mediana_ppb"), len(eb) - ("309_SEQ" in eb)),
+              set(ea) == set(eb) | {"309_SEQ"} and altres_iguals and e.get("origen") == "Verificar")
 
 
 if __name__ == "__main__":
@@ -2778,6 +2827,7 @@ if __name__ == "__main__":
               test_continu_unic_fase1b,
               test_qc_linia_base_dades,
               test_import_fitxers_ambigus,
+              test_hplc_seq_desplacat_des_del_manifest,
               test_qc_linia_base_verificar):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)

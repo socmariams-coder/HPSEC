@@ -620,6 +620,7 @@ def read_master_acquisition_start(seq_folder):
             df = pd.read_excel(f, sheet_name="1-HPLC-SEQ", engine="openpyxl")
         except Exception:
             continue
+        df, _ = _autofix_shifted_columns(df)  # 287/288/291: dades a G-L
         col = next((c for c in df.columns if "Acquired Date" in str(c)), None)
         if col is None:
             continue
@@ -7214,13 +7215,16 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
                 imported_data["master_data"] = {}
             imported_data["master_data"]["toc"] = toc_df
             # Llegir HPLC seq si no present
-            if not imported_data["master_data"].get("hplc_seq"):
+            if imported_data["master_data"].get("hplc_seq") is None:
                 try:
                     with pd.ExcelFile(master_path, engine="openpyxl") as xl:
                         for sn in xl.sheet_names:
                             if 'hplc' in sn.lower() and 'seq' in sn.lower():
-                                imported_data["master_data"]["hplc_seq"] = pd.read_excel(
-                                    xl, sheet_name=sn, header=0, engine="openpyxl")
+                                # Mateixa correcció G-L→A-F que a la reimportació
+                                # (llegir_masterfile_nou): sense ella, 287/288/291
+                                # no situaven cap injecció al continu.
+                                imported_data["master_data"]["hplc_seq"], _ = _autofix_shifted_columns(
+                                    pd.read_excel(xl, sheet_name=sn, header=0, engine="openpyxl"))
                                 break
                 except Exception:
                     pass

@@ -492,6 +492,8 @@ class SequenceState:
                 return
             sheet = '1-HPLC-SEQ' if '1-HPLC-SEQ' in xl.sheet_names else '1-HPLC_SEQ'
             hplc = pd.read_excel(xl, sheet_name=sheet, header=0, engine='openpyxl')
+            from hpsec_import import _autofix_shifted_columns
+            hplc, _ = _autofix_shifted_columns(hplc)  # 287/288/291: dades a G-L
 
             # Trobar columna de noms
             name_col = None
