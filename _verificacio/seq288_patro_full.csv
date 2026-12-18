@@ -1,0 +1,66 @@
+seq,masterfile,estat,files,columnes_.1
+206_SEQ,206_MasterFile.xlsx,ok,16,Line#.1
+250714_PROVES_SEQ,250714_PROVES_MasterFile.xlsx,ok,23,Line#.1
+256B_SEQ,256_2_MasterFile.xlsx,ok,30,Line#.1
+256_SEQ,256_MasterFile.xlsx,ok,9,Line#.1
+257_SEQ,257_MasterFile.xlsx,error: BadZipFile,,
+258_SEQ,258_MasterFile.xlsx,ok,28,Line#.1
+261B_SEQ_BP,261_2_MasterFile.xlsx,ok,14,
+261C_SEQ_BP,261_2_MasterFile.xlsx,ok,14,
+261D_SEQ_BP,261_2_MasterFile.xlsx,ok,0,
+261_SEQ_BP,261_MasterFile.xlsx,ok,9,Line#.1
+262B_SEQ,262_2_MasterFile.xlsx,ok,11,Line#.1
+262_SEQ,262_MasterFile.xlsx,ok,14,Line#.1
+263_SEQ_BP,263_MasterFile.xlsx,ok,21,Line#.1
+265_SEQ,265_MasterFile.xlsx,ok,4,Line#.1
+266_SEQ,266_MasterFile.xlsx,ok,33,Line#.1
+267_SEQ,267_MasterFile.xlsx,ok,31,Line#.1
+268_SEQ_BP,268_MasterFile.xlsx,ok,44,Line#.1
+269B_SEQ,269_SEQ_2_MasterFile.xlsx,ok,36,Line#.1
+270_SEQ_BP,270_SEQ_MasterFile.xlsx,ok,40,Line#.1
+271_SEQ_BP,271_SEQ_MasterFile.xlsx,ok,29,Line#.1
+272_SEQ,272_SEQ_MasterFile.xlsx,ok,29,Line#.1
+273_SEQ_BP,273_SEQ_MasterFile.xlsx,ok,29,Line#.1
+274_SEQ,274_SEQ_MasterFile.xlsx,ok,29,Line#.1
+275_SEQ,275_SEQ_MasterFile.xlsx,ok,29,Line#.1
+276B_SEQ,276_SEQ_2_MasterFile.xlsx,ok,22,Line#.1
+276_SEQ,276_SEQ_MasterFile.xlsx,ok,13,Line#.1
+277_SEQ_BP,277_SEQ_MasterFile.xlsx,ok,29,Line#.1
+277_SEQ_BP,277_SEQ_MasterFile_ERRONI_delay.xlsx,ok,29,Line#.1
+278_SEQ,278_SEQ_MasterFile.xlsx,ok,29,Line#.1
+279B_SEQ_BP,279_SEQ_2_MasterFile.xlsx,ok,27,Line#.1
+281_SEQ_BP,281_SEQ_MasterFile.xlsx,ok,29,Line#.1
+282B_SEQ,282_SEQ_2_MasterFile.xlsx,ok,19,Line#.1
+282_SEQ,282_SEQ_MasterFile.xlsx,ok,19,Line#.1
+283_SEQ,283_SEQ_MasterFile.xlsx,ok,20,Line#.1
+284_SEQ_BP,284_SEQ_BP_MasterFile.xlsx,ok,21,Line#.1
+285_SEQ,285_SEQ_MasterFile.xlsx,ok,21,Line#.1
+286_SEQ_BP,286_SEQ_BP_MasterFile.xlsx,ok,38,Line#.1
+287_SEQ_BP,287_SEQ_MasterFile.xlsx,DESPLACAT,86,Line#.1;Inj#.1;Location.1;Sample  Name.1;Injection Acq Method Name.1;Injection Acquired Date.1
+287_SEQ_BP,287_SEQ_MasterFile_backup_20260714_105050.xlsx,DESPLACAT,86,Line#.1;Inj#.1;Location.1;Sample  Name.1;Injection Acq Method Name.1;Injection Acquired Date.1
+288_SEQ,288_SEQ_MasterFile.xlsx,DESPLACAT,356,Line#.1;Inj#.1;Location.1;Sample  Name.1;Injection Acq Method Name.1;Injection Acquired Date.1
+288_SEQ,288_SEQ_MasterFile_backup_20260714_103002.xlsx,DESPLACAT,356,Line#.1;Inj#.1;Location.1;Sample  Name.1;Injection Acq Method Name.1;Injection Acquired Date.1
+289_SEQ_BP,289_SEQ_MasterFile.xlsx,ok,26,Line#.1
+289_SEQ_BP,289_SEQ_MasterFile_backup_20260715_103544.xlsx,ok,26,Line#.1
+290_SEQ,290_SEQ_MasterFile.xlsx,ok,124,Line#.1
+291_SEQ,291_SEQ_MasterFile.xlsx,DESPLACAT,110,Line#.1;Inj#.1;Location.1;Sample  Name.1;Injection Acq Method Name.1;Injection Acquired Date.1
+292_SEQ_CAL_BP,292_SEQ_MasterFile.xlsx,ok,124,Line#.1
+293_SEQ_CAL,293_SEQ_MasterFile.xlsx,ok,106,Line#.1
+295_SEQ_BP,295_SEQ_MasterFile .xlsx,ok,78,Line#.1
+297_SEQ,297_SEQ_MasterFile.xlsx,ok,172,Line#.1
+298_SEQ,298_SEQ_MasterFile.xlsx,ok,130,Line#.1
+299_SEQ_BP,299_SEQ_MasterFile.xlsx,ok,95,Line#.1
+300_SEQ_BP,300_SEQ_MasterFile.xlsx,ok,51,Line#.1
+303_SEQ,303_SEQ_MasterFile.xlsx,ok,547,Line#.1
+304_SEQ_CAL_BP,304_SEQ_MasterFile.xlsx,ok,41,Line#.1
+305_SEQ_CAL,305_SEQ_MasterFile.xlsx,ok,818,Line#.1
+306_SEQ_CAL,306_SEQ_MasterFile.xlsx,ok,579,Line#.1
+307_SEQ_BP,307_SEQ_MasterFile.xlsx,ok,41,Line#.1
+308_SEQ_BP,308_SEQ_MasterFile.xlsx,ok,127,Line#.1
+308_SEQ_BP,308_SEQ_MasterFile_ERRONI_delay.xlsx,ok,127,Line#.1
+309_SEQ,309_SEQ_MasterFile.xlsx,ok,182,Line#.1
+309_SEQ,309_SEQ_MasterFile_backup_20261204_135150.xlsx,ok,182,Line#.1
+309_SEQ,309_SEQ_MasterFile_backup_20261210_091332.xlsx,ok,182,Line#.1
+309_SEQ,309_SEQ_MasterFile_ERRONI.xlsx,ok,182,Line#.1
+309_SEQ,309_SEQ_MasterFile_ERRONI2.xlsx,ok,182,Line#.1
+NaOH_291_SEQ,,sense MasterFile,,
