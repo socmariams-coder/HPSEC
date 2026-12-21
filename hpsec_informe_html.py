@@ -128,7 +128,7 @@ def build(seq_path, out_html):
     FRAC_COL = {'BioP': '#6366f1', 'HS': '#d97706', 'BB': '#0d9488', 'SB': '#db2777', 'LMW': '#65a30d'}
     FRAC_ZONES = []
     try:
-        cfg = json.load(open(r'C:\Users\maria\Proyectos\HPSEC\hpsec_config.json', encoding='utf-8'))
+        cfg = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hpsec_config.json'), encoding='utf-8'))
         tf = cfg.get('time_fractions') or {}
         for k in ['BioP', 'HS', 'BB', 'SB', 'LMW']:
             if k in tf and tf[k].get('start') is not None:
@@ -250,7 +250,7 @@ def build(seq_path, out_html):
     }
     stale = None
     try:
-        sys.path.insert(0, r'C:\Users\maria\Proyectos\HPSEC')
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from hpsec_version import is_analysis_stale, ANALYSIS_ENGINE_VERSION
         stale = bool(is_analysis_stale(meta['engine']))
         meta['engine_current'] = ANALYSIS_ENGINE_VERSION
@@ -686,7 +686,7 @@ showSample(0);
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
-    ap.add_argument('seq', nargs='?', default=r'C:\Users\maria\Proyectos\Dades3\298_SEQ')
+    ap.add_argument('seq', help='Carpeta de la seqüència')
     ap.add_argument('-o', '--out', default=r'C:\Users\maria\Downloads\HPSEC_informes\298_informe_FULL.html')
     a = ap.parse_args()
     os.makedirs(os.path.dirname(a.out), exist_ok=True)

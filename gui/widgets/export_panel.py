@@ -1,5 +1,5 @@
 """
-HPSEC Suite - Export Panel (Pas 4: Exportar)
+HPSEC Suite - Export Panel (Pas 6: Exportar)
 =============================================
 
 Panel d'exportació de resultats amb principis FAIR.
@@ -154,7 +154,7 @@ class GenerateWorker(QThread):
 
 
 class ExportPanel(QWidget):
-    """Panel d'exportació de resultats (Pas 4: Exportar)."""
+    """Panel d'exportació de resultats (Pas 6: Exportar)."""
 
     export_completed = Signal(dict)
 
@@ -209,6 +209,15 @@ class ExportPanel(QWidget):
             "background: #fff; border: 1px solid #e0e0e0; border-radius: 6px;"
         )
         self.content_layout.addWidget(self.header_label)
+        from .studio import text,button,card
+        self.preflight,pre=card(14)
+        pre.addWidget(text("REVISIÓ ABANS D’EXPORTAR","section"))
+        self.doc_totals=text("","title",True)
+        self.doc_state=text("","sub",True)
+        pre.addWidget(self.doc_totals)
+        pre.addWidget(self.doc_state)
+        pre.addWidget(button("Tornar a Revisar",lambda:self.main_window.show_review(),"quiet","queue"),0,Qt.AlignLeft)
+        self.content_layout.addWidget(self.preflight)
 
         # =================================================================
         # PART 1: RESULTATS GENERATS (auto-generació)
@@ -357,15 +366,7 @@ class ExportPanel(QWidget):
         exp_btn_row = QHBoxLayout()
         exp_btn_row.addStretch()
         self.export_btn = QPushButton("Exportar")
-        self.export_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #27AE60; color: white;
-                border: none; border-radius: 6px;
-                padding: 10px 28px; font-size: 13px; font-weight: bold;
-            }
-            QPushButton:hover { background-color: #2ECC71; }
-            QPushButton:disabled { background-color: #BDC3C7; }
-        """)
+        self.export_btn.setObjectName("primary")
         self.export_btn.clicked.connect(self._run_export)
         exp_btn_row.addWidget(self.export_btn)
         exp_btn_row.addStretch()
@@ -445,7 +446,7 @@ class ExportPanel(QWidget):
         light = {}
         khp = {}
         for name, data in samples_grouped.items():
-            if data.get("analysis_type") == "khp":
+            if data.get("analysis_type") == "khp" or data.get("sample_type")=="KHP":
                 khp[name] = data
             elif (data.get("analysis_type") == "light"
                   or data.get("sample_type") in ("BLANK", "CONTROL")):
@@ -463,6 +464,7 @@ class ExportPanel(QWidget):
             processed_data,
         )
 
+        self._preflight(processed_data)
         # --- FAIR INFO ---
         self._update_fair_info(processed_data)
 
@@ -519,6 +521,35 @@ class ExportPanel(QWidget):
         line2 = " &middot; ".join(parts2)
 
         self.header_label.setText(f"{line1}<br>{line2}")
+
+    def _preflight(self,data):
+        from gui.models.decisions import snapshot
+        try:
+            view=snapshot(data,self.main_window.seq_path)
+        except ValueError as exc:
+            self.doc_totals.setText("Cal revisar la seqüència")
+            self.doc_state.setText(str(exc))
+            return
+        from collections import Counter
+        counts=Counter()
+        for g in view["samples_grouped"].values():
+            if g.get("sample_type")!="SAMPLE":
+                continue
+            q=g.get("quantification") or {}
+            if q.get("valid") and q.get("concentration_ppm_direct") is not None:
+                counts["final"]+=1
+            elif q.get("provisional_ppm") is not None:
+                counts["preview"]+=1
+            elif q.get("decision")=="excluded" or g.get("skip_quantification") or g.get("exclude_from_quantification"):
+                counts["excluded"]+=1
+            else:
+                counts["pending"]+=1
+        self.doc_totals.setText(f"{counts['final']} amb ppm finals    ·    {counts['preview']} provisionals    ·    "
+                                f"{counts['pending']} pendents    ·    {counts['excluded']} excloses")
+        ctx=view.get("curve_context") or {}
+        self.doc_state.setText("  ·  ".join(filter(None,[ctx.get("regime_id"),ctx.get("id"),ctx.get("reason")
+            or ("Quantificació pendent" if view.get("quantification_pending") else ""),
+            "Les ppm provisionals no es publiquen com a finals."])))
 
     def _update_fair_info(self, processed_data):
         """Actualitza la secció FAIR amb metadades de traçabilitat."""
@@ -671,8 +702,9 @@ class ExportPanel(QWidget):
 
         # Auto-generació: dataset FAIR + PDF (gràfics + informe, per veure-ho
         # sense obrir la Suite). El dataset FAIR es genera sempre.
+        from hpsec_workflow import export_groups
         self.worker = GenerateWorker(
-            samples_grouped, seq_path, calibration_data, method, None,
+            export_groups(processed_data), seq_path, calibration_data, method, None,
             generate_pdf=True,
             export_zip=False,
             custom_output_dir=None,
@@ -700,10 +732,15 @@ class ExportPanel(QWidget):
         n_s = fair.get("n_samples", 0)
         seq_path = seq_path or self._current_seq_path
 
-        # Update results_frame
+        from hpsec_workflow import same_sequence
+        if not self._write_review_result(results, seq_path, processed_data):
+            errors = list(errors) + ["No s'ha pogut desar la revisió"]
+            results["errors"] = errors
+        if not same_sequence(seq_path, self.main_window.seq_path):
+            return
         if errors:
             self.results_status_label.setText(
-                f"<b>\u26a0 Dataset FAIR generat ({n_s} mostres)</b> "
+                f"<b>\u26a0 Lliurament incomplet ({n_s} mostres)</b> "
                 f"amb {len(errors)} error{'s' if len(errors) > 1 else ''}"
             )
             self.results_frame.setStyleSheet("""
@@ -743,9 +780,6 @@ class ExportPanel(QWidget):
                 analyze_panel.save_charts(seq_path)
         except Exception as e:
             logger.error(f"Error saving charts: {e}")
-
-        # Write review_result.json
-        self._write_review_result(results, seq_path, processed_data)
 
         self.export_completed.emit(results)
 
@@ -854,8 +888,9 @@ class ExportPanel(QWidget):
         if self._export_worker is not None:
             self._export_worker.wait()
 
+        from hpsec_workflow import export_groups
         self._export_worker = GenerateWorker(
-            samples_grouped, seq_path, calibration_data, method, None,
+            export_groups(processed_data), seq_path, calibration_data, method, None,
             generate_pdf=self.exp_pdf_check.isChecked(),
             export_zip=False,  # handled manually below
             custom_output_dir=custom_dir,
@@ -970,12 +1005,13 @@ class ExportPanel(QWidget):
             }
 
             review_path = data_dir / "review_result.json"
-            with open(review_path, 'w', encoding='utf-8') as f:
-                _json.dump(review_data, f, indent=2, ensure_ascii=False)
-
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(str(review_path), review_data, indent=2, ensure_ascii=False)
             logger.info(f"review_result.json escrit: {review_path}")
+            return True
         except Exception as e:
             logger.error(f"Error escrivint review_result.json: {e}")
+            return False
 
     # ------------------------------------------------------------------
     # Reset / showEvent
@@ -983,6 +1019,8 @@ class ExportPanel(QWidget):
 
     def reset(self):
         """Reseteja el panel."""
+        self.doc_totals.clear()
+        self.doc_state.clear()
         self.header_label.setText("")
         self.fair_info.setText("")
         self.progress_bar.setVisible(False)
@@ -1013,5 +1051,6 @@ class ExportPanel(QWidget):
             return
         seq_id = processed_data.get("seq_path", "") or processed_data.get("seq_name", "")
         if seq_id and seq_id == self._populated_seq:
+            self._preflight(processed_data)
             return
         self.populate(processed_data)

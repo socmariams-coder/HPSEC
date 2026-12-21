@@ -7,8 +7,9 @@ Panel per processar seqüències amb pestanyes per cada fase:
 1. Importar - Llegir dades RAW
 2. Verificar - QA/QC KHP i diagnòstic delay
 3. Analitzar - Detectar anomalies i calcular àrees
-4. Quantificar - Aplicar recta de calibració
-5. Exportar - Generació de resultats i exportació
+4. Revisar - Resoldre la selecció de senyal
+5. Quantificar - Aplicar recta de calibració
+6. Exportar - Generació de resultats i exportació
 
 Estructura visual optimitzada:
 - Header mínim amb nom SEQ i botó tornar
@@ -155,7 +156,7 @@ class ProcessWizardPanel(QWidget):
     process_completed = Signal(dict)
     sequence_loaded = Signal(str)
 
-    TAB_NAMES = ["1. Importar", "2. Verificar", "3. Analitzar", "4. Quantificar", "5. Exportar"]
+    TAB_NAMES = ["1. Importar", "2. Verificar", "3. Revisar", "4. Quantificar", "5. Exportar"]
     TAB_ICONS = {
         "pending": "○",
         "current": "►",
@@ -168,6 +169,7 @@ class ProcessWizardPanel(QWidget):
         super().__init__()
         self.main_window = main_window
         self.tab_states = ["pending", "pending", "pending", "pending", "pending"]
+        self._opening_review=None
         self.sibling_paths = []  # Paths de siblings (sense primary)
 
         self._setup_ui()
@@ -179,6 +181,8 @@ class ProcessWizardPanel(QWidget):
 
         # === HEADER MÍNIM ===
         header = self._create_minimal_header()
+        self.step_header = header
+        self.review_view = None
         layout.addWidget(header)
 
         # Nota: el banner d'avisos s'ha eliminat. Els avisos es mostren per mostra
@@ -186,6 +190,7 @@ class ProcessWizardPanel(QWidget):
 
         # === PESTANYES ===
         self.tab_widget = QTabWidget()
+        self.tab_widget.setObjectName("stagePages")
         self.tab_widget.setDocumentMode(True)
         self.tab_widget.setTabPosition(QTabWidget.North)
 
@@ -218,7 +223,12 @@ class ProcessWizardPanel(QWidget):
         self._connect_panel_signals()
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
-        layout.addWidget(self.tab_widget)
+        from .stage_bar import StageBar
+        self.tab_widget.tabBar().hide()
+        self.stages=StageBar(self)
+        layout.addWidget(self.stages)
+        layout.addWidget(self.tab_widget,1)
+        self.stages.sync()
 
     def _create_minimal_header(self) -> QFrame:
         """Crea header simplificat amb layout fix.
@@ -232,117 +242,40 @@ class ProcessWizardPanel(QWidget):
         - action_btn: sempre visible (disabled quan no aplicable)
         - next_step_btn: amb tooltips contextuals
         """
+        from .studio import button, text
         frame = QFrame()
-        frame.setFixedHeight(48)
-        frame.setStyleSheet("background-color: #f8f9fa; border-bottom: 1px solid #dee2e6;")
-
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(12, 6, 12, 6)
-        layout.setSpacing(12)
-
-        # === SECCIÓ CONTEXT ===
-        self.back_btn = QPushButton("\u2190")
-        self.back_btn.setFixedSize(32, 32)
-        self.back_btn.setToolTip("Tornar a la llista")
-        self.back_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #e9ecef; border: none; border-radius: 4px;
-                font-weight: bold; font-size: 14px;
-            }
-            QPushButton:hover { background-color: #dee2e6; }
-        """)
-        self.back_btn.setCursor(Qt.PointingHandCursor)
-        self.back_btn.clicked.connect(self._go_to_dashboard)
-        layout.addWidget(self.back_btn)
-
-        self.seq_label = QLabel("")
-        self.seq_label.setFont(QFont("Segoe UI", 11, QFont.Bold))
-        self.seq_label.setStyleSheet("color: #2563EB;")
-        layout.addWidget(self.seq_label)
-
-        self.seq_info = QLabel()
-        self.seq_info.setStyleSheet("color: #666; font-size: 10px;")
-        layout.addWidget(self.seq_info)
-
-        layout.addStretch()
-
-        # === STATUS INDICATOR (fusió task_indicator + warnings_btn) ===
-        self.status_indicator = QPushButton("\u25CB Pendent")
-        self.status_indicator.setMinimumWidth(120)
-        self.status_indicator.setCursor(Qt.PointingHandCursor)
-        self.status_indicator.clicked.connect(self._on_status_indicator_clicked)
+        frame.setObjectName("stepHeader")
+        frame.setStyleSheet("QFrame#stepHeader{background:white;border-bottom:1px solid #d5e0e6;}")
+        layout=QHBoxLayout(frame)
+        layout.setContentsMargins(12,9,12,9)
+        layout.setSpacing(7)
+        self.back_btn=button("Cua",self._go_to_dashboard,"link","back")
+        self.seq_label=text()
+        self.seq_label.setStyleSheet("font-weight:bold;font-size:16px;color:#15394a")
+        self.seq_info=text()
+        self.seq_info.setStyleSheet("color:#536b7d;font-size:11px;")
+        self.status_indicator=button("Pendent",self._on_status_indicator_clicked,"status")
         self._set_status_indicator_style("pending")
-        layout.addWidget(self.status_indicator)
-
-        layout.addSpacing(8)
-
-        # === BOTÓ NOTES (sempre actiu, amb comptador) ===
-        self.note_btn = QPushButton("\U0001f4dd")
-        self.note_btn.setFixedWidth(40)
-        self.note_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #6C757D; color: white; border: none;
-                border-radius: 4px; padding: 6px; font-size: 14px;
-            }
-            QPushButton:hover { background-color: #5A6268; }
-        """)
-        self.note_btn.setToolTip("Notes i comentaris")
-        self.note_btn.clicked.connect(self._on_add_note)
-        layout.addWidget(self.note_btn)
-
-        # === BOTÓ PDF (visible quan anàlisi completada) ===
-        self.pdf_btn = QPushButton("PDF")
-        self.pdf_btn.setFixedWidth(50)
-        self.pdf_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #2563EB; color: white; border: none;
-                border-radius: 4px; padding: 6px; font-weight: bold;
-            }
-            QPushButton:hover { background-color: #1D4ED8; }
-        """)
-        self.pdf_btn.setToolTip("Generar report PDF d'anàlisi")
-        self.pdf_btn.setVisible(False)
-        self.pdf_btn.clicked.connect(self._on_wizard_pdf)
-        layout.addWidget(self.pdf_btn)
-
-        layout.addSpacing(8)
-
-        # === SECCIÓ NAVEGACIÓ ===
-        self.action_btn = QPushButton("Executar")
-        self.action_btn.setFixedWidth(110)
-        self.action_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #3498DB; color: white; border: none;
-                border-radius: 4px; padding: 6px 14px; font-weight: bold;
-            }
-            QPushButton:hover { background-color: #2980B9; }
-            QPushButton:disabled { background-color: #BDC3C7; color: #7F8C8D; }
-        """)
-        self.action_btn.clicked.connect(self._on_action_clicked)
-        layout.addWidget(self.action_btn)
-
-        self.process_all_btn = QPushButton("Processar tot")
-        self.process_all_btn.setToolTip(
-            "Executa Importar → Verificar → Analitzar → Quantificar en ordre, pel mateix "
-            "camí que «Executar», i s'atura al primer bloqueig.")
-        self.process_all_btn.setFixedWidth(110)
-        self.process_all_btn.clicked.connect(self._on_process_all_clicked)
-        layout.addWidget(self.process_all_btn)
-        self._process_all = False
-
-        self.next_step_btn = QPushButton("Seg\u00fcent \u2192")
-        self.next_step_btn.setFixedWidth(100)
-        self.next_step_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #27AE60; color: white; border: none;
-                border-radius: 4px; padding: 6px 14px; font-weight: bold;
-            }
-            QPushButton:hover { background-color: #1E8449; }
-            QPushButton:disabled { background-color: #BDC3C7; color: #7F8C8D; }
-        """)
+        self.note_btn=button("Notes",self._on_add_note)
+        self.pdf_btn=button("PDF",self._on_wizard_pdf)
+        self.pdf_btn.setToolTip("Generar l’informe auxiliar de l’anàlisi")
+        self.pdf_btn.hide()
+        self.action_btn=button("Executar",self._on_action_clicked,"primary")
+        self.process_all_btn=button("Processar tot",self._on_process_all_clicked)
+        self.process_all_btn.setToolTip("Importar, verificar, analitzar i quantificar. Aturada al primer bloqueig.")
+        self._process_all=False
+        self.next_step_btn=button("Següent",self._go_next_step,"quiet","next")
         self.next_step_btn.setEnabled(False)
-        self.next_step_btn.clicked.connect(self._go_next_step)
-        layout.addWidget(self.next_step_btn)
+        layout.addWidget(self.back_btn)
+        context=QVBoxLayout()
+        context.setSpacing(1)
+        context.addWidget(self.seq_label)
+        context.addWidget(self.seq_info)
+        layout.addLayout(context)
+        layout.addStretch()
+        for b in (self.status_indicator,self.note_btn,self.pdf_btn,
+                  self.process_all_btn,self.action_btn,self.next_step_btn):
+            layout.addWidget(b)
 
         # Estat intern
         self._current_warning_level = "none"
@@ -428,6 +361,14 @@ class ProcessWizardPanel(QWidget):
         force_redo = state in ("ok", "warning")  # Reprocessar si ja estava fet
 
         # Si és reprocessament, comprovar si invalida etapes posteriors
+        if current_idx==2:
+            if self.pending_signals() is None:
+                self.request_review()
+                return
+            if QMessageBox.question(self,"Reanalitzar","Es repetiran els càlculs i es poden substituir les seleccions de senyal. Vols continuar?",QMessageBox.Yes|QMessageBox.No,QMessageBox.No)!=QMessageBox.Yes:
+                return
+            self._open_after_verification(force=True)
+            return
         if force_redo:
             if not self._confirm_reprocess(current_idx):
                 return  # Usuari ha cancel·lat
@@ -462,7 +403,7 @@ class ProcessWizardPanel(QWidget):
         """
         # Comprovar si hi ha etapes posteriors completades
         later_completed = []
-        stage_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
+        stage_names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar", 4: "Exportar"}
 
         for i in range(current_idx + 1, 5):
             if self.tab_states[i] in ("ok", "warning"):
@@ -470,7 +411,7 @@ class ProcessWizardPanel(QWidget):
 
         # Si no hi ha etapes posteriors completades, continuar sense preguntar
         if not later_completed:
-            return True
+            return current_idx == 4 or self._prepare_reprocess(current_idx)
 
         # Construir missatge d'avís
         current_name = stage_names[current_idx]
@@ -488,11 +429,44 @@ class ProcessWizardPanel(QWidget):
         )
 
         if reply == QMessageBox.Yes:
-            # Invalidar etapes posteriors
+            if not self._prepare_reprocess(current_idx):
+                return False
             self._invalidate_later_stages(current_idx)
             return True
 
         return False
+
+    def _prepare_reprocess(self, stage):
+        from hpsec_workflow import preserve_results
+        self._previous_results = None
+        seq = self.main_window.seq_path
+        try:
+            paths = [seq, *(getattr(self.main_window, "sibling_paths", None) or [])]
+            snapshots = [preserve_results(path) for path in dict.fromkeys(paths)]
+        except OSError as exc:
+            QMessageBox.warning(self, "No es pot conservar la versió anterior", str(exc))
+            return False
+        self._previous_results = (seq, stage, snapshots)
+        return True
+
+    def _finish_reprocess(self, stage, data):
+        previous = getattr(self, "_previous_results", None)
+        if not previous or previous[:2] != (self.main_window.seq_path, stage):
+            return True
+        self._previous_results = None
+        if not data or data.get("success") is False:
+            return True
+        from hpsec_workflow import retire_after
+        try:
+            for snapshot in previous[2]:
+                retire_after(snapshot, stage)
+            return True
+        except OSError as exc:
+            self._process_all = False
+            self._set_tab_state(stage, "error")
+            self.action_btn.setEnabled(True)
+            self.main_window.set_status(str(exc), 15000)
+            return False
 
     def _invalidate_later_stages(self, from_idx: int):
         """Marca les etapes posteriors com a pendents i neteja dades + JSONs."""
@@ -503,43 +477,10 @@ class ProcessWizardPanel(QWidget):
         # Actualitzar títols de pestanyes
         self._update_tab_titles()
 
-        # Esborrar JSONs d'etapes posteriors del disc
-        seq_path = getattr(self.main_window, 'seq_path', None)
-        if seq_path:
-            import os
-            data_dir = os.path.join(seq_path, "CHECK", "data")
-            if os.path.isdir(data_dir):
-                json_by_stage = {
-                    1: ["calibration_result.json"],
-                    2: ["analysis_result.json"],
-                    4: ["review_result.json"],
-                }
-                for stage_idx, filenames in json_by_stage.items():
-                    if stage_idx > from_idx:
-                        for fn in filenames:
-                            fp = os.path.join(data_dir, fn)
-                            if os.path.exists(fp):
-                                try:
-                                    os.remove(fp)
-                                    logger.info("Esborrat %s (invalidat per reimportacio)", fn)
-                                except OSError as e:
-                                    logger.warning("No s'ha pogut esborrar %s: %s", fp, e)
-
-            # Siblings
-            sibling_paths = getattr(self.main_window, 'sibling_paths', [])
-            for sib_path in sibling_paths:
-                sib_data_dir = os.path.join(sib_path, "CHECK", "data")
-                if os.path.isdir(sib_data_dir):
-                    for stage_idx, filenames in json_by_stage.items():
-                        if stage_idx > from_idx:
-                            for fn in filenames:
-                                fp = os.path.join(sib_data_dir, fn)
-                                if os.path.exists(fp):
-                                    try:
-                                        os.remove(fp)
-                                        logger.info("Esborrat sibling %s/%s", os.path.basename(sib_path), fn)
-                                    except OSError:
-                                        pass
+        # La invalidació de disc espera la confirmació de desat de l'etapa.
+        self.main_window._quant_job = None
+        if from_idx < 3:
+            self.quantify_panel.reset()
 
         # Netejar dades cached dels panels posteriors i main_window
         if from_idx < 1:  # Si reimportem, netejar calibració
@@ -571,15 +512,17 @@ class ProcessWizardPanel(QWidget):
 
     def _on_tab_context_menu(self, pos):
         """Context menu al clicar dret sobre un tab: permet reset des d'aquí."""
-        tab_idx = self.tab_widget.tabBar().tabAt(pos)
-        if tab_idx < 0:
+        from .stage_bar import SLOTS
+        idx=self.stages.tabs.tabAt(pos)
+        tab_idx=SLOTS[idx] if idx>=0 else None
+        if tab_idx is None or self.main_window.busy():
             return
 
-        stage_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
+        stage_names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar", 4: "Exportar"}
         menu = QMenu(self)
         action = menu.addAction(f"↺ Reset des de '{stage_names[tab_idx]}'")
         action.triggered.connect(lambda: self._reset_from_stage(tab_idx))
-        menu.exec(self.tab_widget.tabBar().mapToGlobal(pos))
+        menu.exec(self.stages.tabs.mapToGlobal(pos))
 
     @staticmethod
     def _reset_plan(stage_idx):
@@ -593,7 +536,7 @@ class ProcessWizardPanel(QWidget):
 
         Retorna (reset_idx, stages_affected, undo_quant). Mai llança KeyError.
         """
-        names = {0: "Importar", 1: "Verificar", 2: "Analitzar",
+        names = {0: "Importar", 1: "Verificar", 2: "Revisar",
                  3: "Quantificar", 4: "Exportar"}
         wiz_to_reset = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3}
         reset_idx = wiz_to_reset.get(stage_idx, min(stage_idx, 3))
@@ -613,10 +556,11 @@ class ProcessWizardPanel(QWidget):
             with open(ana, 'r', encoding='utf-8') as f:
                 data = json.load(f)
             data["quantification_pending"] = True
-            with open(ana, 'w', encoding='utf-8') as f:
-                json.dump(data, f, ensure_ascii=False, indent=None)
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(ana, data, ensure_ascii=False, indent=None)
         except Exception as e:
-            logger.warning(f"No s'ha pogut desfer la quantificació: {e}")
+            logger.exception("No s'ha pogut desfer la quantificació")
+            raise
 
     def _reset_from_stage(self, stage_idx):
         """Reset des d'una etapa concreta (esborra JSONs + outputs cascade)."""
@@ -627,7 +571,7 @@ class ProcessWizardPanel(QWidget):
             QMessageBox.warning(self, "Error", "Cap seqüència carregada.")
             return
 
-        names = {0: "Importar", 1: "Verificar", 2: "Analitzar",
+        names = {0: "Importar", 1: "Verificar", 2: "Revisar",
                  3: "Quantificar", 4: "Exportar"}
         reset_idx, stages_affected, undo_quant = self._reset_plan(stage_idx)
         extra = ("\nLa quantificació es desfarà (es manté l'anàlisi)."
@@ -645,8 +589,15 @@ class ProcessWizardPanel(QWidget):
             return
 
         result = reset_stage(seq_path, reset_idx)
+        if result.get("errors"):
+            QMessageBox.warning(self, "Restabliment incomplet", str(result["errors"]))
+            return
         if undo_quant:
-            self._undo_quantification(seq_path)
+            try:
+                self._undo_quantification(seq_path)
+            except (OSError, ValueError, TypeError) as exc:
+                QMessageBox.warning(self, "Restabliment incomplet", str(exc))
+                return
 
         # Netejar dades al main_window
         if stage_idx <= 0:
@@ -687,6 +638,14 @@ class ProcessWizardPanel(QWidget):
         Si hi ha avisos WARNING (no BLOCKER), demana confirmació amb nota.
         """
         current_idx = self.tab_widget.currentIndex()
+        if self.main_window.busy() or self._opening_review or self._process_all:
+            return
+        if current_idx==1 and self.pending_signals() is not None:
+            self.enter_review()
+            return
+        if current_idx==2:
+            self.request_review()
+            return
         if current_idx >= 4:  # v2.2.0: Exportar és l'última (tab 4)
             return
 
@@ -730,6 +689,12 @@ class ProcessWizardPanel(QWidget):
 
     def _advance_and_execute(self, next_idx: int):
         """Navega a la pestanya indicada i executa l'operació corresponent."""
+        if next_idx==2:
+            self._open_after_verification()
+            return
+        if next_idx == 4:
+            self.tab_widget.setCurrentIndex(4)
+            return
         if next_idx > 3:  # v2.2.0: Exportar (tab 4) és manual, no s'auto-avança
             return
 
@@ -810,8 +775,8 @@ class ProcessWizardPanel(QWidget):
                 "marked_as_ok": True,
             }
 
-            with open(json_file, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
             self.main_window.set_status(f"Avisos reconeguts per {reviewer}", 2000)
 
@@ -901,17 +866,28 @@ class ProcessWizardPanel(QWidget):
                 pass
             self._notes_dialog = None
 
-        current_idx = self.tab_widget.currentIndex()
-        stage_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
-        stage_name = stage_names.get(current_idx, "Etapa")
-
-        # Carregar totes les notes
-        existing_notes = self._load_existing_notes()
-        stage_labels = {"import": "Importar", "calibrate": "Verificar",
-                       "analyze": "Analitzar", "export": "Exportar"}
-
+        from PySide6.QtWidgets import QComboBox
+        from html import escape
+        seq_path=self.main_window.seq_path
+        if not seq_path:
+            return
+        current_idx=self.tab_widget.currentIndex()
+        sample=""
+        if self.review_view is not None and not self.review_view.isHidden():
+            current_idx=2
+            sample=getattr(self.review_view.current,"sample","") or ""
+        elif current_idx==2:
+            sample=getattr(self.analyze_panel,"_review_sample","") or ""
+        elif current_idx==3:
+            table=self.quantify_panel._table
+            item=table.item(table.currentRow(),0)
+            sample=item.text() if item else ""
+        stage_labels={"import":"Importar","calibrate":"Verificar","analyze":"Revisar",
+                      "review":"Revisar","quantify":"Quantificar","export":"Exportar","manual":"Seqüència"}
+        stage_name=["Importar","Verificar","Revisar","Quantificar","Exportar"][current_idx]
+        existing_notes=self._load_existing_notes()
         dialog = QDialog(self)
-        dialog.setWindowTitle("Notes")
+        dialog.setWindowTitle("Notes · "+Path(seq_path).name)
         dialog.setMinimumWidth(550)
         dialog.setMinimumHeight(450)
         # No-modal: permet interactuar amb la finestra principal
@@ -939,6 +915,10 @@ class ProcessWizardPanel(QWidget):
                 text = note.get("note", "")
                 stage = note.get("stage", "")
                 stage_display = stage_labels.get(stage, stage)
+                if note.get("sample"):
+                    stage_display+=" · "+str(note["sample"])
+                stage_display=escape(stage_display)
+                reviewer=escape(reviewer)
 
                 note_frame = QFrame()
                 note_frame.setStyleSheet(
@@ -958,6 +938,7 @@ class ProcessWizardPanel(QWidget):
                 note_fl.addWidget(header)
 
                 body = QLabel(text)
+                body.setTextFormat(Qt.PlainText)
                 body.setWordWrap(True)
                 body.setTextInteractionFlags(Qt.TextSelectableByMouse)
                 note_fl.addWidget(body)
@@ -971,7 +952,8 @@ class ProcessWizardPanel(QWidget):
                 del_btn.clicked.connect(
                     lambda checked=False, _ts=note_ts, _rev=note_rev, _dlg=dialog:
                         self._delete_note(_ts, _rev, _dlg))
-                note_fl.addWidget(del_btn)
+                if note.get("timestamp"):
+                    note_fl.addWidget(del_btn)
 
                 notes_layout.addWidget(note_frame)
 
@@ -988,7 +970,14 @@ class ProcessWizardPanel(QWidget):
             layout.addWidget(QLabel("<i>No hi ha notes anteriors.</i>"))
 
         # === Afegir nova nota ===
-        layout.addWidget(QLabel(f"<b>Afegir nota a [{stage_name}]:</b>"))
+        layout.addWidget(QLabel("Àmbit de la nova nota"))
+        scope=QComboBox()
+        scope.setObjectName("noteScope")
+        if sample:
+            scope.addItem(f"Mostra · {sample} · {stage_name}", "sample")
+        scope.addItem("Etapa · "+stage_name,"stage")
+        scope.addItem("Seqüència · "+Path(seq_path).name,"sequence")
+        layout.addWidget(scope)
 
         # Qui afegeix la nota
         reviewer_layout = QHBoxLayout()
@@ -1029,7 +1018,13 @@ class ProcessWizardPanel(QWidget):
                 dialog.close()
                 return
             self._last_reviewer = reviewer
-            self._save_note(current_idx, reviewer, note)
+            if self.main_window.seq_path!=seq_path:
+                QMessageBox.warning(dialog,"Seqüència diferent","Torna a la seqüència on vas obrir la nota.")
+                return
+            kind=scope.currentData()
+            if not self._save_note(None if kind=="sequence" else current_idx,reviewer,note,
+                                   sample if kind=="sample" else ""):
+                return
             self.main_window.set_status(f"Nota afegida per {reviewer}", 2000)
             dialog.close()
 
@@ -1037,73 +1032,30 @@ class ProcessWizardPanel(QWidget):
 
         dialog.show()
 
-    def _save_note(self, stage_idx: int, reviewer: str, note: str):
-        """Guarda una nota al JSON corresponent.
-
-        SEMPRE funciona: si el JSON no existeix, crea un fitxer de notes separat.
-        """
+    def _save_note(self,stage_idx,reviewer,note,sample=""):
+        """Notes independents dels resultats que es regeneren en reprocessar."""
         from datetime import datetime
         import json
-
-        seq_path = self.main_window.seq_path
-        if not seq_path:
-            QMessageBox.warning(self, "Avís", "No hi ha cap seqüència seleccionada.")
-            return
-
-        data_path = Path(seq_path) / "CHECK" / "data"
-        data_path.mkdir(parents=True, exist_ok=True)
-
-        json_files = {
-            0: "import_manifest.json",
-            1: "calibration_result.json",
-            2: "analysis_result.json",
-        }
-        stage_names = {0: "import", 1: "calibrate", 2: "analyze", 3: "export"}
-
-        filename = json_files.get(stage_idx)
-        stage_name = stage_names.get(stage_idx, "unknown")
-
-        note_entry = {
-            "timestamp": datetime.now().isoformat(),
-            "reviewer": reviewer,
-            "note": note,
-            "stage": stage_name,
-        }
-
+        from hpsec_utils import _atomic_write_json
+        seq=self.main_window.seq_path
+        if not seq or not reviewer.strip() or not note.strip():
+            return False
+        stage={0:"import",1:"calibrate",2:"review",3:"quantify",4:"export",None:"manual"}[stage_idx]
+        dest=Path(seq)/"CHECK"/"data"/"user_notes.json"
+        entry=dict(timestamp=datetime.now().astimezone().isoformat(),reviewer=reviewer.strip(),
+                   note=note.strip(),stage=stage)
+        if sample:
+            entry["sample"]=sample
         try:
-            json_file = data_path / filename if filename else None
-
-            # Si el JSON de l'etapa existeix, afegir la nota allà
-            if json_file and json_file.exists():
-                with open(json_file, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-
-                if "user_notes" not in data:
-                    data["user_notes"] = []
-                data["user_notes"].append(note_entry)
-
-                with open(json_file, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-
-            else:
-                # Si no existeix, guardar a un fitxer de notes general
-                notes_file = data_path / "user_notes.json"
-                if notes_file.exists():
-                    with open(notes_file, 'r', encoding='utf-8') as f:
-                        notes_data = json.load(f)
-                else:
-                    notes_data = {"notes": []}
-
-                notes_data["notes"].append(note_entry)
-
-                with open(notes_file, 'w', encoding='utf-8') as f:
-                    json.dump(notes_data, f, indent=2, ensure_ascii=False, default=str)
-
-            self.main_window.set_status(f"Nota guardada: {stage_name}", 2000)
-            self._update_note_btn()
-
-        except Exception as e:
-            QMessageBox.warning(self, "Error", f"No s'ha pogut guardar la nota: {e}")
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            data=json.loads(dest.read_text(encoding="utf-8-sig")) if dest.exists() else {"notes":[]}
+            data["notes"].append(entry)
+            _atomic_write_json(dest,data,indent=2,ensure_ascii=False,default=str)
+        except Exception as exc:
+            QMessageBox.warning(self,"Nota no desada",str(exc))
+            return False
+        self._update_note_btn()
+        return True
 
     def _delete_note(self, timestamp, reviewer, dialog=None):
         """Esborra una nota per timestamp+reviewer de tots els JSONs."""
@@ -1128,10 +1080,11 @@ class ProcessWizardPanel(QWidget):
                              if not (n.get("timestamp") == timestamp and n.get("reviewer") == reviewer)]
                     if len(notes) < original_len:
                         data["user_notes"] = notes
-                        with open(json_file, 'w', encoding='utf-8') as f:
-                            json.dump(data, f, indent=2, ensure_ascii=False, default=str)
-                except Exception:
-                    pass
+                        from hpsec_utils import _atomic_write_json
+                        _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
+                except Exception as exc:
+                    QMessageBox.warning(self, "Nota no desada", str(exc))
+                    return
 
         # Esborrar del fitxer general
         notes_file = data_path / "user_notes.json"
@@ -1142,8 +1095,8 @@ class ProcessWizardPanel(QWidget):
                 notes = notes_data.get("notes", [])
                 notes_data["notes"] = [n for n in notes
                                        if not (n.get("timestamp") == timestamp and n.get("reviewer") == reviewer)]
-                with open(notes_file, 'w', encoding='utf-8') as f:
-                    json.dump(notes_data, f, indent=2, ensure_ascii=False, default=str)
+                from hpsec_utils import _atomic_write_json
+                _atomic_write_json(notes_file, notes_data, indent=2, ensure_ascii=False, default=str)
             except Exception:
                 pass
 
@@ -1206,8 +1159,8 @@ class ProcessWizardPanel(QWidget):
                 data["warnings_reviews"].append(review_entry)
 
             # Guardar
-            with open(json_file, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
             action = "confirmat" if mark_as_ok else "revisat (nota afegida)"
             logger.info(f"Avís {action} a {json_file.name} per {reviewer}")
@@ -1218,7 +1171,7 @@ class ProcessWizardPanel(QWidget):
     def _collect_warnings(self, data: dict, warning_fields: list, stage_idx: int) -> list:
         """Recull els avisos del JSON en format llegible per guardar com a notes."""
         notes = []
-        stage_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
+        stage_names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar", 4: "Exportar"}
 
         for field in warning_fields:
             value = data.get(field)
@@ -1277,8 +1230,8 @@ class ProcessWizardPanel(QWidget):
             if "warnings_confirmed" in data:
                 del data["warnings_confirmed"]
 
-                with open(json_file, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+                from hpsec_utils import _atomic_write_json
+                _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
                 return True
 
@@ -1293,7 +1246,11 @@ class ProcessWizardPanel(QWidget):
         Layout ESTABLE: status_indicator + note_btn + action_btn + next_step_btn.
         Tots sempre visibles. Només canvien: enabled/disabled, text, color/estil, tooltip.
         """
-        tab_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
+        if hasattr(self,"stages"):
+            self.stages.sync()
+            if self.review_view is not None and not self.review_view.isHidden():
+                return
+        tab_names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar", 4: "Exportar"}
         base_name = tab_names.get(index, "Executar")
         state = self.tab_states[index]
         has_confirmed = self._has_confirmed_warnings(index)
@@ -1301,7 +1258,8 @@ class ProcessWizardPanel(QWidget):
         # Recompte de mostres amb avisos (per al text del resum)
         try:
             from hpsec_warnings import samples_with_issues
-            n_flagged = len(samples_with_issues(self._get_sample_issues(index), "warning"))
+            floor="blocker" if warning_level=="blocker" else "warning"
+            n_flagged = len(samples_with_issues(self._get_sample_issues(index), floor))
         except Exception:
             n_flagged = 0
         _mostres = f"{n_flagged} mostres" if n_flagged != 1 else "1 mostra"
@@ -1349,6 +1307,8 @@ class ProcessWizardPanel(QWidget):
             self._set_status_indicator_style("error")
 
         # === BOTÓ ACCIÓ (sempre visible, disabled quan no aplicable) ===
+        self.action_btn.setVisible(index<3)
+        self.next_step_btn.setVisible(index!=4)
         if state in ("ok", "warning", "error"):
             self.action_btn.setText("\u21BB Refer")
             self.action_btn.setToolTip(f"Tornar a executar {base_name.lower()}")
@@ -1358,11 +1318,11 @@ class ProcessWizardPanel(QWidget):
                 self.tab_states[i] in ("ok", "warning")
                 for i in range(index)
             )
-            self.action_btn.setText("\u25B6 Executar")
+            self.action_btn.setText(base_name)
             self.action_btn.setToolTip(f"Executar {base_name.lower()}")
             self.action_btn.setEnabled(deps_ok)
         elif state in ("pending", "current") and index == 0:
-            self.action_btn.setText("\u25B6 Executar")
+            self.action_btn.setText(base_name)
             self.action_btn.setToolTip(f"Executar {base_name.lower()}")
             self.action_btn.setEnabled(False)
         else:
@@ -1398,6 +1358,22 @@ class ProcessWizardPanel(QWidget):
         else:
             tooltip = "Cal executar l'etapa primer"
 
+        self.next_step_btn.setText(["Verificar","Revisar","Tornar a Revisar","Exportar",""][index])
+        if index==3 and self.main_window.processed_data:
+            can_proceed=not self.main_window.processed_data.get("quantification_pending",True)
+            tooltip="Primer cal quantificar"
+        if index==2 and can_proceed:
+            tooltip="Comprovar les decisions de senyal"
+        if index==3 and can_proceed:
+            tooltip="Obrir la preparació del lliurament"
+        if index==1 and state=="ok":
+            self.status_indicator.setText("Verificació executada")
+        if index==1:
+            tooltip="Obrir Revisar. Si cal, es farà l’anàlisi automàticament."
+        if index==2:
+            self.action_btn.setText("Reanalitzar" if state in ("ok","warning") else "Reintentar")
+            self.action_btn.setToolTip("Repetir l’anàlisi de la seqüència")
+            tooltip="Tornar a les decisions de senyal"
         self.next_step_btn.setEnabled(can_proceed)
         self.next_step_btn.setToolTip(tooltip)
 
@@ -1432,28 +1408,8 @@ class ProcessWizardPanel(QWidget):
         """Actualitza el bot\u00f3 de notes amb comptador."""
         notes = self._load_existing_notes()
         n = len(notes)
-        if n > 0:
-            self.note_btn.setText(f"\U0001f4dd {n}")
-            self.note_btn.setFixedWidth(55)
-            self.note_btn.setToolTip(f"{n} nota{'s' if n > 1 else ''} - Clic per veure")
-            self.note_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #2563EB; color: white; border: none;
-                    border-radius: 4px; padding: 6px; font-size: 13px; font-weight: bold;
-                }
-                QPushButton:hover { background-color: #1D4ED8; }
-            """)
-        else:
-            self.note_btn.setText("\U0001f4dd")
-            self.note_btn.setFixedWidth(40)
-            self.note_btn.setToolTip("Afegir nota o comentari")
-            self.note_btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #6C757D; color: white; border: none;
-                    border-radius: 4px; padding: 6px; font-size: 14px;
-                }
-                QPushButton:hover { background-color: #5A6268; }
-            """)
+        self.note_btn.setText(f"Notes ({n})" if n else "Notes")
+        self.note_btn.setToolTip("Notes i historial de la seqüència")
 
     def _get_stage_data(self, stage_idx: int):
         """Dades del resultat d'una etapa (per calcular avisos per mostra)."""
@@ -1529,7 +1485,7 @@ class ProcessWizardPanel(QWidget):
 
     def _show_error_details(self, stage_idx: int):
         """Mostra els detalls d'un error en un diàleg."""
-        stage_names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar", 4: "Exportar"}
+        stage_names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar", 4: "Exportar"}
         stage_name = stage_names.get(stage_idx, "Desconegut")
 
         # Intentar llegir errors del JSON
@@ -1571,13 +1527,15 @@ class ProcessWizardPanel(QWidget):
 
     def _update_tab_titles(self):
         """Actualitza els títols de totes les pestanyes."""
+        if hasattr(self,"stages"):
+            self.stages.sync()
         for i in range(len(self.TAB_NAMES)):
             self.tab_widget.setTabText(i, self._tab_title(i))
 
             # Color segons estat
             state = self.tab_states[i]
             if state == "ok":
-                self.tab_widget.tabBar().setTabTextColor(i, Qt.darkGreen)
+                self.tab_widget.tabBar().setTabTextColor(i, Qt.darkCyan)
             elif state == "warning":
                 self.tab_widget.tabBar().setTabTextColor(i, Qt.darkYellow)
             elif state == "error":
@@ -1630,12 +1588,13 @@ class ProcessWizardPanel(QWidget):
 
         v2.2.0: actualitza state, refresca la barra d'avisos i el header.
         """
+        if not self._finish_reprocess(3, data):
+            return
         self.main_window.processed_data = data  # data és el analysis_result enriquit
         # Determinar estat segons avisos per mostra (font única)
         self._set_tab_state(3, self._state_from_data(data))
         # Marcar Exportar com a pendent si encara no està fet
-        if self.tab_states[4] not in ("ok", "warning"):
-            self._set_tab_state(4, "pending")
+        self._set_tab_state(4, "pending")
         self._update_warning_bar()
         self._update_header_for_tab(self.tab_widget.currentIndex())
 
@@ -1643,14 +1602,22 @@ class ProcessWizardPanel(QWidget):
         # defecte). Aquest pipeline és la "maduració de dades": deixa els
         # resultats al costat de les dades crues sense prémer Exportar. L'anàlisi
         # fi es fa a banda, llegint aquesta carpeta.
-        self._auto_generate_results(data if isinstance(data, dict) else None)
+        if data.get("needs_review"):
+            self._set_tab_state(3, "warning")
+        else:
+            self._auto_generate_results(data)
         self._process_all_step_done(3, data)
 
     # ------------------------------------------------------------------
     # «Processar tot»: mateix camí que els botons individuals (_execute_stage)
     # ------------------------------------------------------------------
     def _on_process_all_clicked(self):
+        if self._opening_review or self.main_window.busy() or self._process_all:
+            return
         start = next((i for i in range(4) if self.tab_states[i] not in ("ok", "warning")), None)
+        if start in (3,None) and self.pending_signals():
+            self.enter_review()
+            return
         if start is None:
             if QMessageBox.question(
                     self, "Processar tot",
@@ -1660,6 +1627,10 @@ class ProcessWizardPanel(QWidget):
             start = 0
             if self.main_window.imported_data:
                 self.main_window.imported_data["data_deferred"] = True
+        if start == 0:
+            if not self._prepare_reprocess(0):
+                return
+            self._invalidate_later_stages(0)
         self._process_all = True
         self._process_all_launch_seq = self.main_window.seq_path
         # Només compta la finalització de l'etapa que «Processar tot» ha llançat: en
@@ -1685,19 +1656,36 @@ class ProcessWizardPanel(QWidget):
             return
         state = self.tab_states[stage_idx]
         blocked = state == "error"
-        if not blocked and isinstance(data, dict):
-            try:
-                from hpsec_warnings import collect_sample_issues, max_severity_of_issues
-                blocked = max_severity_of_issues(collect_sample_issues(data)) == "blocker"
-            except Exception:
-                pass
-        names = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Quantificar"}
+        from hpsec_workflow import stop_reason
+        try:
+            reason = stop_reason(data)
+            blocked = blocked or bool(reason)
+        except Exception:
+            reason = "No s'han pogut comprovar els bloquejos"
+            logger.exception(reason)
+            blocked = True
+            self._set_tab_state(stage_idx, "error")
+        names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar"}
         logger.info("Processar tot: etapa %s acabada (estat=%s, bloqueig=%s)",
                     stage_idx, state, blocked)
+        if stage_idx==2 and self.pending_signals():
+            self._process_all=False
+            from PySide6.QtCore import QTimer
+            launch=self.main_window.seq_path
+            active=self.main_window.processed_data
+            def show_pending():
+                if self.main_window.seq_path!=launch or self.main_window.processed_data is not active:
+                    return
+                if self.main_window.busy():
+                    QTimer.singleShot(100,show_pending)
+                else:
+                    self.enter_review()
+            QTimer.singleShot(100,show_pending)
+            return
         if blocked:
             self._process_all = False
             self.main_window.set_status(
-                f"Processar tot aturat a {names[stage_idx]}: bloqueig o decisió pendent", 10000)
+                f"Processar tot aturat a {names[stage_idx]}. {reason or 'Decisió pendent'}", 10000)
             return
         if stage_idx >= 3:
             self._process_all = False
@@ -1716,7 +1704,7 @@ class ProcessWizardPanel(QWidget):
         QTimer.singleShot(100, _run_next)
 
     def _auto_generate_results(self, data=None):
-        """Genera automàticament Excels + SUMMARY a SEQ/RESULTATS/ (mode silent).
+        """Genera automàticament el paquet FAIR i el PDF a SEQ/RESULTATS/ (mode silent).
 
         Reutilitza l'auto-generació de l'ExportPanel (que ja escriu a RESULTATS/ +
         CHECK/). En mode silent no obre diàlegs i s'atura sol si la quantificació
@@ -1728,7 +1716,103 @@ class ProcessWizardPanel(QWidget):
                 self.export_panel._run_generate(
                     silent=True, seq_path=(data or {}).get("seq_path"), processed_data=data)
         except Exception as e:
-            logger.warning("Auto-generació de resultats fallida: %s", e)
+            logger.exception("Auto-generació de resultats fallida")
+            self._process_all = False
+            self._set_tab_state(4, "error")
+            self.main_window.set_status(f"No s'ha pogut generar el lliurament. {e}", 15000)
+
+    def pending_signals(self):
+        from gui.models.decisions import check
+        from hpsec_review import queue
+        data=self.main_window.processed_data
+        try:
+            check(data,self.main_window.seq_path)
+        except ValueError:
+            return None
+        return sum(not task.advisory and task.stage in ("verify","analyze")
+                   for task in queue(data))
+
+    def request_review(self):
+        """Entrada explícita des de la barra. Obrir una SEQ mai inicia el càlcul."""
+        if self._opening_review or self.main_window.busy() or self._process_all:
+            return
+        if self.pending_signals() is not None:
+            self.enter_review()
+            return
+        if self.tab_states[1] not in ("ok","warning") or self._is_hard_blocked(1):
+            self.leave_review(1)
+            self.main_window.set_status("Cal completar Verificar abans de revisar les mostres.",7000)
+            return
+        if self.tab_widget.currentIndex()!=1:
+            self.leave_review(1)
+            self.main_window.set_status("Comprova la verificació i prem Revisar per continuar.",7000)
+            return
+        self._go_next_step()
+
+    def _open_after_verification(self,force=False):
+        if self._opening_review or self.main_window.busy() or self._process_all:
+            return
+        if self.tab_states[1] not in ("ok","warning") or self._is_hard_blocked(1):
+            self.main_window.set_status("Resol els bloquejos de Verificar.",6000)
+            return
+        if not force and self.pending_signals() is not None:
+            self.enter_review()
+            return
+        if not self._prepare_reprocess(2):
+            return
+        self._opening_review=self.main_window.seq_path
+        self.leave_review(2)
+        self.stages.sync()
+        self._execute_stage(2)
+        if self.tab_states[2]=="error" and not self.main_window.busy():
+            self._opening_review=None
+            self.stages.sync()
+
+    def _review_after_worker(self,launch,active):
+        from PySide6.QtCore import QTimer
+        if launch!=self.main_window.seq_path or active is not self.main_window.processed_data:
+            return
+        if self.main_window.busy():
+            QTimer.singleShot(100,lambda:self._review_after_worker(launch,active))
+        else:
+            self.enter_review()
+
+    def enter_review(self):
+        if self.main_window.busy():
+            return
+        from .decision_view import DecisionView
+        if self.review_view is None:
+            self.review_view=DecisionView(self)
+            self.layout().addWidget(self.review_view,1)
+            self.review_view.hide()
+        try:
+            self.review_view.reload()
+        except ValueError as exc:
+            self.main_window.set_status(str(exc),8000)
+            self.stages.sync()
+            return
+        for b in (self.status_indicator,self.pdf_btn,self.process_all_btn,
+                  self.action_btn,self.next_step_btn):
+            b.hide()
+        self.tab_widget.hide()
+        self.review_view.show()
+        self.note_btn.show()
+        self._update_note_btn()
+        self.stages.sync()
+
+    def leave_review(self,slot=None):
+        active=self.review_view is not None and not self.review_view.isHidden()
+        if active:
+            self.review_view.hide()
+            for b in (self.status_indicator,self.note_btn,self.process_all_btn,self.next_step_btn):
+                b.show()
+            self.pdf_btn.setVisible(self.tab_states[2] in ("ok","warning"))
+        if slot is not None:
+            self.tab_widget.setCurrentIndex(slot)
+        if active:
+            self.tab_widget.show()
+            self._update_header_for_tab(self.tab_widget.currentIndex())
+        self.stages.sync()
 
     def _go_to_dashboard(self):
         """Torna a la llista de seqüències."""
@@ -1742,7 +1826,19 @@ class ProcessWizardPanel(QWidget):
 
         seq_name = os.path.basename(seq_path)
 
+        if self.review_view is not None:
+            self.leave_review()
+            self.review_view.deleteLater()
+            self.review_view=None
         # IMPORTANT: Reset tots els panels abans de carregar nova SEQ
+        old_dialog=getattr(self,"_notes_dialog",None)
+        if old_dialog is not None:
+            try:
+                old_dialog.close()
+            except RuntimeError:
+                pass
+            self._notes_dialog=None
+        self._opening_review=None
         self._reset_all_panels()
 
         # Actualitzar header (amb badge siblings si aplica)
@@ -1789,6 +1885,8 @@ class ProcessWizardPanel(QWidget):
             (i for i, s in enumerate(self.tab_states) if s in ("warning", "pending", "current")),
             4  # Tot completat → anar a Exportar
         )
+        if first_needs_attention==2 and self.pending_signals() is None:
+            first_needs_attention=1
         self.tab_widget.setCurrentIndex(first_needs_attention)
         self._update_header_for_tab(first_needs_attention)
 
@@ -1798,6 +1896,9 @@ class ProcessWizardPanel(QWidget):
         self.import_panel.load_from_dashboard(seq_path)
 
         self.sequence_loaded.emit(seq_path)
+        if first_needs_attention==2 and self.pending_signals() is not None:
+            self.enter_review()
+
 
         # Regla 3: obrir una SEQ no executa cap etapa. Les pendents es mostren
         # «Pendent» fins que es prem «Executar» o «Processar tot».
@@ -1828,6 +1929,9 @@ class ProcessWizardPanel(QWidget):
         """Reseteja tots els panels quan es carrega una nova SEQ."""
         self.main_window.imported_data = None
         self.main_window.calibration_data = None
+        self._previous_results = None
+        self._process_all = False
+        self._process_all_expect = None
         self.main_window.processed_data = None
         self.main_window.review_data = None
         self.main_window.review_completed = False
@@ -1979,20 +2083,13 @@ class ProcessWizardPanel(QWidget):
                 if ana_path.exists():
                     with open(ana_path, 'r', encoding='utf-8') as f:
                         ana_data = json.load(f)
+                    from hpsec_results import invalidate_stale
+                    invalidate_stale(ana_data, seq_path)
                     pending = ana_data.get("quantification_pending")
-                    if pending is False:
-                        states[3] = "ok"
-                    elif pending is True:
-                        states[3] = "pending"
-                    else:
-                        # Legacy: cap flag. Positive signal = alguna mostra té concentration_ppm_direct
-                        samples_grouped = ana_data.get("samples_grouped", {})
-                        any_quant = any(
-                            isinstance(sg, dict) and sg.get("quantification")
-                            and sg["quantification"].get("concentration_ppm_direct") is not None
-                            for sg in samples_grouped.values()
-                        )
-                        states[3] = "ok" if any_quant else "pending"
+                    states[3] = ("pending" if pending is not False else
+                                 "warning" if ana_data.get("needs_review") else "ok")
+                    if states[3] != "ok":
+                        states[4] = "pending"
             except Exception as e:
                 logger.warning(f"Error detectant quantify state: {e}")
 
@@ -2357,6 +2454,8 @@ class ProcessWizardPanel(QWidget):
 
     def _on_import_completed(self, data):
         """Callback quan import completa."""
+        if not self._finish_reprocess(0, data):
+            return
         self.action_btn.setEnabled(True)
 
         if data and data.get('success'):
@@ -2379,6 +2478,8 @@ class ProcessWizardPanel(QWidget):
 
     def _on_delay_corrected(self):
         """Delay corregit al MasterFile — tornar a Importar i reimportar."""
+        if not self._prepare_reprocess(0):
+            return
         self._invalidate_later_stages(0)
         self.main_window.imported_data = None
         self.main_window.set_status("Delay corregit — reimportant...", 5000)
@@ -2387,6 +2488,8 @@ class ProcessWizardPanel(QWidget):
 
     def _on_calibrate_completed(self, data):
         """Callback quan calibració completa."""
+        if not self._finish_reprocess(1, data):
+            return
         self.action_btn.setEnabled(True)
 
         if data:
@@ -2406,13 +2509,19 @@ class ProcessWizardPanel(QWidget):
         self._process_all_step_done(1, data)
 
     def _on_analyze_completed(self, data):
+        launch=self._opening_review
+        self._opening_review=None
+        if launch and launch!=self.main_window.seq_path:
+            return
         """Callback quan anàlisi completa."""
+        if not self._finish_reprocess(2, data):
+            return
         self.action_btn.setEnabled(True)
 
         if data and data.get('success'):
             self._set_tab_state(2, self._state_from_data(data))
-            if self.tab_states[4] not in ("ok", "warning"):
-                self._set_tab_state(4, "pending")
+            self._set_tab_state(3, "pending")
+            self._set_tab_state(4, "pending")
             self._update_header_for_tab(self.tab_widget.currentIndex())
             self.pdf_btn.setVisible(True)
         else:
@@ -2421,6 +2530,8 @@ class ProcessWizardPanel(QWidget):
 
         self._update_warning_bar()
         self._process_all_step_done(2, data)
+        if launch and data and data.get("success"):
+            self._review_after_worker(launch,self.main_window.processed_data)
 
     def _on_wizard_pdf(self):
         """Delega generació PDF al panell d'anàlisi."""
@@ -2429,7 +2540,11 @@ class ProcessWizardPanel(QWidget):
 
     def _on_export_completed(self, data):
         """Callback quan l'exportació completa."""
-        self._set_tab_state(4, "ok")  # v2.2.0: Exportar és tab 4
+        if data.get("errors"):
+            self._set_tab_state(4, "error")
+            self.main_window.set_status("Lliurament incomplet. " + " · ".join(map(str, data["errors"])), 15000)
+            return
+        self._set_tab_state(4, "ok")
         self.process_completed.emit(data)
         self._update_header_for_tab(4)
 

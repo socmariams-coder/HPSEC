@@ -1344,3 +1344,129 @@ l'històric) i que el botó només substitueix l'entrada de la 309 (les altres 5
 dues del supòsit anterior, que ara passen (test executat de nou: 8/8). Dades3 intacte.
 
 **Pendent.** Res d'aquest encàrrec. 257 (MasterFile truncat) segueix sense tocar.
+
+## 2026-12-18 · Fase 1 de robustesa, només sobre còpia
+
+**Motiu.** Evitar pèrdues de decisions, èxits aparents i resultats diferents segons la via de processament.
+
+**Canvis.** Contractes d'etapa, persistència, historial i control de tasques a hpsec_workflow. Canvis a hpsec_import, hpsec_calibrate, hpsec_analyze, hpsec_reset, hpsec_fair_batch, finestra principal, SequenceState, tauler, assistent, panells i workers. Documentació a WORKING_NOTES, FLUX_DADES i ESTAT_FUNCIONALITATS.
+
+**Proves.** test_robustesa_audit i test_fase1 amb dades temporals. Comparació abans i després, recàrrega completa i diferida de 83 rèpliques, 82 amb àrees i ppm i 81 amb pic UV. Cap diferència als camps comparats al final. 309 etapa a etapa i Processar tot coincideixen. El lot real deixa 297 i 287 BP per revisar a Analitzar, 293 CAL a Verificar, i 309 analitzada sense quantificar. El KHP2 de 309 continua donant 11,48 i 11,52 ppm en la prova de rèpliques amb la recta activa. No s'ha resolt el desajust científic.
+
+## Fase 2 · Decisions DOC i règim instrumental (còpia de treball)
+
+Motiu. Evitar aplicar una recta incompatible i unificar la decisió de rèplica entre pantalla, fitxer i exportació.
+
+Canvis. hpsec_results, hpsec_analyze, hpsec_calibrate i hpsec_workflow, estat de seqüència i panells Manteniment, Calibració global, Analitzar, Quantificar i assistent. Sortides hpsec_fair, hpsec_fair_batch, hpsec_reports i hpsec_samples_db.
+
+Proves. test_fase2 registra deu casos al controlador test_robustesa_audit. La prova de reobertura de fase 1 contrasta ara les mateixes ppm de R2 per rèplica i verifica l'absència de ppm finals sense autorització. Es manté la discrepància coneguda de l'assaig diagnòstic de la 309. Pilot aïllat de 287, 293, 297 i 309. Vegeu Informe.html i els logs a la carpeta superior per al detall de les comprovacions.
+
+Pendent. Validació científica dels intervals i de les rectes, discrepància COLUMN–BP, canvis dins d'un dia i política d'ús del patró local. Sense desplegament ni reprocessament dels originals.
+
+## Incidències i règim de resposta analítica · còpia de fase 2
+
+Motiu. Permetre documentar incidències sense forçar causalitat, distingir el règim de resposta analítica i conservar les eines d'edició. Corregida la pèrdua de l'estructura areas.DOC i d'àrees DAD en aplicar una composició.
+
+Fitxers. hpsec_incidents.py, hpsec_calibrate.py, hpsec_config.json, hpsec_results.py, gui/widgets/incidents_dialog.py, maintenance_panel.py, dashboard_panel.py, quantify_panel/panel.py, analyze_panel/panel.py i composition_dialog.py. Proves a test_incidencies.py i test_robustesa_audit.py.
+
+Resultats. Reproducció inicial de la pèrdua de DOC, quatre proves focalitzades, diàlegs Qt sobre registre temporal i pilot de 83 rèpliques de 287, 293, 297 i 309 amb les mateixes àrees, màxims i ppm. A la 297, reparació i reversió de LQ0462 i composició, reobertura i comprovació FAIR de LQ0464. Resultat de la bateria i comparativa a ../Incidencias/Informe.html. Pendent de validació científica dels criteris d'acceptació i de la separació entre àrees de diagnòstic i definitives. Sense commit.
+
+## Rellotge d'injecció i mitjana DOC · còpia experimental, motor 3
+
+1. El manifest complet i el diferit comparteixen el constructor del rellotge. La lectura immediata respecta les files desades. No es canvien el MasterFile ni el DAD.
+2. En analitzar, hpsec_temporal.attach incorpora provenance.timeline amb la línia HPLC, la referència temporal absoluta, l'interval de files TOC, les hores, la cadència, l'origen i els motius de revisió. El temps local es conserva. origin_s és la diferència entre el rellotge TOC de la finestra i el de la injecció. No és un retard físic. En BP es mantenen les etiquetes KHP de provenance.alignment. En COLUMN el shift ja aplicat només es trasllada al temps natiu quan es verifica que les intensitats originals netes reprodueixen la traça processada.
+3. comparison.doc.timeline informa del Pearson, la cobertura, el desplaçament entre talls i el residual diagnòstic. El residual no s'aplica. Els paràmetres a temporal_model són provisionals. Un error d'assignació no autoritza la mitjana. Reanalitzar els resultats antics sense rellotge. No tornar a quantificar a partir d'una mitjana antiga.
+4. Quantificar conserva diagnòstics individuals, decisió i contribuents. mean_trace conté segments sobre la unió dels temps natius en suport comú. Amb continuïtat, integrar la traça comuna. Amb interrupcions internes, conservar la mitjana de les àrees individuals, que poden incloure trapezis sobre buits. common_areas i common_area_change_pct són el contrast, no una imputació de carboni. Si la diferència supera el llindar d'àrea, cal revisió. No usar la coincidència global per validar fraccions ni el règim de resposta. Selecció manual, reparació i composició continuen disponibles.
+5. Les taules i els diàlegs Qt utilitzen la mateixa procedència i projecten la segona traça a l'origen de la primera. Les marques de timeout es conserven, i la composició torna a la graella de destinació. No hi ha cap pas de confirmació nou. Informació del pilot a ../Temporal/Informe.html.
+
+Proves. Comparació d'importació i manifest en 270, 286 i 303. Pilot de 83 rèpliques amb 287, 293, 297 i 309. En 287 passen cinc mostres pendents a mitjana simulant l'aprovació de la recta posterior, amb canvis petits a les ppm de mitjanes anteriors per integració en suport comú. Sense modificacions en els màxims, les àrees ni les ppm individuals. Continua la incidència de calibració de 309. Cap commit.
+
+## Planificació HPSEC · 2026-12-21
+
+Planificador de recàrregues en còpia. hpsec_planner.py, hpsec_config.json, gui/main_window.py, gui/widgets/sequence_planner.py, gui/widgets/config_panel.py, test_planner.py i test_robustesa_audit.py. Corregit també el límit exacte de cicle en la predicció antiga. Nou càlcul per nombre de mostres, blancs MQ en BP i alternativa d’hora. Pilot de 83 rèpliques sense canvis numèrics. Nou proves del planificador i GUI en ambdós modes. Pendent validar plantilles i marges al laboratori. Es manté la incidència de calibració de 309. Vegeu ../Planificador/Informe.html.
+
+
+## Mitjana DOC · motor 4 · 2026-12-21
+
+Corregida la incoherència del motor 3 en mitjanes interrompudes. hpsec_results.py, hpsec_temporal.py, hpsec_version.py, gui/widgets/quantify_panel/panel.py, test_temporal.py i test_fase2.py. La ruta de manteniment de la còpia apunta a HPSEC_areas. Pilot de 83 rèpliques, sense canvis individuals, de màxims ni de KHP. Amb autorització de prova per a la recta posterior, només canvien les ppm finals de LQ0464–LQ0467 de 297. Àrea total entre −1,50 % i −1,58 %. Repetit el bloc amb la prova de manca de traces després de suprimir el camí antic. 432 comprovacions correctes i una fallada coneguda de calibratge KHP2 de 309. Sense validació científica del carboni perdut. Cap migració, commit ni canvi als originals. Vegeu ../Areas/Informe.html.
+
+
+## Selecció DOC · motor 5 · 2026-12-21
+
+Selecció DOC abans de la quantificació. hpsec_results, hpsec_temporal, hpsec_analyze, hpsec_fair, hpsec_version, analyze_panel (panel, composition_dialog, repair_dialog), test_fase2, test_incidencies i test_temporal. Ruta local de manteniment adaptada a la còpia. En 83 rèpliques de 309, 297, 287 BP i 293 CAL es mantenen màxims, àrees individuals, KHP i ppm de les mostres ambientals. MQ i MQ1 de 297 canvien en excloure buits de la rèplica única. Prova real de selecció, composició i retorn al promig a LQ0464 i reparació reversible de LQ0462. Bateria de 58 proves amb una incidència coneguda a 309. Bloc repetit 164/164 i proves específiques 27/27. Sense migració ni commit. Vegeu ../Seleccion/Guia.html.
+
+
+## DOC Direct i patrons KHP · còpia de desenvolupament · 2026-12-21
+
+Corregir l'ús de la referència anterior a la reparació i les discrepàncies entre Verificar i Analitzar. Fitxers hpsec_calibrate, hpsec_results, hpsec_khp, hpsec_analyze, hpsec_warnings, hpsec_reports, hpsec_fair_batch, hpsec_qc_linia_base, _verificacio/qc_linia_base_totes, els panells d'anàlisi, verificació i calibració global, test_robustesa_audit, test_incidencies i test_motor_khp. Configuració local redirigida a la còpia.
+
+Punt de partida HPSEC_regimen. Treball exclusiu a HPSEC_unificado. Dades de prova a les còpies temporals de la còpia Dades3. No s'han aprovat rectes, canviat règims ni editat les dades originals.
+
+- hpsec_results.curve_context és la decisió per a DOC Direct. Comprova data d'adquisició, mètode, règim, origen, vigència, incidències i coeficients. Una recta posterior o un patró posterior necessita motiu i autorització per seqüència. Cap pas a la recta local si falta referència. Les consultes de catàleg sense context només serveixen per a l'històric.
+- hpsec_khp projecta el rellotge del continu a l'eix natiu mitjançant clock_targets. El pic de Verificar conserva finestra, rèpliques, àrea, reparació, ancoratge i intervals invàlids. El KHP no informa ppm de mostra ni fa servir l'àrea total. El control de recuperació aplica pendent, intercept i volum. Es conserven els límits de QC configurats. Revisar-ne l'adequació abans de l'ús rutinari.
+- L'ajust SEQ_CAL presenta els punts pendents desmarcats. Una rèplica amb recàrrega dins la finestra no pot aportar àrea. La previsualització de la línia base no escriu ni publica ppm. Les decisions de la GUI sobre l'ajust temporal no s'apliquen al registre fins a l'acció explícita corresponent.
+
+Casos clau. A la 303 R2, el màxim passa de 5,80 a 23,35 min en l'eix natiu. Àrea proposada 5214,59 en lloc de 13662,48. Canvien 14 àrees diagnòstiques per l'alineació. A la 304 KHP05 només es proposa R2, 322,39. La 305 conserva els dos pics de 0,25 ppm. La 306 té els dos nivells baixos sense proposta. La 309 continua sense recta compatible. En 19 seqüències, 41 ppm provisionals idèntiques, cap definitiva. Taules a ../Unificado. El continu i la finestra nativa de 303 donen àrees diferents i cal revisar-les. Pendent també el balanç de fraccions, fora d'aquest canvi.
+
+Bateria final en 11 blocs aïllats. 58 proves, 456 comprovacions, 456 correctes, 0 fallades i 0 fallades conegudes.
+
+## 21/12/2026 · Repartiment proporcional del DOC a COLUMN
+
+Còpia HPSEC_fracciones. El motor aplica la recta una vegada al total de la traça escollida. Cada ppm parcial és el total calibrat multiplicat per l’àrea de la finestra i dividit per l’àrea total operativa. Sense renormalitzar. Les subzones es mostren dins del pare, excloses del balanç. El romanent inclou els límits d’integració i la zona exterior. Àrees incompletes o incompatibles impedeixen el desglossament. BP, integració, blancs i corbes sense canvis.
+
+Quantificar llegeix el repartiment del motor per rèplica i per senyal final. En reobrir un resultat amb el càlcul antic es demana tornar a quantificar. Cap aprovació automàtica. Els diagnòstics de rèplica són provisionals quan no hi ha resultat vàlid.
+
+41 proves correctes. Comparativa a ../Reparto/Informe.html i CSV. 11 seqüències, 215 rèpliques, 48 pics KHP sense canvis de posició ni àrea. 12 mostres COLUMN en simulació amb ppm provisionals. LQ0464 passa de 3,117018 a 3,467228 ppm assignades més 0,014954 ppm sense assignar. Total invariant de 3,482183 ppm. Cap clic afegit al flux ordinari ni escriptura als originals. Pendent validar la contribució dels blancs en LMW.
+## 21/12/2026 · Finestres DOC de COLUMN i comparació amb BP
+
+Còpia HPSEC_ventanas. hpsec_windows integra per segments i talla els trapezis als límits configurats. Es distingeixen les àrees anterior, posterior i entre finestres, la cobertura per zona i els buits interns en segons. El temps sense cobertura no genera àrea. La previsualització respecta el factor de buit del model temporal. Quantificar usa la traça escollida i les àrees diagnòstiques per rèplica. En reobrir resultats antics amb traça cal tornar a quantificar. DAD i integració BP es mantenen.
+
+Comparativa a ../Ventanas/Informe.html i CSV. 11 seqüències abans/després, 215 rèpliques, 155 àrees preliminars modificades en ometre ponts, 48 pics KHP intactes. 11 mostres COLUMN amb les mateixes ppm provisionals. Tanca el balanç de 22 grups de subzones. LQ0194 de 288 passa a revisió per LMW (15,064 %). Cap canvi de llindar. Sense clics afegits al flux ordinari, cal revisar aquesta mostra. Cap escriptura als originals. 47 proves correctes.
+
+La comparativa externa inclou 19 seqüències, 37 parelles candidates per identificador i 12 comparacions quantificables de 11 mostres. Dues referències BP per a LQ0208. Cap aprovació o publicació.
+## 21/12/2026 · Revisió de cims, flancs i mostres pendents
+
+Còpia HPSEC_picos. Analitzar filtra les mostres pendents de decisió DOC amb resolve_signal i navega entre les files visibles. El detall afegeix la profunditat respecte del màxim i el contrast local respecte del menor dels dos màxims veïns. Els llindars i les decisions científiques es mantenen. El diàleg de cims evita preseleccionar un fals positiu automàtic i conserva el descart si falla la reparació.
+
+Flanc aplica una interpolació lineal manual entre dues ancores mesurades d'una rèplica DOC Direct de mostra. Previsualització i motiu, original conservat, historial, recalcul de les àrees i comparacions i opció de desfer. No travessa buits ni recàrregues, no descarta avisos ni edita composicions actives. Una intervenció activa per rèplica. Es conserva el mecanisme d'invalidació de la quantificació de seqüència.
+
+Referències a ../Picos/Informe.html, Alertas.csv, Areas.csv, Resultados.csv i Replicas.csv. 19 seqüències, 167 rèpliques de mostra, 82 màxims KHP, 53 proves correctes. Sense intervenció les àrees, els màxims i les ppm no canvien. Cap clic afegit al flux ordinari. Prova Qt sense pantalla de la 297 amb selecció de 3 pendents i edició de prova sobre LQ0464 R1, desada en carpeta temporal, reoberta i desfeta. Cap escriptura als originals. Pendent validar els criteris de detecció amb exemples classificats.
+## 21/12/2026 · Simetria original i edició de dues orelles
+Còpia HPSEC_orejas. Es mostra la correlació d’espill i la classe inicial del detector existent. La detecció requereix una vall al cim. No canvien llindars ni bloquejos. A Flanc es pot seleccionar PCHIP local i dos intervals disjunts en una sola intervenció reversible. Cada interval utilitza les dues ancores i un punt exterior mesurat a cada costat. Es conserven la recta per defecte, la previsualització, el motiu i l’historial. Cap clic afegit al flux ordinari.
+
+Comparativa a ../Orejas/Simetria.csv i Control.csv. 288 i 297, vuit positius i una excepció concordants amb la revisió manual. Sense edició, mateixes àrees, KHP, avisos i ppm. 56 proves correctes. Prova Qt en còpia temporal de LQ0464 R1, dos trams, sis punts, àrea 1124,4116 a 1124,5518. Reobertura i reversió exactes. No és una validació científica de la reconstrucció. Cap escriptura als originals.
+
+
+## Motor 6 · DOC Direct natiu i reparació per rèplica · 2026-12-21
+
+Còpia HPSEC_nativa a partir d’HPSEC_orejas. Cas de regressió 297 LQ0462. En acceptar una reparació, la ruta anterior canviava de la intensitat nativa amb el temps traslladat a la intensitat interpolada amb dues màscares de cobertura. S’excloïen 180 i 181 s addicionals. La mitjana passava de 1246,32 a 1245,72. Amb el motor 6 conserva els nusos i arriba a 1267,02. No equival a conèixer l’àrea física de la mostra sense artefacte.
+
+Regressions de rellotge, suport, desfer i canals a test_native.py. Reprocessament aïllat de 19 seqüències, simulacions de l’editor Qt en memòria i taules a ../Nativa. No s’han aprovat rectes ni modificat els criteris de calibratge, detecció, factor 0,85, simetria o residual. Les proves de l’editor utilitzen les quatre seqüències amb parelles a revisar. Queda pendent la validació científica dels ancoratges i l’alçada en COLUMN.
+
+Fitxers de càlcul i sortida · hpsec_native, hpsec_temporal, hpsec_analyze, hpsec_flank, hpsec_reports, hpsec_fair, hpsec_viewer_build i hpsec_version. Panell d’anàlisi i diàlegs de reparació, flanc i composició. Proves a test_native i test_robustesa_audit. Documentació a FLUX_DADES, ESTAT_FUNCIONALITATS i WORKING_NOTES.
+
+Sense edició, les decisions i àrees seleccionades coincideixen als 203 grups. En 56 rèpliques de mostra el diagnòstic individual usa ara temps traslladats sense remostreig. Diferència màxima relativa de l’àrea total del diagnòstic 1,31 %. Les 82 rèpliques KHP mantenen els pics. En 14 reparacions de prova es conserva la cobertura individual i en les 7 mitjanes la graella és idèntica. Cap clic afegit al flux ordinari. Cap escriptura a les dades originals. Proves i limitacions a ../Nativa/Informe.html.
+
+
+## 2026-12-21 · Fase 3 · Motor 7 i arquitectura de Revisió DOC
+
+Còpia de desenvolupament a partir del motor 6. Unificar els avisos de forma i evitar que un avís informatiu es torni a mostrar com a bloqueig. Es conserva el factor i la tria d'ancoratges. El diagnòstic de TOC Direct cru i l'edició del net natiu són operacions diferents. Verificar no integra automàticament una paràbola sobre el patró. Una recta posterior del mateix règim continua requerint decisió explícita.
+
+Fitxers de motor i proves · hpsec_shape, hpsec_config.json, hpsec_version, hpsec_analyze, hpsec_calibrate, hpsec_warnings, hpsec_workflow, hpsec_results, hpsec_flank, hpsec_review, test_shape i test_robustesa_audit. Interfície · process_wizard_panel, review_queue i analyze_panel (panel, _helpers i repair_dialog). Documentació · ARQUITECTURA_GUI, FLUX_DADES, WORKING_NOTES i ESTAT_FUNCIONALITATS.
+
+75 proves específiques correctes. Primer intent de bateria amb versions barrejades, fallada al bloc temporal. Repetició completa en versió congelada, 58 blocs en processos separats, 436 comprovacions funcionals i 58 guardes sense canvis, sense fallades ni omissions. Comparació amb 841 finestres del conjunt previ de 54 seqüències, incloses 28 no avaluables. Prova integrada amb 19 seqüències, 84 mostres i 82 rèpliques de KHP. Es retenen tres mitjanes per revisar el cim i el KHP1 de la 293 per revisar els flancs. La 288 LQ0199 permet usar R1 després de la reparació i conserva l'exclusió de R2. LQ0200 roman pendent. Les 37 ppm provisionals i 15 recuperacions es contrasten amb càlcul independent simulant l'aprovació en memòria. No s'ha aprovat cap patró ni recta. Evidències i taules a ../Fase3/Informe.md. Pendents el disseny integral de la interfície i la validació final de les sortides.
+
+## 2026-12-21 · Fase 4 · Còpia de treball
+
+Redisseny per separar inventari, acció següent, decisió i lliurament. Canvis a gui/main_window, models worklist, decisions i sequence_state, tema, studio, chevron.svg, workdesk, decision_view, dashboard, assistent, review_queue, anàlisi, calibració i exportació. hpsec_analyze incorpora la versió del motor en memòria. test_studio registrat a test_robustesa_audit.
+
+58 blocs sobre la còpia congelada, 437 comprovacions funcionals i 58 guardes sense errors. Després dels últims ajustos visuals i de lectura, 82 proves específiques i recorreguts Qt sobre còpies. 297 sense diferències analítiques i lot 309 pendent de quantificar. Detall a ../Fase4/Informe.md. Pendents la prova d’ús en pantalla real i la llegenda d’una figura de l’informe 309. Sense commit.
+
+## 2026-12-21 · Revisar com a quart pas
+
+Barra de sis passos amb stage_bar, studio, process_wizard_panel, decision_view, main_window, analyze_panel, quantify_panel i export_panel. Sense accés lateral, amb aturada automàtica per seleccions pendents i invalidació de ppm en editar. Test nou a test_studio. 437 comprovacions funcionals i 61 guardes a la versió congelada després de repetir dos blocs amb l’índex aïllat. 83 proves específiques i recorregut 297 a la versió de lliurament. Detall a ../Fase4b/Informe.md. Sense commit.
+
+## Fase 4c · Cinc passos i assignació DOC (versió de treball)
+
+Importar → Verificar → Revisar → Quantificar → Exportar. En avançar des de Verificar, l'anàlisi pendent s'executa en segon pla. Obrir una seqüència no la reprocessa. La cua mostra el progrés i les notes es poden associar a la mostra.
+El manifest individual conserva les files i els temps finals de DOC Direct per rèplica, després del reajust BP si escau. L'actualització de 4-TOC_CALC requereix una acció explícita a Importar i crea una còpia de seguretat. Els grups i els manifestos antics sense mapa no admeten aquesta operació. No s'ha aprovat cap recta ni canvi de règim.

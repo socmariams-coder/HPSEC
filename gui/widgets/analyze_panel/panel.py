@@ -48,7 +48,7 @@ from gui.styles.charts import (
     SIGNAL_COLORS, REPLICA_COLORS, style_ax as _shared_style_ax,
 )
 
-from hpsec_analyze import analyze_sequence, save_analysis_result, load_analysis_result
+from hpsec_analyze import load_analysis_result
 from gui.widgets.styles import (
     COLOR_SUCCESS, COLOR_WARNING, COLOR_ERROR,
     apply_panel_layout, create_empty_state_widget
@@ -388,7 +388,7 @@ class AnalyzePanel(QWidget):
         nav_row = QHBoxLayout()
         nav_row.setSpacing(4)
 
-        nav_btn_style = ("QPushButton { border: 1px solid #CED4DA; border-radius: 3px;"
+        nav_btn_style = ("QPushButton { background:white;color:#185560;border: 1px solid #CED4DA; border-radius: 3px;"
                          " padding: 4px 10px; font-size: 11px; }"
                          "QPushButton:hover { background: #E9ECEF; }")
         action_btn_style = ("QPushButton { border: 1px solid {c}; border-radius: 3px;"
@@ -404,16 +404,21 @@ class AnalyzePanel(QWidget):
 
         self._review_repair_btn = QPushButton("Reparar pic")
         self._review_repair_btn.setStyleSheet(
-            "QPushButton { border: 1px solid #E67E22; border-radius: 3px;"
-            " padding: 4px 10px; font-size: 11px; color: #E67E22; }"
+            "QPushButton { background:white;border: 1px solid #E67E22; border-radius: 3px;"
+            " padding: 4px 10px; font-size: 11px; color: #944708; }"
             "QPushButton:hover { background: #FEF9E7; }")
         self._review_repair_btn.clicked.connect(self._on_review_repair)
         nav_row.addWidget(self._review_repair_btn)
+        self._flank_btn = QPushButton("Flanc")
+        self._flank_btn.setStyleSheet(nav_btn_style)
+        self._flank_btn.setToolTip("Corregir o desfer un tram local del DOC Direct")
+        self._flank_btn.clicked.connect(self._edit_flank)
+        nav_row.addWidget(self._flank_btn)
 
         self._review_compose_btn = QPushButton("Composar")
         self._review_compose_btn.setStyleSheet(
-            "QPushButton { border: 1px solid #3498DB; border-radius: 3px;"
-            " padding: 4px 10px; font-size: 11px; color: #3498DB; }"
+            "QPushButton { background:white;border: 1px solid #3498DB; border-radius: 3px;"
+            " padding: 4px 10px; font-size: 11px; color: #14608a; }"
             "QPushButton:hover { background: #DBEAFE; }")
         self._review_compose_btn.clicked.connect(self._on_review_compose)
         nav_row.addWidget(self._review_compose_btn)
@@ -446,6 +451,11 @@ class AnalyzePanel(QWidget):
         nav_row.addWidget(self._review_next_btn)
 
         review_layout.addLayout(nav_row)
+        self._doc_decision = QLabel()
+        self._doc_decision.setWordWrap(True)
+        self._doc_decision.setTextFormat(Qt.PlainText)
+        self._doc_decision.setStyleSheet("background:#e5f3f1;color:#124c49;padding:6px;border-radius:4px")
+        review_layout.addWidget(self._doc_decision)
 
         # === REVIEW CONTENT (single chart, no tabs) ===
         # v2.2.0+: pestanyes Cromatograma|Comparar eliminades; el panell mostra
@@ -659,8 +669,15 @@ class AnalyzePanel(QWidget):
         # Filtre: mostrar només les mostres amb avisos/errors
         self._only_issues_cb = QCheckBox("Només mostres amb avisos")
         self._only_issues_cb.setStyleSheet("font-size:11px; padding:2px 4px;")
-        self._only_issues_cb.toggled.connect(lambda _: self._apply_issue_filter())
-        self._table_container_layout.addWidget(self._only_issues_cb)
+
+        self._pending_cb = QCheckBox("Pendents DOC")
+        self._pending_cb.setToolTip("Mostres sense decisió de senyal. La calibració es revisa a Quantificar.")
+        filters = QHBoxLayout()
+        filters.addWidget(self._only_issues_cb)
+        filters.addWidget(self._pending_cb)
+        self._table_container_layout.addLayout(filters)
+        self._pending_cb.toggled.connect(self._pending_changed)
+        self._only_issues_cb.toggled.connect(self._issues_changed)
 
         self._table_container_layout.addWidget(self._samples_table)
         self._table_container.setMinimumWidth(320)
@@ -790,7 +807,7 @@ class AnalyzePanel(QWidget):
             self.status_frame.setVisible(False)
             self.results_frame.setVisible(True)
             self.main_window.set_status("Analisi carregada des de fitxer existent", 3000)
-            self.analyze_completed.emit(result)
+            # Una lectura no és una nova anàlisi i no invalida fases posteriors.
 
     def _populate_sub_tabs(self, result):
         """Propaga dades d'analisi als sub-tabs QC i Comparacio."""
@@ -834,52 +851,29 @@ class AnalyzePanel(QWidget):
         )
 
         if calibration_data and calibration_data.get("success"):
-            rf_mass_global = None
-            intercept_global = 0
-            try:
-                from hpsec_calibrate import get_rf_mass_cal, get_calibration_intercept
-                seq_method = imported_data.get("method", "COLUMN")
-                mode_key = "bp" if seq_method.upper() == "BP" else "column"
-                rf_mass_global = get_rf_mass_cal(signal='direct', mode=mode_key)
-                intercept_global = get_calibration_intercept(signal='direct', mode=mode_key) or 0
-            except Exception:
-                pass
-
-            if rf_mass_global and rf_mass_global > 0:
-                rf_display = rf_mass_global
-                intercept_display = intercept_global
-                cal_note = "Global"
-            else:
-                rf_mass_local = calibration_data.get("rf_mass", 0)
-                rf_direct = calibration_data.get("rf_direct", 0) or calibration_data.get("rf", 0)
-                rf_display = rf_mass_local if rf_mass_local > 0 else rf_direct
-                intercept_display = 0
-                cal_note = "Local"
-
-            if intercept_display and abs(intercept_display) > 0.01:
-                recta_str = f"RF=<b>{rf_display:.1f}</b> \u00b7 b=<b>{intercept_display:.1f}</b>"
-            else:
-                recta_str = f"RF=<b>{rf_display:.1f}</b> \u00b7 origen"
-
+            from hpsec_results import curve_context
+            from html import escape
+            previous = (getattr(self.main_window,"analysis_result",None) or {}).get("curve_context") or {}
+            ctx = curve_context(getattr(self.main_window,"seq_path",None), method,
+                                approval=previous.get("approval"))
+            ready = ctx["status"] in ("applicable","retrospective")
+            rf_mass_global = ctx.get("rf")
+            intercept_global = ctx.get("intercept",0)
+            cal_note = escape(ctx["reason"])
+            line = (f'RF={rf_mass_global:.1f} · b={intercept_global:.2f}' if rf_mass_global
+                    else "Sense quantificació")
+            color = "#176653" if ready else "#995400"
             self.cal_info.setText(
-                f"<span style='color: #6c757d; font-size: 10px;'>CALIBRACIO</span><br>"
-                f"<span style='color: #27AE60;'>\u2713</span> <b style='font-size: 13px;'>{cal_note}</b><br>"
-                f"<span style='color: #6c757d; font-size: 10px;'>{recta_str}</span>"
-            )
-
+                f'<small>CALIBRACIÓ · {ctx.get("regime_id") or "—"}</small><br>'
+                f'<b style="color:{color}">{cal_note}</b><br>{line}')
             khp_conc = calibration_data.get("khp_conc", 0)
             shift = calibration_data.get("shift_direct", 0) or calibration_data.get("shift", 0)
             shift_sec = shift * 60 if shift else 0
             khp_source = calibration_data.get("khp_source", "LOCAL")
-            rf_global_str = f"{rf_mass_global:.2f}" if rf_mass_global else "N/A"
             self.cal_info.setToolTip(
-                f"Font: {khp_source}\n"
-                f"Quantificacio: {cal_note}\n"
-                f"Recta: ppm = (A - {intercept_display:.1f}) x 1000 / (RF x V)\n"
-                f"RF_mass_cal (global): {rf_global_str}\n"
-                f"Intercept (global): {intercept_global:.2f}\n"
-                f"KHP SEQ: {khp_conc:g}ppm, shift={shift_sec:.1f}s"
-            )
+                f'{ctx.get("id") or "—"} · {ctx.get("regime_id") or "—"}\n'
+                f'Adquisició {ctx["acquired"]} · Patró {ctx.get("source_date") or "—"} · Vigència {ctx.get("valid_from") or "—"}\n'
+                f'KHP {khp_source} {khp_conc:g} ppm · desplaçament {shift_sec:.1f} s')
         else:
             self.cal_info.setText(
                 f"<span style='color: #6c757d; font-size: 10px;'>CALIBRACIO</span><br>"
@@ -938,52 +932,13 @@ class AnalyzePanel(QWidget):
                 self.main_window.imported_data = imported_data
 
         if not calibration_data and seq_path:
-            import json
-            cal_path = Path(seq_path) / "CHECK" / "data" / "calibration_result.json"
-            if cal_path.exists():
-                self.main_window.set_status("Carregant dades de calibracio...")
-                with open(cal_path, 'r', encoding='utf-8') as f:
-                    cal_file = json.load(f)
-                calibrations = cal_file.get("calibrations", [])
-                if calibrations:
-                    active_cal = None
-                    for cal in calibrations:
-                        if cal.get("is_active", False):
-                            active_cal = cal
-                            break
-                    if not active_cal:
-                        active_cal = calibrations[0]
-
-                    area = active_cal.get("area", 0)
-                    conc = active_cal.get("conc_ppm", 5)
-                    volume = active_cal.get("volume_uL", 0)
-                    rf = active_cal.get("rf", 0)
-                    if rf == 0 and conc > 0 and area > 0:
-                        rf = area / conc
-                    rf_direct = active_cal.get("rf_direct", rf)
-                    rf_uib = active_cal.get("rf_uib", 0)
-                    rf_mass = active_cal.get("rf_mass", 0)
-
-                    calibration_data = {
-                        "success": True,
-                        "mode": active_cal.get("mode", "DUAL"),
-                        "rf_direct": rf_direct,
-                        "rf_uib": rf_uib,
-                        "rf": rf,
-                        "rf_mass": rf_mass,
-                        "shift_direct": active_cal.get("shift_direct") or active_cal.get("shift_min", 0),
-                        "shift_uib": active_cal.get("shift_uib") or active_cal.get("shift_min_u", 0),
-                        "khp_area_direct": area,
-                        "khp_area_uib": active_cal.get("area_u", 0),
-                        "khp_area": area,
-                        "khp_conc": conc,
-                        "volume_uL": volume,
-                        "khp_source": active_cal.get("khp_source", "LOCAL"),
-                        "calibration": active_cal,
-                        "errors": [],
-                        "loaded_from_json": True,
-                    }
-                    self.main_window.calibration_data = calibration_data
+            from hpsec_workflow import persisted_calibration
+            try:
+                calibration_data = persisted_calibration(seq_path)
+                self.main_window.calibration_data = calibration_data
+            except (OSError, ValueError, TypeError) as exc:
+                self._on_error(str(exc))
+                return
 
         if not imported_data:
             QMessageBox.warning(self, "Avis", "No s'han trobat dades d'importacio.")
@@ -1057,10 +1012,16 @@ class AnalyzePanel(QWidget):
             self.analyze_completed.emit(result or {"success": False, "error": error_msg})
             return
 
+        from hpsec_workflow import persist_analysis, same_sequence
+        if not same_sequence(result.get("seq_path"), self.main_window.seq_path):
+            return
+        try:
+            persist_analysis(result)
+        except Exception as exc:
+            self._on_error(str(exc))
+            return
         self.main_window.processed_data = result
         self.samples_grouped = result.get("samples_grouped", {})
-
-        save_analysis_result(result)
         # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
         try:
             from hpsec_samples_db import register_samples_from_analysis
@@ -1306,7 +1267,11 @@ class AnalyzePanel(QWidget):
         self._apply_issue_filter()
         # Auto-selecció: primera mostra → poblar gràfica per defecte
         try:
-            if not self._review_sample and self._sample_row_map:
+            if self._pending_cb.isChecked():
+                self._focus_visible()
+            elif self._review_sample in self._sample_row_map:
+                self._samples_table.selectRow(self._sample_row_map[self._review_sample])
+            elif self._sample_row_map:
                 first_name = next(iter(self._sample_row_map.keys()))
                 self._samples_table.selectRow(self._sample_row_map[first_name])
                 self._show_review(first_name)
@@ -1314,6 +1279,34 @@ class AnalyzePanel(QWidget):
             logger.debug("Auto-select first sample skipped: %s", e)
 
     # --- Filtre "només mostres amb avisos" -------------------------------
+    def _pending_changed(self, checked):
+        if checked:
+            self._only_issues_cb.setChecked(False)
+        self._apply_issue_filter()
+        self._focus_visible()
+
+    def _issues_changed(self, checked):
+        if checked:
+            self._pending_cb.setChecked(False)
+        self._apply_issue_filter()
+        self._focus_visible()
+
+    def _visible_samples(self):
+        return [name for name,row in self._sample_row_map.items()
+                if not self._samples_table.isRowHidden(row)]
+
+    def _focus_visible(self):
+        if not hasattr(self,"_sample_row_map"):
+            return
+        names = self._visible_samples()
+        if not names:
+            self._review_sample = None
+            self._review_panel.hide()
+            return
+        row = self._sample_row_map.get(self._review_sample,-1)
+        name = next((k for k in names if self._sample_row_map[k]>=row),names[0])
+        self._show_review(name)
+
     def _apply_issue_filter(self):
         """Amaga/mostra files segons el filtre.
 
@@ -1327,11 +1320,19 @@ class AnalyzePanel(QWidget):
         on = getattr(self, "_only_issues_cb", None) is not None and self._only_issues_cb.isChecked()
         flagged = getattr(self, "_flagged_rows", set())
         row_map = getattr(self, "_row_sample_map", {})
+        pending = getattr(self,"_pending_cb",None)
+        if pending is not None and pending.isChecked():
+            from hpsec_results import resolve_signal
+            method = ((self.main_window.processed_data or {}).get("method") or "COLUMN").upper()
+            flagged = {name for name,g in self.samples_grouped.items()
+                       if g.get("sample_type","SAMPLE")=="SAMPLE"
+                       and resolve_signal(g,method)["decision"]=="pending"}
+            on = True
+            pending.setText(f"Pendents DOC ({len(flagged)})")
+        elif pending is not None:
+            pending.setText("Pendents DOC")
         for row in range(table.rowCount()):
-            if not on:
-                table.setRowHidden(row, False)
-            else:
-                table.setRowHidden(row, row_map.get(row) not in flagged)
+            table.setRowHidden(row, on and row_map.get(row) not in flagged)
 
     def set_flagged_samples(self, names):
         """API pel wizard (l'analyze marca per fila; sense ús directe aquí)."""
@@ -1616,21 +1617,27 @@ class AnalyzePanel(QWidget):
                 parts.append(f"inj {idx}")
             # marcadors d'estat del senyal DOC (només per a 'doc')
             if signal == "doc":
-                if bool(rd.get("timeout_composition")):
-                    parts.append("· compost")
+                if rd.get("irregular_top_direct_repaired"):
+                    parts.append("· pic reparat")
                 if rd.get("recovered_from_uib") or rd.get("direct_estimated_from_uib"):
                     parts.append("· des d'UIB")
             is_rec = (recommended is not None
                       and str(recommended) == str(rk))
             options.append((str(rk), " ".join(parts), is_rec))
 
-        if allow_comp and signal == "doc":
-            options.append(("Comp", "Comp", False))
+        if signal == "doc":
+            sel = (sample_data or {}).get("selected") or {}
+            composed = any(r.get("timeout_composition") for r in replicas_dict.values())
+            if composed:
+                options.insert(0,("composition","Composta",False))
+                current = "composition"
+            if len(rep_keys)>1 or sel.get("doc_manual") or composed:
+                options.insert(0,("auto","Automàtic",False))
+                if not composed and not sel.get("doc_manual") and str(current).lower() not in ("none","cap","comp"):
+                    current = "auto"
         options.append(("none", "Cap", False))
-
-        # Construir combo (bloquejant signals)
         combo.blockSignals(True)
-        current_idx = 0
+        current_idx = -1
         bold_font = QFont()
         bold_font.setBold(True)
         for i, (key, label, is_rec) in enumerate(options):
@@ -1646,7 +1653,7 @@ class AnalyzePanel(QWidget):
         combo.setCurrentIndex(current_idx)
         combo.blockSignals(False)
 
-        combo.currentIndexChanged.connect(
+        combo.activated.connect(
             lambda i, s=sample_name, sig=signal, c=combo:
             self._on_replica_changed(s, sig, c.itemData(i)))
 
@@ -1665,13 +1672,26 @@ class AnalyzePanel(QWidget):
             return
         selected = sample_data.setdefault("selected", {})
         previous = selected.get(signal)
-        if str(previous) == str(replica_key):
-            return  # Sense canvi
-        selected[signal] = replica_key
+        if signal=="doc":
+            if replica_key=="composition":
+                return
+            from hpsec_results import choose_doc
+            try:
+                choose_doc(sample_data,replica_key)
+            except ValueError as exc:
+                QMessageBox.warning(self,"Selecció DOC",str(exc))
+                self._populate_table()
+                return
+            self._populate_table()
+        elif str(previous)==str(replica_key):
+            return
+        else:
+            selected[signal] = replica_key
+            sample_data["quantification"] = None
         logger.info("Selecci\u00f3 r\u00e8plica %s/%s: %s \u2192 %s",
                     sample_name, signal, previous, replica_key)
         # Si la mostra activa al review \u00e9s aquesta, refrescar cromatograma
-        if self._review_sample == sample_name:
+        if self._review_sample == sample_name or sample_name in getattr(self,"_sample_row_map",{}):
             try:
                 self._show_review(sample_name)
             except Exception as e:
@@ -1723,7 +1743,11 @@ class AnalyzePanel(QWidget):
             tip_parts.append(f"SNR DOC = {snr:.0f}")
         r2_doc = (comparison.get("doc") or {}).get("pearson")
         if r2_doc is not None:
-            tip_parts.append(f"r² DOC = {r2_doc:.3f}")
+            from hpsec_temporal import describe
+            tip_parts.append(f"Pearson DOC = {r2_doc:.4f}")
+            detail = describe(comparison.get("doc") or {})
+            if detail:
+                tip_parts.append(detail)
         if n_to:
             sev = ti.get("severity", "")
             zones = ti.get("zones") or []
@@ -1810,48 +1834,47 @@ class AnalyzePanel(QWidget):
             if not processed:
                 logger.warning("_save_current_analysis: processed_data is None — NO ES GUARDA")
                 return
+            from hpsec_workflow import same_sequence, persist_analysis
+            if not same_sequence(processed.get("seq_path"), self.main_window.seq_path):
+                raise ValueError("Ha canviat la seqüència activa")
+            self.main_window._quant_job = None
+            self._requant_again = None
             processed["samples_grouped"] = self.samples_grouped
 
-            # Detectar si abans hi havia quantificació aplicada (per disparar
-            # auto-requantify després). Mirar ABANS d'invalidar.
-            had_quantification = any(
-                isinstance(sg, dict)
-                and (sg.get("quantification") or {}).get("concentration_ppm_direct") is not None
-                for sg in self.samples_grouped.values()
-            )
-
             processed["quantification_pending"] = True
-            # Invalidar quantification dels samples_grouped (sense esborrar
-            # del tot — només marcar perquè el pas Quantificar la regeneri)
             for sg in self.samples_grouped.values():
-                if isinstance(sg, dict) and sg.get("quantification"):
-                    sg["quantification"]["valid"] = False
-                    sg["quantification"]["reason"] = "Estale (cal reaplicar recta)"
-            from hpsec_analyze import save_analysis_result
-            save_analysis_result(processed)
+                sg["quantification"] = None
+            wizard = getattr(self.main_window, "process_panel", None)
+            if wizard:
+                wizard.quantify_panel.reset()
+                wizard._set_tab_state(3, "pending")
+                wizard._set_tab_state(4, "pending")
+            persist_analysis(processed)
             logger.info("_save_current_analysis: guardat OK (quantification_pending=True)")
 
             # (Els fitxers per mostra es regeneren al dataset FAIR a l'exportació.)
 
-            # Auto-requantify en background si abans hi havia quantificació
-            if had_quantification:
-                self._trigger_auto_requantify()
+            # La decisió es desa ara. El càlcul s’executa a Quantificar.
+            if wizard:
+                wizard.stages.sync()
+            self.main_window.set_status("Canvi desat. Revisa el senyal abans de quantificar.",6000)
         except Exception as e:
-            logger.warning("Error guardant analisi: %s", e)
-            import traceback; traceback.print_exc()
+            logger.exception("Error desant anàlisi")
+            self.main_window.set_status(f"Canvis no desats. Revisa els permisos i torna-ho a provar. {e}", 15000)
+
+    def _repeat_latest(self):
+        target = getattr(self, "_requant_again", None)
+        if self.sender() is not self._auto_quantify_worker:
+            return
+        self._requant_again = None
+        if (target is not None and target is self.main_window.processed_data
+                and getattr(self.main_window, "_quant_job", None) is None):
+            self._trigger_auto_requantify()
 
     def _trigger_auto_requantify(self):
-        """Llança quantify_sequence en background per regenerar ppm + estadística.
-
-        Guards:
-        - No es dispara si ja hi ha un worker auto-requantify en marxa
-          (evita pile-up amb diverses reparacions ràpides seguides).
-        - L'usuari pot seguir treballant mentre s'executa.
-        - Quan acaba, el JSON d'anàlisi queda actualitzat automàticament.
-        """
-        if getattr(self, '_auto_quantify_worker', None) is not None \
-                and self._auto_quantify_worker.isRunning():
-            logger.debug("Auto-requantify: worker ja en marxa — skip")
+        worker = getattr(self, "_auto_quantify_worker", None)
+        if worker and worker.isRunning():
+            self._requant_again = self.main_window.processed_data
             return
         try:
             from gui.widgets.quantify_panel.worker import QuantifyWorker
@@ -1864,18 +1887,25 @@ class AnalyzePanel(QWidget):
             mode = 'BP' if method.upper() == 'BP' else 'COLUMN'
             self._auto_quantify_worker = QuantifyWorker(
                 processed, seq_path=seq_path, mode=mode)
+            self._auto_quantify_worker.approval = (processed.get("curve_context") or {}).get("approval")
             self._auto_quantify_worker.completed.connect(
                 self._on_auto_requantify_done)
             self._auto_quantify_worker.error.connect(
                 self._on_auto_requantify_error)
-            self._auto_quantify_worker.start()
+            self._auto_quantify_worker.finished.connect(self._repeat_latest)
+            self._auto_quantify_worker.launch(self.main_window)
             self.main_window.set_status("Requantificant en background…", 3000)
         except Exception as e:
-            logger.warning("Error disparant auto-requantify: %s", e)
+            logger.exception("Error disparant auto-requantify")
+            self.main_window.set_status(f"Quantificació pendent. {e}", 10000)
 
     def _on_auto_requantify_error(self, msg):
         """La requantificació automàtica ha fallat: avisar, no silenciar.
         Si l'usuari no ho veu, pot creure que els ppm estan actualitzats."""
+        from hpsec_workflow import current_job
+        if not current_job(self.main_window, self.sender()):
+            return
+        self.main_window._quant_job = None
         logger.warning("Auto-requantify error: %s", msg)
         self.main_window.set_status(
             f"⚠ La requantificació automàtica ha fallat: {msg} — "
@@ -1886,17 +1916,23 @@ class AnalyzePanel(QWidget):
         i persisteix el JSON. Si el panel Quantify està visible, hauria de
         refrescar la seva vista (gestionat pel signal quantification_completed
         si està connectat al wizard)."""
-        self.main_window.processed_data = result
-        # Persistir el JSON actualitzat
+        from hpsec_workflow import commit_job
         try:
-            from hpsec_analyze import save_analysis_result
-            save_analysis_result(result)
-        except Exception as e:
-            logger.warning("Error persistint post auto-requantify: %s", e)
+            result = commit_job(self.main_window, self.sender(), result)
+        except Exception as exc:
+            self._on_auto_requantify_error(str(exc))
+            return
+        if result is None:
+            return
+        if getattr(self,"_review_sample",None) in self.samples_grouped:
+            self._show_review(self._review_sample)
         # Refresh QuantifyPanel si està visible
         try:
             wizard = getattr(self.main_window, 'process_panel', None)
             if wizard and hasattr(wizard, 'quantify_panel'):
+                wizard._set_tab_state(3, wizard._state_from_data(result))
+                if getattr(wizard,"review_view",None) and wizard.review_view.isVisible():
+                    wizard.review_view.reload()
                 if wizard.quantify_panel.isVisible():
                     wizard.quantify_panel.load(result)
         except Exception as e:
@@ -1924,6 +1960,8 @@ class AnalyzePanel(QWidget):
 
     def _show_review(self, sample_name):
         """Display the review panel for a sample."""
+        if sample_name in self._sample_row_map and sample_name not in self._visible_samples():
+            return
         self._review_sample = sample_name
         sample_data = self.samples_grouped.get(sample_name)
         if not sample_data:
@@ -1932,14 +1970,56 @@ class AnalyzePanel(QWidget):
         self._review_panel.setVisible(True)
 
         # Update title with navigation info
-        names = list(self._sample_row_map.keys())
+        names = self._visible_samples()
         idx = names.index(sample_name) if sample_name in names else 0
+        if sample_name in self._sample_row_map:
+            self._samples_table.selectRow(self._sample_row_map[sample_name])
         self._review_title.setText(
             f"{sample_name}  ({idx + 1}/{len(names)})")
         self._review_prev_btn.setEnabled(idx > 0)
         self._review_next_btn.setEnabled(idx < len(names) - 1)
 
-        # Build replica combos
+        from hpsec_results import resolve_signal
+        method = (self.main_window.processed_data or {}).get("method") or "COLUMN"
+        plan = resolve_signal(sample_data,method.upper())
+        self._review_plan = plan
+        labels = {"mean":"Mitjana","composed":"Composta","single":"Rèplica individual",
+                  "pending":"Revisió pendent","control":"Control","excluded":"Exclosa"}
+        sources = plan.get("composition",{}).get("source_replicas",plan["contributors"])
+        source = " + ".join("R"+str(k) for k in sources)
+        summary = ["DOC",labels[plan["decision"]],source]
+        if plan["doc_areas"]:
+            summary.append(f"Àrea {plan['doc_areas']['total']:.2f}")
+        if plan["decision"] in ("mean","composed"):
+            summary.extend(plan["reason"].split(" · ")[1:])
+        else:
+            from hpsec_review import reason_text
+            summary.append(reason_text(plan["reason"]))
+        from hpsec_flank import valley_evidence, flank_applied
+        for rk,rep in sample_data.get("replicas",{}).items():
+            if flank_applied(rep):
+                summary.append(f"R{rk} · flanc corregit")
+            shape = rep.get("toc_shape") or {}
+            if shape.get("review"):
+                label = "Cim" if shape["state"] == "top" else "Flancs"
+                suffix = "repetit" if shape.get("repeated") else "sense confirmació entre rèpliques"
+                summary.append(f"R{rk} · {label} TOC inicial {shape['level']:.1f} ppb · {suffix}")
+            evidence = [] if shape else valley_evidence(rep)
+            if evidence:
+                minute,depth,local = max(evidence,key=lambda v:v[1])
+                flag = next((a for a in rep.get("anomalies",[]) if isinstance(a,dict)
+                             and a.get("code")=="IRREGULAR_TOP_DIRECT"),{})
+                status = ("descartada" if flag.get("dismissed") else "reparada" if flag.get("repaired")
+                          else "informativa" if flag.get("false_positive") else "a revisar")
+                summary.append(f"R{rk} · vall {status} {minute:.2f} min · global {depth:.2%} · local {local:.2%}")
+                peak = rep.get("peak_info") or {}
+                corr = (peak.get("symmetry_info") or {}).get("corr")
+                if corr is not None:
+                    label = {"confident":"cim irregular","exception":"revisar"}.get(peak.get("batman_class"),"")
+                    summary.append(f"simetria inicial {corr:.3f} {label}")
+        self._doc_decision.setText(" · ".join(v for v in summary if v))
+        self._doc_decision.setToolTip(plan["reason"] + "\nGlobal respecte al màxim. Local respecte al menor "
+            "dels màxims veïns. El contrast local és informatiu. A Reparar pic pots descartar un fals positiu.")
         self._build_review_combos(sample_data)
 
         # Draw chromatogram
@@ -1957,13 +2037,19 @@ class AnalyzePanel(QWidget):
         # Show/hide action buttons
         has_repair = bool(find_repair_targets(sample_name, self.samples_grouped))
         self._review_repair_btn.setVisible(True)
-        tc = sample_data.get("timeout_composability", {})
-        has_compose = tc.get("composable", False)
-        has_timeouts = any(
-            r.get("timeout_info", {}).get("n_timeouts", 0) > 0
-            for r in sample_data.get("replicas", {}).values()
-            if isinstance(r, dict))
-        self._review_compose_btn.setVisible(has_compose or has_timeouts)
+        from .composition_dialog import composition_available
+        composed = any(r.get("timeout_composition") for r in sample_data.get("replicas",{}).values())
+        self._flank_btn.setVisible(sample_data.get("sample_type")=="SAMPLE")
+        self._flank_btn.setEnabled(not composed)
+        self._review_repair_btn.setEnabled(not composed)
+        self._review_repair_btn.setToolTip("Torna a Automàtic abans de reparar" if composed else "Reparar o desfer una reparació")
+        can_compose = not composed and composition_available(sample_data)
+        self._review_compose_btn.setVisible(True)
+        self._review_compose_btn.setEnabled(can_compose)
+        self._review_compose_btn.setToolTip(
+            "Tria fragments de cada rèplica DOC. La composició preval sobre la mitjana."
+            if can_compose else ("Torna a Automàtic per canviar els fragments" if composed
+                                 else "Calen dues traces DOC del mateix volum."))
 
         # v2.2.0: actualitzar tab "Comparar R1↔R2"
         self._update_compare_tab(sample_data)
@@ -2098,7 +2184,7 @@ class AnalyzePanel(QWidget):
         """Navigate to prev/next sample in review."""
         if not self._review_sample:
             return
-        names = list(self._sample_row_map.keys())
+        names = self._visible_samples()
         try:
             idx = names.index(self._review_sample)
         except ValueError:
@@ -2192,19 +2278,27 @@ class AnalyzePanel(QWidget):
                 key=lambda x: int(x[0]) if x[0].isdigit() else 999)):
             if not isinstance(rd, dict):
                 continue
-            t = rd.get("t_doc")
-            y = rd.get("y_doc_net")
+            from hpsec_temporal import display_delta, view
+            import numpy as _np
+            anchor = replicas[sorted(replicas)[0]]
+            delta = display_delta(anchor,rd) or 0.
+            original = rd.get("y_doc_net_pre_composition")
+            source = dict(rd,y_doc_net=original,timeout_composition=None) if original is not None else rd
+            t,y,timeout_info = view(source,delta)
             if t is not None and y is not None and len(t) > 0:
                 color = colors[i % len(colors)]
 
                 # If repaired, show original as thin dotted + repaired as thick solid
                 y_orig = rd.get("y_doc_net_original")
+                if y_orig is not None:
+                    original_rep = dict(rd,y_doc_net=y_orig,irregular_top_direct_repaired=True)
+                    _,y_orig,_ = view(original_rep,delta)
                 is_repaired = (y_orig is not None and len(y_orig) == len(t))
                 if is_repaired:
                     import numpy as _np
                     y_orig_arr = _np.asarray(y_orig)
                     y_arr = _np.asarray(y)
-                    if not _np.allclose(y_orig_arr, y_arr, atol=1e-6):
+                    if not _np.allclose(y_orig_arr, y_arr, atol=1e-6,equal_nan=True):
                         ax.plot(t, y_orig, color=color, lw=0.8, ls=':',
                                 alpha=0.35, label=f"R{rk} orig")
                         ax.plot(t, y, label=f"R{rk} rep",
@@ -2268,7 +2362,6 @@ class AnalyzePanel(QWidget):
                                        ls=':', lw=0.4, alpha=0.45, zorder=2)
 
             # Timeout zones — gap REAL (on falten dades), no la finestra amb ±marge
-            timeout_info = rd.get("timeout_info", {})
             if timeout_info.get("n_timeouts", 0) > 0:
                 for to in timeout_info.get("timeouts", []):
                     g_start = to.get("t_start_min", to.get("affected_start_min", 0))
@@ -2276,15 +2369,24 @@ class AnalyzePanel(QWidget):
                     ax.axvspan(g_start, g_end, alpha=0.18,
                                color=colors[i % len(colors)])
 
-        # Draw composed signal if exists
-        selected = (sample_data.get("selected") or {}).get("doc", "1")
-        sel_rep = replicas.get(selected, {})
-        if isinstance(sel_rep, dict) and sel_rep.get("timeout_composition"):
-            t_comp = sel_rep.get("t_doc")
-            y_comp = sel_rep.get("y_doc_net")
-            if t_comp is not None and y_comp is not None and len(t_comp) > 0:
-                ax.plot(t_comp, y_comp, color="#333333", lw=1.5, ls="--",
-                        alpha=0.9, label="Compost", zorder=5)
+        plan = self._review_plan
+        _, chosen = resolve_doc_replica(sample_data)
+        comp = chosen.get("timeout_composition")
+        trace = plan.get("mean_trace") or plan.get("single_trace")
+        offset = 0.
+        if plan["decision"]=="composed" and isinstance(comp,dict):
+            trace = comp.get("trace")
+        elif plan["decision"]=="single":
+            offset = display_delta(anchor,chosen) or 0.
+            if not trace:
+                t,y,_ = view(chosen,offset)
+                if t is not None:
+                    ax.plot(t,y,color="#007668",lw=1.8,label="DOC seleccionat",zorder=5)
+        if trace and plan["decision"]!="pending":
+            label = {"single":"DOC seleccionat","mean":"Mitjana DOC","composed":"Composta"}[plan["decision"]]
+            for j,part in enumerate(trace["segments"]):
+                ax.plot(_np.asarray(part["t_min"])+offset,part["doc"],color="#007668",lw=1.8,
+                        label=label if not j else None,zorder=5)
 
         processed = self.main_window.processed_data or {}
         method = processed.get("method", "COLUMN")
@@ -2358,9 +2460,9 @@ class AnalyzePanel(QWidget):
         else:
             parts.append("<i style='color:#888'>ppm pendent</i>")
         snr = (doc_rep.get("snr_info") or {}).get("snr_direct", 0)
-        if snr:
+        if snr and self._review_plan["decision"]=="single":
             parts.append(f"SNR: {snr:.0f}")
-        area = ((doc_rep.get("areas") or {}).get("DOC") or {}).get("total", 0)
+        area = self._review_plan["doc_areas"].get("total")
         if area:
             parts.append(f"A: {area:.0f}")
         self._review_metrics.setText(" | ".join(parts))
@@ -2368,7 +2470,7 @@ class AnalyzePanel(QWidget):
     def _update_review_fractions(self, sample_data):
         """Update fractions text."""
         _, doc_rep = resolve_doc_replica(sample_data)
-        areas = (doc_rep.get("areas") or {}).get("DOC") or {}
+        areas = self._review_plan["doc_areas"]
         total = areas.get("total", 0) or 0
         if total <= 0:
             self._review_fractions.setText("")
@@ -2481,6 +2583,16 @@ class AnalyzePanel(QWidget):
 
         self._save_current_analysis()
 
+    def _edit_flank(self):
+        from .flank_dialog import FlankDialog
+        name = self._review_sample
+        group = self.samples_grouped.get(name)
+        if not group:
+            return
+        mode = (self.main_window.processed_data or {}).get("method") or "COLUMN"
+        if FlankDialog(name,group,mode,self).exec():
+            self._on_review_repair_done(name)
+
     def _on_review_repair(self):
         """Open repair dialog for current review sample."""
         logger.info("_on_review_repair: _review_sample=%s", self._review_sample)
@@ -2510,6 +2622,9 @@ class AnalyzePanel(QWidget):
             method = self.main_window.processed_data.get("method", "COLUMN")
         is_bp = method.upper() == "BP"
 
+        if any(rep.get("timeout_composition") for rep in sample_data.get("replicas",{}).values()):
+            QMessageBox.information(self,"DOC","Torna a Automàtic per editar les rèpliques.")
+            return
         if dialog_type == "repair":
             # Verificar que hi ha dades DOC a les rèpliques
             has_data = False
@@ -2520,28 +2635,27 @@ class AnalyzePanel(QWidget):
                         has_data = True
                         break
             if not has_data:
-                from PySide6.QtWidgets import QMessageBox
                 QMessageBox.information(self, "Reparar pic",
                     f"No hi ha dades de cromatograma per {sample_name}.\n"
-                    "Pot ser que calgui reprocessar (Verificar + Analitzar).")
+                    "Pot ser que calgui reprocessar (Verificar i avançar a Revisar).")
                 return
             dialog = JaggedPeakRepairDialog(
                 sample_name, sample_data, method, force=True, parent=self)
             dialog.repair_completed.connect(self._on_review_repair_done)
         else:
-            from .composition_dialog import TimeoutCompositionDialog
+            from .composition_dialog import TimeoutCompositionDialog, composition_available
+            if not composition_available(sample_data):
+                QMessageBox.information(self, "Composició", "Calen dues traces DOC del mateix volum.")
+                return
             dialog = TimeoutCompositionDialog(
                 sample_name, sample_data, is_bp=is_bp, parent=self)
             dialog.composition_completed.connect(self._on_review_repair_done)
 
         # Connect navigation
         def _on_navigate(direction):
-            # Save any pending changes
-            if hasattr(dialog, '_any_changed') and dialog._any_changed:
-                self._on_review_repair_done(sample_name)
             dialog.close()
             # Find next sample
-            names = list(self._sample_row_map.keys())
+            names = self._visible_samples()
             try:
                 idx = names.index(sample_name)
             except ValueError:
@@ -2589,67 +2703,8 @@ class AnalyzePanel(QWidget):
         self._save_current_analysis()
 
     def _update_quantification(self, sample_name):
-        """Recalcula la quantificacio per una mostra."""
-        try:
-            from hpsec_analyze import quantify_sample
-            from hpsec_calibrate import get_all_active_calibrations
-
-            sample_data = self.samples_grouped[sample_name]
-
-            if sample_data.get("skip_quantification"):
-                sample_data["quantification"] = {
-                    "concentration_ppm": None,
-                    "concentration_ppm_direct": None,
-                    "concentration_ppm_uib": None,
-                    "valid": False,
-                    "reason": sample_data["quantification"].get("reason",
-                              "Exclosa de quantificacio") if sample_data.get("quantification") else
-                              "Exclosa de quantificacio"
-                }
-                return
-
-            # (línia morta eliminada: sample_data["selected"] pot ser None i
-            #  petava després de reparar/composar; selected_doc no s'usava)
-            _, selected_replica = resolve_doc_replica(sample_data)
-
-            if selected_replica:
-                processed = self.main_window.processed_data or {}
-                method = processed.get("method", "COLUMN")
-                mode = "BP" if method == "BP" else "COLUMN"
-                seq_date = processed.get("seq_date")
-
-                calibration_data = None
-                inj_volume = selected_replica.get("inj_volume")
-                seq_path = processed.get("seq_path", "")
-
-                if seq_path and inj_volume:
-                    try:
-                        active_cals = get_all_active_calibrations(seq_path, mode)
-                        for cal in active_cals:
-                            cal_vol = cal.get("volume_uL", 0)
-                            if cal_vol > 0 and abs(cal_vol - inj_volume) < 0.1:
-                                calibration_data = cal
-                                break
-                        if not calibration_data and active_cals:
-                            calibration_data = active_cals[0]
-                    except Exception as e:
-                        logger.warning(f"Error carregant calibracions: {e}")
-
-                if not calibration_data:
-                    calibration_data = self.main_window.calibration_data
-                    if calibration_data and inj_volume:
-                        if not calibration_data.get("volume_uL"):
-                            calibration_data = dict(calibration_data)
-                            calibration_data["volume_uL"] = inj_volume
-
-                quantification = quantify_sample(
-                    selected_replica, calibration_data,
-                    mode=mode, seq_date=seq_date
-                )
-                sample_data["quantification"] = quantification
-        except Exception as e:
-            logger.error(f"Error recalculant quantificacio: {e}")
-            self.main_window.set_status(f"Error quantificacio: {e}", 5000)
+        """Després d'una reparació només Quantificar pot emetre un resultat nou."""
+        self.samples_grouped[sample_name]["quantification"] = None
 
     # ------------------------------------------------------------------
     # Detail dialog (backward compat for double-click from card)
@@ -3193,11 +3248,16 @@ class AnalyzePanel(QWidget):
         for i, (name, data) in enumerate(sorted(all_samples.items())):
             sel = (data.get("selected") or {}).get("doc", "1")
             rep = (data.get("replicas") or {}).get(sel, {})
-            t = rep.get("t_doc")
-            y = rep.get("y_doc_net")
+            from hpsec_temporal import view
+            t,y,_ = view(rep)
             ls = self._get_line_style(data)
             short = self._chart_short_label(name, data)
-            if t is not None and y is not None and len(t) > 0:
+            q = data.get("quantification") or {}
+            if q.get("decision") == "mean" and q.get("mean_trace"):
+                for j, seg in enumerate(q["mean_trace"]["segments"]):
+                    ax.plot(seg["t_min"],seg["doc"],label=short if j==0 else None,
+                            linewidth=lw,alpha=0.75,color=cmap(i),linestyle=ls)
+            elif t is not None and y is not None and len(t) > 0:
                 ax.plot(t, y, label=short, linewidth=lw, alpha=0.75,
                         color=cmap(i), linestyle=ls)
 

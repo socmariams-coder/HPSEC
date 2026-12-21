@@ -49,7 +49,7 @@ def _default_data_folders():
         folders = list(hpsec_config.get_data_folders() or [])
     except Exception:
         folders = []
-    for cand in (r"C:/Users/maria/Proyectos/Dades3",
+    for cand in (os.environ.get("HPSEC_DATA_DIR", ""),
                  os.path.join(os.path.dirname(os.path.abspath(__file__)), "Dades3")):
         if os.path.isdir(cand) and cand not in folders:
             folders.append(cand)

@@ -35,7 +35,7 @@ def _default_start_dir():
             return fs[0]
     except Exception:
         pass
-    for cand in (r"C:/Users/maria/Proyectos/Dades3",
+    for cand in (os.environ.get("HPSEC_DATA_DIR", ""),
                  os.path.join(APP_DIR, "Dades3")):
         if os.path.isdir(cand):
             return cand

@@ -204,7 +204,7 @@ def _rep(res, s, r):
     return reps.get(r) or reps.get(str(r)) or {}
 
 
-def build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, cal, mode, seq_date, config=None):
+def build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, cal, mode, seq_date, config=None, curve=None):
     """Una fila per injecció (ordre de t_hplc). Mateixes definicions que l'anàlisi de totes
     les SEQ. Les ppm (quantify_sample) són de lectura: no es desen enlloc."""
     import hpsec_analyze as ha
@@ -261,8 +261,8 @@ def build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, cal, mode, seq
 
         if not parada:
             a1, a2 = _rep(res_n, name, rk), _rep(res_alt, name, rk)
-            q1 = (ha.quantify_sample(a1, cal, mode=mode, seq_date=seq_date) if a1.get("processed") else {}) or {}
-            q2 = (ha.quantify_sample(a2, cal, mode=mode, seq_date=seq_date) if a2.get("processed") else {}) or {}
+            q1 = (ha.quantify_sample(a1, cal, mode=mode, curve=curve) if curve and curve["status"] in ("applicable","retrospective") and not hi._is_khp_name(name) and a1.get("processed") else {}) or {}
+            q2 = (ha.quantify_sample(a2, cal, mode=mode, curve=curve) if curve and curve["status"] in ("applicable","retrospective") and not hi._is_khp_name(name) and a2.get("processed") else {}) or {}
             p1, p2 = _f(q1.get("concentration_ppm_direct")), _f(q2.get("concentration_ppm_direct"))
             at1 = _f((((a1.get("areas") or {}).get("DOC") or {}).get("total")))
             at2 = _f((((a2.get("areas") or {}).get("DOC") or {}).get("total")))
@@ -299,11 +299,11 @@ def fill_k(m, rows):
         q = [x for x in q if x > 0]
         k_recta = float(np.median(q)) if q else None
         rfs = [k_recta * 1000.0 / vol] if (k_recta and vol) else []
-    m["k_area_total_per_ppm"] = m.get("k_area_per_ppm") if "k_area_total_per_ppm" not in m else m["k_area_total_per_ppm"]
+    m.setdefault("k_area_total_per_ppm",None)
     m["k_recta"] = None if k_recta is None else round(k_recta, 2)
     k = m.get("k_area_pic_per_ppm")
     if k:
-        m["k_font"] = "àrea del pic de %s KHP vàlids (camí nou, regla d'avui)" % m.get("n_khp_punts")
+        m["k_font"] = "pic Direct de Verificar · %s nivells KHP" % m.get("n_khp_punts")
     elif k_recta:
         k = k_recta
         m["k_font"] = ("recta de la quantificació (rf %.1f × %g µL / 1000): sense KHP vàlid a la SEQ"
@@ -457,24 +457,25 @@ def new_path(imported, cal):
     return cont, cont_alt, res_n, res_alt, err
 
 
-def k_meta(meta, res_n, res_ref, mode, seq_date):
+def k_meta(meta, res_n, res_ref, mode, seq_date, curve=None, controls=None):
     """k de la SEQ (abans de fill_k) a partir dels KHP del camí nou i la calibració."""
     from hpsec_baseline_checks import khp_area_per_ppm
     from hpsec_calibrate import get_rf_mass_cal
-    pts = khp_points(res_n)
+    pts = [dict(conc=c["nominal_ppm"],area=c["peak_area"],area_pic=c["peak_area"])
+           for c in (controls or {}).values() if not c["review"] and c["nominal_ppm"] and c["peak_area"]]
     vols = [_f(rr.get("inj_volume")) for sg in (res_ref.get("samples_grouped") or {}).values()
             for rr in (sg.get("replicas") or {}).values() if isinstance(rr, dict)]
     vols = [v for v in vols if v]
     vol = float(np.median(vols)) if vols else meta["inj_volume_uL"]
     try:
-        rf = get_rf_mass_cal(signal="direct", mode=mode.lower(), seq_date=seq_date)
+        rf = curve["rf"] if curve and curve["status"] in ("applicable","retrospective") else None
     except Exception:
         rf = None
     k_cal = float(rf) * vol / 1000.0 if (rf and vol) else None
     k_val, k_src = khp_area_per_ppm(pts, None)
     k_pic, _ = khp_area_per_ppm([{"conc": x["conc"], "area": x["area_pic"]} for x in pts], None)
     if k_val:
-        k_src = "àrea total, " + k_src
+        k_src = "pic KHP Direct, " + k_src
     if not k_val:
         k_val, k_src = (k_cal, "calibració (rf %.1f × %g µL / 1000): sense KHP vàlid a la SEQ"
                         % (float(rf), vol)) if k_cal else (None, "sense referència (sense KHP ni calibració)")
@@ -527,10 +528,18 @@ def compute_sequence(imported, calibration, seq_path=None, config=None, progress
     _p(20, "Camí nou (dues regles)…")
     cont, cont_alt, res_n, res_alt, err = new_path(imported, calibration)
     _p(80, "Indicadors…")
-    k_meta(meta, res_n, res_n, mode, seq_date)
+    from hpsec_results import curve_context
+    from hpsec_calibrate import load_local_calibrations, calibrate_from_import
+    from hpsec_khp import controls
+    curve = curve_context(seq_path,mode,seq_date)
+    peaks = controls(load_local_calibrations(seq_path))
+    if not peaks and imported.get("samples"):
+        preview = calibrate_from_import(imported,preview=True)
+        peaks = controls(preview.get("registered_calibrations") or [])
+    k_meta(meta, res_n, res_n, mode, seq_date, curve, peaks)
     meta["cami_nou_error"] = err
     delay_meta(meta, bc_rows, al)
-    rows = build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, calibration, mode, seq_date, config)
+    rows = build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, calibration, mode, seq_date, config, curve)
     fill_k(meta, rows)
     flag_rows(rows, qcp)
     _p(90, "Carboni inorgànic…")

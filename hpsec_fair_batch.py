@@ -105,7 +105,9 @@ def generate_for_seq(seq_path, into=None, make_zip=False):
     if not data:
         return {"seq": seq_name, "ok": False, "reason": "sense analysis_result.json (no analitzada)"}
 
-    sg = data.get("samples_grouped") or {}
+    from hpsec_workflow import export_groups
+    data["seq_path"] = seq_path
+    sg = export_groups(data)
     if not sg:
         return {"seq": seq_name, "ok": False, "reason": "analysis_result.json sense samples_grouped"}
 
@@ -116,7 +118,7 @@ def generate_for_seq(seq_path, into=None, make_zip=False):
     # El calibration_id per fila ja viu al registre (quantification), si es va quantificar.
     cal = None
     try:
-        cal = get_calibration_for_date(seq_date, signal="direct") if seq_date else None
+        cal = get_calibration_for_date(seq_date, signal="direct", mode=mode, seq_path=seq_path) if seq_date else None
     except Exception:
         cal = None
 

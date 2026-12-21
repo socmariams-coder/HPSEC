@@ -1,5 +1,76 @@
 # Estat de funcionalitats — HPSEC Suite
 
+## Fase 4c · Cinc passos i assignació DOC (versió de treball)
+
+Importar → Verificar → Revisar → Quantificar → Exportar. En avançar des de Verificar, l'anàlisi pendent s'executa en segon pla. Obrir una seqüència no la reprocessa. La cua mostra el progrés i les notes es poden associar a la mostra.
+El manifest individual conserva les files i els temps finals de DOC Direct per rèplica, després del reajust BP si escau. L'actualització de 4-TOC_CALC requereix una acció explícita a Importar i crea una còpia de seguretat. Els grups i els manifestos antics sense mapa no admeten aquesta operació. No s'ha aprovat cap recta ni canvi de règim.
+
+## Fase 4 · Revisar dins la seqüència · 2026-12-21
+
+Sis passos dins de Seqüència. Importar → Verificar → Analitzar → Revisar → Quantificar → Exportar. Revisar mostra les decisions de senyal i de quantificació per separat. El promig es manté per a rèpliques concordants. Després d’una tria manual o una reparació cal tornar a Quantificar. El botó de la quarta etapa només obre la cinquena.
+
+## Fase 4 · Espai de treball · 2026-12-21
+
+Disponible a la còpia de fase 4 amb ../Fase4/Obrir_HPSEC.cmd. Cua filtrable, cobertura dels manifests, notes, incidència següent, previsió de lots i revisió en context. Revisió DOC permet triar rèplica, tornar a automàtic, consultar la mitjana i accedir als editors de cim, flancs i composició. La revisió d’exportació separa ppm finals i provisionals. L’inventari avançat i els editors especialitzats es conserven. Pendent de prova d’ús presencial.
+
+## Fase 3 · Revisió DOC · 2026-12-21
+
+El motor 7 incorpora el diagnòstic TOC en mostres i KHP Direct. S'ha comprovat la distinció de cim, flanc i recàrrega. La revisió d'una mostra no decideix sobre la recta. Els KHP amb avís necessiten una decisió específica. La nova opció Revisió DOC navega per mostra o etapa. La revisió global d'exportació i la renovació visual completa continuen pendents. Vegeu ARQUITECTURA_GUI.md.
+
+## Motor 6 · DOC Direct natiu i reparació per rèplica · 2026-12-21
+
+La còpia de desenvolupament conserva el DOC net natiu quan es compara, es repara el cim o el flanc i es tria la traça. L’editor mostra el temps local d’injecció i les àrees individuals amb el retard aplicat als temps. Cal un rellotge vàlid per editar DOC Direct. Els resultats d’anàlisi de versions anteriors s’han de regenerar en una còpia. L’estat del patró, els avisos de timeout i el canal UIB són independents. Una correcció manual invalida la quantificació anterior.
+
+Controls amb Qt fora de pantalla sobre còpies a ../Nativa. S’ha comprovat la selecció, la composició, la reobertura i la reversió. El detector unificat experimental encara no substitueix el diagnòstic de producció.
+
+## DOC Direct i patrons KHP · còpia de desenvolupament · 2026-12-21
+
+En prova. Decisió de recta per règim, revisió retrospectiva, control del patró d'origen, selecció Direct compartida, protecció de recàrregues, QC per recuperació i previsualització. Comprovació en 19 seqüències i 82 rèpliques KHP. No autoritza cap sèrie nova. No hi ha canvi al model de fraccions.
+
+Bateria final en 11 blocs aïllats. 58 proves, 456 comprovacions, 456 correctes, 0 fallades i 0 fallades conegudes.
+
+
+## Selecció DOC · motor 5 · 2026-12-21
+
+Analitzar mostra la decisió DOC prèvia a la recta, amb la traça, l’àrea i el motiu. Rèplica manual, Cap, Automàtic, composició per trams i reparació reversible. L’editor diferencia proposta i senyal aplicat. FAIR incorpora signals/doc_selected.csv amb els trams de les concentracions vàlides. Vegeu ../Seleccion/Guia.html.
+
+
+## Mitjana DOC · motor 4 · 2026-12-21
+
+Mitjana DOC amb cobertura parcial identificada. La taula de fraccions mostra les rèpliques, l’àrea seleccionada i el percentatge correcte sobre el total o la fracció pare. Sense decisió queda en blanc. No es recalculen dades històriques en obrir. Vegeu ../Areas/Informe.html.
+
+
+## Planificació HPSEC · 2026-12-21
+
+Planificar seqüència disponible a la capçalera. Mostres per duplicat, controls, proposta d’hora en COLUMN i BP i posicions de blancs addicionals en BP. Verificar rellotges, cadència i zona sensible abans de l’ús. Vegeu ../Planificador/Informe.html.
+
+
+## Rellotge d'injecció i mitjana DOC · còpia experimental, motor 3
+
+1. El manifest complet i el diferit comparteixen el constructor del rellotge. La lectura immediata respecta les files desades. No es canvien el MasterFile ni el DAD.
+2. En analitzar, hpsec_temporal.attach incorpora provenance.timeline amb la línia HPLC, la referència temporal absoluta, l'interval de files TOC, les hores, la cadència, l'origen i els motius de revisió. El temps local es conserva. origin_s és la diferència entre el rellotge TOC de la finestra i el de la injecció. No és un retard físic. En BP es mantenen les etiquetes KHP de provenance.alignment. En COLUMN el shift ja aplicat només es trasllada al temps natiu quan es verifica que les intensitats originals netes reprodueixen la traça processada.
+3. comparison.doc.timeline informa del Pearson, la cobertura, el desplaçament entre talls i el residual diagnòstic. El residual no s'aplica. Els paràmetres a temporal_model són provisionals. Un error d'assignació no autoritza la mitjana. Reanalitzar els resultats antics sense rellotge. No tornar a quantificar a partir d'una mitjana antiga.
+4. Quantificar conserva diagnòstics individuals, decisió i contribuents. mean_trace conté segments sobre la unió dels temps natius en suport comú. Amb continuïtat, integrar la traça comuna. Amb interrupcions internes, conservar la mitjana de les àrees individuals, que poden incloure trapezis sobre buits. common_areas i common_area_change_pct són el contrast, no una imputació de carboni. Si la diferència supera el llindar d'àrea, cal revisió. No usar la coincidència global per validar fraccions ni el règim de resposta. Selecció manual, reparació i composició continuen disponibles.
+5. Les taules i els diàlegs Qt utilitzen la mateixa procedència i projecten la segona traça a l'origen de la primera. Les marques de timeout es conserven, i la composició torna a la graella de destinació. No hi ha cap pas de confirmació nou. Informació del pilot a ../Temporal/Informe.html.
+
+
+## Incidències i règim de resposta analítica · còpia de fase 2
+
+Obriu Incidències a Manteniment per consultar totes les seqüències o a Quantificar per veure l'actual. Es pot registrar una observació o sospita, revisar l'origen, la persistència i l'impacte, tancar sense canvi o confirmar un règim de resposta analítica. L'impacte informatiu no bloqueja. L'opció de revisió reté les ppm de tota la SEQ indicada fins a nova decisió. Un canvi confirmat delimita per dia el bloc COLUMN i BP. La gestió manual és independent del candidat automàtic de Canvis metodològics.
+
+Analitzar conserva Reparar pic i Desfer. Composar està disponible amb dues traces DOC del mateix volum, també sense timeout detectat. S'aplica sobre la rèplica seleccionada, es tornen a calcular només les àrees DOC i es conserva la informació DAD. Si la composició és admissible, preval sobre la mitjana.
+
+## Fase 2 · Decisions DOC i règim instrumental (còpia de treball)
+
+A Manteniment, «Marcar canvi de règim…» obre un bloc per data i motiu, comú a COLUMN i BP. No separa injeccions del mateix dia. Reobriu les seqüències afectades. Quantificar mostra la recta, el règim i les ppm provisionals separades de les finals. La confirmació retrospectiva requereix justificació i només afecta la seqüència seleccionada. A Analitzar, triar DOC fixa una rèplica, amb opció de tornar a automàtic. La tria DAD és independent. El KHP es comprova a Verificar. Els resultats antics sense procedència s'han de tornar a quantificar.
+
+## 2026-12-18 · Còpia de la fase 1
+
+- El menú Processar prepara fins a Analitzar. El lot permet aturar després de l'etapa i separa les seqüències acabades, pendents de revisió, fallides i aturades. Restableix té menú propi.
+- Quantificar desa abans de notificar l'èxit. La finestra rebutja càlculs superats i torna a calcular l'última edició si coincidia amb un càlcul automàtic. El paquet FAIR omet les ppm pendents en les vies d'exportació protegides.
+- Recuperació manual a partir de `CHECK/history`. La còpia conserva els JSON d'etapa, no tot el contingut de RESULTATS. No hi ha restauració automàtica ni una transacció conjunta per a tots els fitxers.
+- Validació en còpies de 309, 297, 287 BP i 293 CAL. Una seqüència preparada no implica que la concentració sigui vàlida. En particular, el test de KHP2 de la 309 continua com a discrepància coneguda.
+
 Mogut de CLAUDE.md l'11/12/2026 (sense canvis de contingut). Actualitzar després de cada
 funcionalitat; no marcar DONE si el codi és un placeholder o parcial.
 

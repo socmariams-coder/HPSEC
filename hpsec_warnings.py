@@ -53,11 +53,7 @@ ANOMALY_CATALOG = {
         "severity": WarningLevel.WARNING,
         "label": "4-TOC_CALC desactualitzada",
         "icon": "⚠",
-        "description": "La fulla 4-TOC_CALC del MasterFile no coincideix amb el càlcul per hores. "
-                       "La importació fa servir el càlcul; el MasterFile no s'ha tocat.",
-        "stage": "import",
-        "repairable": True,
-        "invalidates": False,
+        "description": "La fulla 4-TOC_CALC no reflecteix l’assignació de punts DOC. Revisa els límits abans de sincronitzar-la.",
         "action": "Importar → «Actualitzar 4-TOC_CALC» (còpia de seguretat + escriptura)",
     },
     "IMP_NO_DATA": {
@@ -308,6 +304,16 @@ ANOMALY_CATALOG = {
     },
 
     # === Anomalies d'anàlisi (per rèplica) ===
+    "DOC_FLANK": {
+        "severity": WarningLevel.WARNING, "label": "Orelles als flancs",
+        "description": "Retrocediments als dos flancs del TOC",
+        "stage": "analyze", "icon": "F", "action": "Revisar els flancs",
+    },
+    "KHP_SHAPE": {
+        "severity": WarningLevel.WARNING, "label": "Forma del patró",
+        "description": "Revisar el cim o els flancs del KHP Direct",
+        "stage": "calibrate", "icon": "B", "action": "Revisar a Verificar",
+    },
     "IRREGULAR_TOP_DIRECT": {  # formerly BATMAN_DIRECT — jagged/batman artifact
         "severity": WarningLevel.BLOCKER,
         "label": "Irregular Top Direct",
@@ -452,6 +458,16 @@ ANOMALY_CATALOG = {
     },
 
     # === Comparació de rèpliques ===
+    "DOC_CLOCK_REVIEW": {
+        "severity": WarningLevel.WARNING,
+        "label": "Revisar el temps DOC",
+        "icon": "Δt",
+        "description": "Cal validar el rellotge i la cobertura abans de fer la mitjana",
+        "stage": "analyze",
+        "repairable": False,
+        "invalidates": False,
+        "action": "Comprovar origen, files TOC, interrupcions i referència KHP",
+    },
     "LOW_CORRELATION": {
         "severity": WarningLevel.WARNING,
         "label": "Correlació baixa DOC",
@@ -536,6 +552,16 @@ ANOMALY_CATALOG = {
     },
 
     # === Anomalies de calibració KHP (per rèplica KHP) ===
+    "KHP_ANCHOR_CONFLICT": {
+        "severity": WarningLevel.BLOCKER,
+        "label": "KHP sense ancoratge",
+        "icon": "!",
+        "description": "El rellotge del detector i el 254 no confirmen aquest pic",
+        "stage": "calibrate",
+        "repairable": False,
+        "invalidates": True,
+        "action": "Revisar el continu i la correspondència de la injecció",
+    },
     "KHP_TIMEOUT_PEAK": {
         "severity": WarningLevel.BLOCKER,
         "label": "KHP timeout al pic",
@@ -672,8 +698,7 @@ def classify_anomalies(anomalies: list) -> dict:
         if repaired:
             result["repaired"].append(a)
             continue
-        sev = ANOMALY_CATALOG.get(code, {}).get("severity", WarningLevel.INFO)
-        key = sev.value if isinstance(sev, WarningLevel) else sev
+        key = _anomaly_active_severity(a)
         if key == "blocker":
             result["blocker"].append(a)
         elif key == "warning":
@@ -703,6 +728,7 @@ def mark_repaired(anomalies: list, code: str, repair_info: dict = None) -> bool:
     """Marca anomalia com a reparada. Retorna True si trobada."""
     for a in anomalies:
         if isinstance(a, dict) and a.get("code") == code and not a.get("repaired"):
+            a.pop("dismissed",None)
             a["repaired"] = True
             a["repair_info"] = repair_info
             return True
@@ -797,7 +823,7 @@ def _anomaly_active_severity(anomaly) -> str:
     return sev.value if isinstance(sev, WarningLevel) else sev
 
 
-def collect_sample_issues(data: dict) -> list:
+def collect_sample_issues(data: dict, *, blockers_only=False) -> list:
     """Recull les mostres amb avisos d'un resultat de fase (import/calibrate/analyze).
 
     Font única per a la GUI: llegeix les anomalies REALS per mostra
@@ -820,7 +846,7 @@ def collect_sample_issues(data: dict) -> list:
         if code in _SUMMARY_CODES:
             return
         sev = _anomaly_active_severity(anomaly)
-        if sev == "none":
+        if sev == "none" or (blockers_only and sev != "blocker"):
             return
         entry = by_sample.setdefault(sample, {
             "sample": sample, "severity": "none", "codes": [], "messages": [],

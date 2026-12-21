@@ -34,7 +34,7 @@ from hpsec_config import get_config, get_data_folders
 # NOTA: hpsec_import, hpsec_calibrate, hpsec_analyze, hpsec_reports
 # s'importen lazy dins les funcions run_*() per accelerar l'arrencada.
 
-# Paleta per a règims instrumentals (blocs de comparabilitat). Tons suaus que
+# Paleta per a règims de resposta analítica (blocs de comparabilitat). Tons suaus que
 # NO xoquen amb el blau de les SEQ_CAL ni amb els colors d'estat. S'assignen per
 # ordre d'inici del règim; es reciclen si hi ha més règims que colors.
 REGIME_PALETTE = ["#eaf4ea", "#fdf0e3", "#efeaf7", "#fdeaea", "#eaf0f7", "#f5f3e1"]
@@ -101,28 +101,14 @@ def run_import(seq_path, default_uib_sensitivity=None, siblings=None):
             result = import_sequence(seq_path)
 
         if result and result.get('success'):
-            # Aplicar sensibilitat UIB per defecte si cal
-            data_mode = result.get("data_mode", "")
-            current_uib_sens = result.get("uib_sensitivity")
-            if data_mode in ["DUAL", "UIB"] and not current_uib_sens and default_uib_sensitivity:
-                result["uib_sensitivity"] = default_uib_sensitivity
-                # Actualitzar MasterFile si existeix
-                try:
-                    master_file = result.get("master_file")
-                    # Des del manifest aquesta ruta arribava sense carpeta i no s'escrivia;
-                    # ara arriba completa: es manté el comportament d'abans (no escriure)
-                    # fins que es tregui l'escriptura del B5 (pendent regla 3).
-                    if result.get("from_manifest"):
-                        master_file = None
-                    if master_file and os.path.exists(master_file):
-                        import openpyxl
-                        wb = openpyxl.load_workbook(master_file)
-                        if "0-INFO" in wb.sheetnames:
-                            ws = wb["0-INFO"]
-                            ws["B5"] = default_uib_sensitivity
-                            wb.save(master_file)
-                except Exception:
-                    pass  # Continuar sense actualitzar MasterFile
+            if result.get("data_mode") in ("DUAL", "UIB") and not result.get("uib_sensitivity"):
+                from hpsec_workflow import set_uib
+                from hpsec_import import load_manifest
+                seq = ((load_manifest(seq_path) or {}).get("sequence") or {})
+                if seq.get("uib_sensitivity"):
+                    set_uib(result, seq["uib_sensitivity"], "manifest")
+                elif default_uib_sensitivity:
+                    set_uib(result, default_uib_sensitivity, "manual_batch")
 
             save_import_manifest(result)
             # Generar gràfics
@@ -137,7 +123,7 @@ def run_import(seq_path, default_uib_sensitivity=None, siblings=None):
         return False, str(e), None
 
 
-def run_calibrate(seq_path):
+def run_calibrate(seq_path, imported=None):
     """Executa CALIBRATE per una seqüència. Retorna (success, message, data)."""
     from hpsec_import import import_from_manifest
     from hpsec_calibrate import calibrate_from_import
@@ -150,7 +136,8 @@ def run_calibrate(seq_path):
             return False, "No importat", None
 
         # Reimportar dades usant el manifest
-        imported = import_from_manifest(seq_path)
+        if imported is None:
+            imported = import_from_manifest(seq_path)
         if not imported or not imported.get("success"):
             errors = imported.get("errors", ["Error desconegut"]) if imported else ["Error importació"]
             return False, f"Error importació: {errors[0]}", None
@@ -166,18 +153,16 @@ def run_calibrate(seq_path):
             except Exception:
                 pass  # Continuar sense gràfics
             return True, "OK", result
-        return False, "Sense KHP", None
+        return False, "; ".join((result or {}).get("errors") or ["Error de verificació"]), result
     except Exception as e:
         return False, str(e), None
 
 
-def run_analyze(seq_path):
+def run_analyze(seq_path, verified=None, imported=None):
     """Executa ANALYZE per una seqüència. Retorna (success, message, data)."""
     from hpsec_import import import_from_manifest
-    from hpsec_analyze import analyze_sequence, save_analysis_result
     from hpsec_reports import generate_analysis_plots
     try:
-        import json
         data_path = Path(seq_path) / "CHECK" / "data"
 
         # Llegir manifest i reimportar les dades completes
@@ -188,22 +173,17 @@ def run_analyze(seq_path):
             return False, "No importat", None
 
         # Reimportar dades usant el manifest
-        imported = import_from_manifest(seq_path)
+        if imported is None:
+            imported = import_from_manifest(seq_path)
         if not imported or not imported.get("success"):
             errors = imported.get("errors", ["Error desconegut"]) if imported else ["Error importació"]
             return False, f"Error importació: {errors[0]}", None
 
-        # Llegir calibració (opcional)
-        cal_path = data_path / "calibration_result.json"
-        if cal_path.exists():
-            with open(cal_path, "r", encoding="utf-8") as f:
-                calibrated = json.load(f)
-        else:
-            calibrated = {"factor": 1.0, "shift_uib": 0, "shift_direct": 0}
-
-        result = analyze_sequence(imported, calibrated)
+        from hpsec_workflow import analyze_stage, persisted_calibration, persist_analysis
+        calibrated = verified if verified is not None else persisted_calibration(seq_path)
+        result = analyze_stage(imported, calibrated)
         if result and result.get('success'):
-            save_analysis_result(result)
+            persist_analysis(result)
             # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
             try:
                 from hpsec_samples_db import register_samples_from_analysis
@@ -238,36 +218,54 @@ class SingleSeqWorker(QThread):
 
     def run(self):
         """Processa una seqüència executant les fases pendents."""
-        seq_path = self.seq.seq_path
-        siblings = self.seq.siblings if hasattr(self.seq, 'siblings') else []
-        errors = []
+        from hpsec_workflow import run_steps
+        order = [(Phase.IMPORT, self.seq.import_status),
+                 (Phase.CALIBRATE, self.seq.calibrate_status),
+                 (Phase.ANALYZE, self.seq.analyze_status)]
+        phases = []
+        for phase, status in order:
+            if phases or not status.completed:
+                phases.append(phase)
+        if not phases:
+            self.finished.emit(True, "Ja analitzada. Obre l'assistent per quantificar.")
+            return
+        steps = sequence_steps(self.seq, phases, None, self.progress.emit)
+        outcome = run_steps(self.seq.seq_name, steps, lambda: False, lambda *_: None)
+        self.finished.emit(outcome.state == "done", outcome.reason)
 
-        # IMPORT (si pendent)
-        if not self.seq.import_status.completed:
-            if siblings:
-                self.progress.emit(f"Importar pack [{len(siblings)+1} carpetes]...")
-            else:
-                self.progress.emit("Importar...")
-            ok, msg, _ = run_import(seq_path, siblings=siblings)
-            if not ok:
-                self.finished.emit(False, f"Import: {msg}")
-                return
 
-        # CALIBRATE (si pendent)
-        if not self.seq.calibrate_status.completed:
-            self.progress.emit("Verificar...")
-            ok, msg, _ = run_calibrate(seq_path)
-            # Verificar pot fallar sense KHP, continuem
+def sequence_steps(seq, phases, sensitivity, progress):
+    """Una importació compartida dins de l'execució. Només reprendre de disc si cal."""
+    from functools import partial
+    imported = verified = snapshot = None
 
-        # ANALYZE (si pendent)
-        if not self.seq.analyze_status.completed:
-            self.progress.emit("Analitzar...")
-            ok, msg, _ = run_analyze(seq_path)
-            if not ok:
-                self.finished.emit(False, f"Analyze: {msg}")
-                return
+    def execute(phase, title):
+        nonlocal imported, verified, snapshot
+        from hpsec_workflow import preserve_results, retire_after
+        if phase == phases[0]:
+            snapshot = preserve_results(seq.seq_path)
+        progress(title)
+        if phase == Phase.IMPORT:
+            ok, msg, imported = run_import(seq.seq_path, sensitivity, getattr(seq, "siblings", []))
+            if ok:
+                retire_after(snapshot, 0)
+            return ok, msg, imported
+        if phase == Phase.CALIBRATE:
+            ok, msg, verified = run_calibrate(seq.seq_path, imported)
+            if ok:
+                retire_after(snapshot, 1)
+            return ok, msg, verified
+        if phase == Phase.ANALYZE:
+            result = run_analyze(seq.seq_path, verified, imported)
+            if result[0]:
+                retire_after(snapshot, 2)
+            return result
+        raise ValueError(f"Etapa desconeguda: {phase}")
 
-        self.finished.emit(True, "Completat")
+    titles = {Phase.IMPORT: "Importar", Phase.CALIBRATE: "Verificar", Phase.ANALYZE: "Analitzar"}
+    for phase in phases:
+        title = titles.get(phase, str(phase))
+        yield title, partial(execute, phase, title)
 
 
 class BatchWorker(QThread):
@@ -291,63 +289,22 @@ class BatchWorker(QThread):
     def stop(self):
         self._stop_requested = True
 
+    def _steps(self, seq, index):
+        def progress(title):
+            self.progress.emit(index, len(self.sequences), f"{seq.seq_name} · {title}")
+        return sequence_steps(seq, self.phases, self.default_uib_sensitivity, progress)
+
     def run(self):
-        """Execució HORITZONTAL: cada seqüència, totes les fases."""
-        total_ok, total_fail = 0, 0
-        n_seqs = len(self.sequences)
-
-        phase_names = {
-            Phase.IMPORT: "Importar",
-            Phase.CALIBRATE: "Verificar",
-            Phase.ANALYZE: "Analitzar",
-        }
-
-        for i, seq in enumerate(self.sequences):
-            if self._stop_requested:
-                break
-
-            seq_ok = True
-            for phase in self.phases:
-                if self._stop_requested:
-                    break
-
-                phase_name = phase_names.get(phase, "?")
-
-                # Display name (pack info per imports)
-                if phase == Phase.IMPORT and hasattr(seq, 'siblings') and seq.siblings:
-                    display_name = f"{seq.seq_name} [pack {len(seq.siblings)+1}]"
-                else:
-                    display_name = seq.seq_name
-                self.progress.emit(i + 1, n_seqs, f"{display_name}: {phase_name}")
-
-                # Executar fase
-                if phase == Phase.IMPORT:
-                    siblings = seq.siblings if hasattr(seq, 'siblings') else []
-                    ok, msg, _ = run_import(seq.seq_path, self.default_uib_sensitivity, siblings)
-                elif phase == Phase.CALIBRATE:
-                    ok, msg, _ = run_calibrate(seq.seq_path)
-                elif phase == Phase.ANALYZE:
-                    ok, msg, _ = run_analyze(seq.seq_path)
-                else:
-                    continue
-
-                self.seq_completed.emit(seq.seq_name, ok, f"{phase_name}: {msg}")
-
-                if not ok:
-                    # CALIBRATE en pipeline multi-fase pot fallar sense KHP — no és blocker.
-                    # Però si CALIBRATE és l'única fase demanada, una fallada SÍ és real
-                    # (sinó el comptador Correctes seria fals). Bug #20 P2a.
-                    if phase == Phase.CALIBRATE and len(self.phases) > 1:
-                        continue  # no aturar pipeline, continuar amb ANALYZE
-                    seq_ok = False
-                    break  # Saltar fases restants per aquesta SEQ
-
-            if seq_ok:
-                total_ok += 1
-            else:
-                total_fail += 1
-
-        self.finished.emit(total_ok, total_fail)
+        from hpsec_workflow import run_steps
+        self.outcomes = []
+        for i, seq in enumerate(self.sequences, 1):
+            def notify(title, ok, reason):
+                self.seq_completed.emit(seq.seq_name, ok, f"{title}: {reason}")
+            outcome = run_steps(seq.seq_name, self._steps(seq, i),
+                                lambda: self._stop_requested, notify)
+            self.outcomes.append(outcome)
+        self.finished.emit(sum(x.state == "done" for x in self.outcomes),
+                           sum(x.state == "failed" for x in self.outcomes))
 
 
 class DashboardPanel(QWidget):
@@ -370,18 +327,11 @@ class DashboardPanel(QWidget):
         self._is_loading = False  # Evita doble-clic mentre carrega
         self._loaded_once = False
         self._setup_ui()
-        # Defer: carregar seqüències DESPRÉS que la finestra sigui visible
-        from PySide6.QtCore import QTimer
-        QTimer.singleShot(0, self.refresh_sequences)
 
     def showEvent(self, event):
-        """Refresca en tornar al dashboard (p. ex. des del wizard) perquè les
-        notes i estats afegits durant el processament es vegin al moment.
-        El primer show ja el cobreix el QTimer del constructor."""
         super().showEvent(event)
-        if self._loaded_once and not self._is_loading:
+        if not self._is_loading:
             self.refresh_sequences()
-        self._loaded_once = True
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -501,13 +451,20 @@ class DashboardPanel(QWidget):
         process_menu.addAction("Verificar seleccionades", lambda: self._batch_process_stage(Phase.CALIBRATE))
         process_menu.addAction("Analitzar seleccionades", lambda: self._batch_process_stage(Phase.ANALYZE))
         process_menu.addSeparator()
-        process_menu.addAction("Pipeline complet", lambda: self._batch_process_stage(None))
-        process_menu.addSeparator()
+        process_menu.addAction("Preparar fins a Analitzar", lambda: self._batch_process_stage(None))
+        self.btn_batch_process.setMenu(process_menu)
+        self.btn_stop_batch = QPushButton("Atura després de l’etapa")
+        self.btn_stop_batch.setVisible(False)
+        self.btn_stop_batch.clicked.connect(self._stop_batch)
+        batch_bar.addWidget(self.btn_stop_batch)
+        self.btn_reset = QPushButton("Restableix…")
+        process_menu = QMenu(self.btn_reset)
         process_menu.addAction("↺ Reset des d'Importar", lambda: self._batch_reset_stage(0))
         process_menu.addAction("↺ Reset des de Verificar", lambda: self._batch_reset_stage(1))
         process_menu.addAction("↺ Reset des d'Analitzar", lambda: self._batch_reset_stage(2))
         process_menu.addAction("↺ Reset Resultats", lambda: self._batch_reset_stage(3))
-        self.btn_batch_process.setMenu(process_menu)
+        self.btn_reset.setMenu(process_menu)
+        batch_bar.addWidget(self.btn_reset)
         batch_bar.addWidget(self.btn_batch_process)
 
         layout.addLayout(batch_bar)
@@ -588,7 +545,7 @@ class DashboardPanel(QWidget):
 
         layout.addWidget(self.table)
 
-        # Llegenda de règims instrumentals (només visible si n'hi ha de definits)
+        # Llegenda de règims de resposta analítica (només visible si n'hi ha de definits)
         self.lbl_regime_legend = QLabel()
         self.lbl_regime_legend.setTextFormat(Qt.RichText)
         self.lbl_regime_legend.setWordWrap(True)
@@ -614,7 +571,7 @@ class DashboardPanel(QWidget):
                 f"border:1px solid #bbb; border-radius:3px;'>&nbsp;</span> "
                 f"{rg['regime_id']} ({rg.get('start_date')} → {end})")
         self.lbl_regime_legend.setText(
-            "<b>Règims:</b> &nbsp; " + " &nbsp;&nbsp;&nbsp; ".join(chips))
+            "<b>Règims de resposta analítica</b> &nbsp; " + " &nbsp;&nbsp;&nbsp; ".join(chips))
         self.lbl_regime_legend.setVisible(True)
 
     def refresh_sequences(self):
@@ -772,9 +729,17 @@ class DashboardPanel(QWidget):
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
 
-        # Índex de règims instrumentals (color per bloc de comparabilitat).
+        # Índex de règims de resposta analítica (color per bloc de comparabilitat).
         self._regimes_sorted = []
         self._regime_color = {}
+        open_incidents = {}
+        try:
+            from hpsec_incidents import history, labels
+            for event in history():
+                if event["status"] in ("observed","suspected"):
+                    open_incidents.setdefault(event["sequence"], []).append(event)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("Registre d'incidències no disponible: %s", exc)
         try:
             from hpsec_calibrate import get_regimes
             self._regimes_sorted = get_regimes()
@@ -797,7 +762,7 @@ class DashboardPanel(QWidget):
                     is_cal = getattr(seq, "is_cal", False)
                     cal_bg = QColor(COLOR_CAL_BG) if is_cal else None
 
-                    # Règim instrumental de la SEQ (per la franja de color a l'esquerra).
+                    # Règim de resposta analítica de la SEQ (per la franja de color a l'esquerra).
                     regime = self._seq_regime(seq)
                     regime_bg = self._regime_color.get(regime["regime_id"]) if regime else None
 
@@ -831,8 +796,12 @@ class DashboardPanel(QWidget):
                     tip = self._build_name_tooltip(seq)
                     if regime:
                         end = regime.get("end_date") or "obert"
-                        tip += (f"\nRègim: {regime['regime_id']} "
+                        tip += (f"\nRègim de resposta analítica: {regime['regime_id']} "
                                 f"({regime.get('start_date')} → {end})")
+                    for event in open_incidents.get(seq.seq_name, []):
+                        item_name.setForeground(QColor("#A44816"))
+                        tip += ("\n" + labels()["status"][event["status"]] + " · "
+                                + labels()["impact"][event["impact"]] + " · " + event["observation"])
                     item_name.setToolTip(tip)
                     self.table.setItem(row, COL_NAME, item_name)
 
@@ -1255,21 +1224,11 @@ class DashboardPanel(QWidget):
             status_msg = f"{seq.seq_name}: {phase_name}..."
         self.main_window.set_status(status_msg)
 
-        if phase_name == "import":
-            ok, msg, _ = run_import(seq.seq_path, siblings=siblings)
-        elif phase_name == "calibrate":
-            ok, msg, _ = run_calibrate(seq.seq_path)
-        elif phase_name == "analyze":
-            ok, msg, _ = run_analyze(seq.seq_path)
-        else:
-            ok, msg = False, "Fase desconeguda"
-
-        self._set_controls_enabled(True)
-        self.main_window.set_status(
-            f"{seq.seq_name}: {msg}" if ok else f"{seq.seq_name}: ERROR - {msg}",
-            5000
-        )
-        self.refresh_sequences()
+        from hpsec_workflow import run_steps
+        phase = {"import": Phase.IMPORT, "calibrate": Phase.CALIBRATE, "analyze": Phase.ANALYZE}[phase_name]
+        steps = sequence_steps(seq, [phase], None, lambda *_: None)
+        outcome = run_steps(seq.seq_name, steps, lambda: False, lambda *_: None)
+        self._on_single_finished(seq.seq_name, outcome.state == "done", outcome.reason)
 
     def _on_double_click(self, row, col):
         """Doble-clic obre directament al wizard o edita notes."""
@@ -1378,7 +1337,10 @@ class DashboardPanel(QWidget):
             fl = QHBoxLayout(frame)
             fl.setContentsMargins(6, 4, 6, 4)
             fl.setSpacing(6)
-            edit = QTextEdit(note.get("note", ""))
+            if note.get("sample"):
+                fl.addWidget(QLabel(str(note["sample"])))
+            edit=QTextEdit()
+            edit.setPlainText(note.get("note",""))
             edit.setMaximumHeight(52)
             meta = note.get("reviewer", "") or ""
             ts = (note.get("timestamp", "") or "")[:10]
@@ -1458,6 +1420,7 @@ class DashboardPanel(QWidget):
                 if not txt:
                     continue  # esborrada (buida)
                 out.append({
+                    **orig,
                     "timestamp": orig.get("timestamp", "") or datetime.now().isoformat(),
                     "reviewer": orig.get("reviewer", "") or (reviewer or "?"),
                     "note": txt,
@@ -1473,14 +1436,15 @@ class DashboardPanel(QWidget):
                 })
             data_path.mkdir(parents=True, exist_ok=True)
             try:
-                with open(notes_file, 'w', encoding='utf-8') as f:
-                    _json.dump({"notes": out}, f, indent=2, ensure_ascii=False, default=str)
+                from hpsec_utils import _atomic_write_json
+                _atomic_write_json(notes_file,{"notes":out},indent=2,ensure_ascii=False,default=str)
             except Exception as e:
                 QMessageBox.warning(self, "Error", f"No s'han pogut desar les notes:\n{e}")
                 return
             try:
                 seq._build_dashboard_notes()
-                self._update_table_row(row, seq)
+                if row >= 0:
+                    self._update_table_row(row, seq)
             except Exception:
                 pass
             self.main_window.set_status(f"Notes desades: {seq.seq_name}", 3000)
@@ -1618,7 +1582,7 @@ class DashboardPanel(QWidget):
 
         if phase is None:
             phases = [Phase.IMPORT, Phase.CALIBRATE, Phase.ANALYZE]
-            op_name = "Pipeline complet"
+            op_name = "Importar → Verificar → Analitzar (sense quantificar ni exportar)"
         else:
             phases = [phase]
             op_name = {Phase.IMPORT: "Importar", Phase.CALIBRATE: "Verificar", Phase.ANALYZE: "Analitzar"}.get(phase, str(phase))
@@ -1668,6 +1632,8 @@ class DashboardPanel(QWidget):
         self.batch_worker.progress.connect(self._on_batch_progress)
         self.batch_worker.seq_completed.connect(self._on_seq_completed)
         self.batch_worker.finished.connect(self._on_batch_finished)
+        self.btn_stop_batch.setEnabled(True)
+        self.btn_stop_batch.setVisible(True)
         self.batch_worker.start()
 
     def _batch_reset_stage(self, from_stage):
@@ -1883,15 +1849,26 @@ class DashboardPanel(QWidget):
             current_notes.setToolTip(note_tooltip)
             current_notes.setForeground(note_color)
 
+    def _stop_batch(self):
+        self.batch_worker.stop()
+        self.btn_stop_batch.setEnabled(False)
+        self.main_window.set_status("S'aturarà en acabar l’etapa en curs")
+
     def _on_batch_finished(self, success, fail):
+        self.btn_stop_batch.hide()
         self.main_window.show_progress(-1)
         self._set_controls_enabled(True)
         self.refresh_sequences()
-
-        QMessageBox.information(
-            self, "Completat",
-            f"Correctes: {success}\nErrors: {fail}"
-        )
+        rows = self.batch_worker.outcomes
+        review = sum(r.state == "review" for r in rows)
+        stopped = sum(r.state == "cancelled" for r in rows)
+        summary = QMessageBox(self)
+        summary.setWindowTitle("Resum del lot")
+        summary.setText(f"Etapes sol·licitades acabades: {success} · Per revisar: {review}"
+                        f" · Errors: {fail} · Aturades: {stopped}")
+        summary.setInformativeText("El lot no quantifica ni exporta. Consulta el detall per seqüència.")
+        summary.setDetailedText("\n".join(f"{r.name} · {r.stage} · {r.reason}" for r in rows))
+        summary.exec()
 
     def _get_seqs_needing_uib_sensitivity(self, sequences):
         """
@@ -1937,6 +1914,7 @@ class DashboardPanel(QWidget):
     def _set_controls_enabled(self, enabled):
         self.refresh_btn.setEnabled(enabled)
         self.btn_batch_process.setEnabled(enabled)
+        self.btn_reset.setEnabled(enabled)
         self.btn_select_filtered.setEnabled(enabled)
         self.btn_deselect_all.setEnabled(enabled)
         self.filter_tipus.setEnabled(enabled)

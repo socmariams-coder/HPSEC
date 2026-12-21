@@ -55,6 +55,21 @@ FRACTION_COLORS = {
 FRACTION_ORDER = ["BioP", "HS", "BB", "SB", "LMW"]
 
 
+def composition_available(sample):
+    """El diàleg treballa amb dues traces DOC del mateix volum, amb timeout o sense."""
+    reps = sample.get("replicas") or {}
+    if len(reps) != 2:
+        return False
+    volumes = set()
+    for rep in reps.values():
+        t = rep.get("t_doc")
+        y = rep.get("y_doc_net")
+        if t is None or y is None or len(t) < 2 or len(t) != len(y):
+            return False
+        volumes.add(rep.get("inj_volume"))
+    return len(volumes) == 1 and None not in volumes and next(iter(volumes)) > 0
+
+
 class TimeoutCompositionDialog(QDialog):
     """Dialeg per composar cromatograma a partir de segments de dues repliques."""
 
@@ -67,7 +82,7 @@ class TimeoutCompositionDialog(QDialog):
         self.sample_data = sample_data
         self.is_bp = is_bp
 
-        self.setWindowTitle(f"Composició timeout — {sample_name}")
+        self.setWindowTitle(f"Composició DOC — {sample_name}")
         self.setMinimumSize(700, 500)
         self.resize(950, 650)
 
@@ -104,8 +119,16 @@ class TimeoutCompositionDialog(QDialog):
             return t, y
         self.t1, self.y1 = _orig(self.r1)
         self.t2, self.y2 = _orig(self.r2)
-        self.ti1 = self.r1.get("timeout_info", {})
-        self.ti2 = self.r2.get("timeout_info", {})
+        from hpsec_temporal import display_delta, shifted_timeouts, axis
+        from hpsec_native import projected, is_native
+        self.delta_min = display_delta(self.r1, self.r2)
+        if is_native(self.r1):
+            self.t1=projected(self.r1,self.t1)
+        if is_native(self.r2):
+            self.t2=projected(self.r2,self.t2)
+        self.t2 = self.t2 + (self.delta_min or 0)
+        self.ti1 = shifted_timeouts(self.r1,(axis(self.r1).get("shift_s") or 0)/60)
+        self.ti2 = shifted_timeouts(self.r2,(self.delta_min or 0)+(axis(self.r2).get("shift_s") or 0)/60)
 
         self._t_max = float(max(
             self.t1[-1] if len(self.t1) else 70,
@@ -522,6 +545,7 @@ class TimeoutCompositionDialog(QDialog):
                 method=method,
                 timeout_info_1=self.ti1, timeout_info_2=self.ti2)
         except Exception as e:
+            self._composed_y = None
             logger.error("compose_replicas ha fallat — preview NO actualitzat: %s",
                          e, exc_info=True)
             return
@@ -541,12 +565,26 @@ class TimeoutCompositionDialog(QDialog):
                 if np.any(mask):
                     y_out[mask] = 0.5 * (y1_on[mask] + y2_on[mask])
 
+        from hpsec_temporal import composition_trace
+        try:
+            trace = composition_trace(self.r1,self.r2,t_out,y_out)
+        except ValueError as exc:
+            self._composed_y = None
+            self.apply_btn.setEnabled(False)
+            self.apply_btn.setToolTip(str(exc))
+            return
+        self.apply_btn.setEnabled(True)
+        self.apply_btn.setToolTip("Als buits només es fa servir la font disponible.")
+        self.apply_btn.setText(f"Aplicar · {trace['missing_internal_s']:.1f} s sense cobertura"
+                               if trace["gaps"] else "Aplicar composició")
         self._composed_y = y_out
         self._composed_t = t_out
         self._composed_meta = meta
 
         if hasattr(self, '_ax'):
-            self._draw_chromatogram(t_out, y_out)
+            def joined(key):
+                return np.concatenate([np.r_[p[key],np.nan] for p in trace["segments"]])
+            self._draw_chromatogram(joined("t_min"), joined("doc"))
         # _draw_fraction_bars eliminat (panell fraccions tret del diàleg)
 
     def _draw_chromatogram(self, t_out, y_out):
@@ -566,7 +604,7 @@ class TimeoutCompositionDialog(QDialog):
         for seg in self.segments:
             src = seg.get("source", seg.get("chosen", "1"))
             if src == "interp":
-                ax.axvspan(seg["t_start"], seg["t_end"], color='#9aa3b2',
+                ax.axvspan(seg["t_start"], seg["t_end"], facecolor='#9aa3b2',
                            alpha=0.14, hatch='////', edgecolor='#9aa3b2',
                            lw=0, zorder=0)
             else:
@@ -592,7 +630,7 @@ class TimeoutCompositionDialog(QDialog):
             if not np.any(m):
                 continue
             col = _SRC_COLORS.get(seg.get("source", "1"), _COMPOSED_COLOR)
-            ax.plot(t_out[m], y_out[m], color=col, lw=2.8,
+            ax.plot(t_out, np.where(m,y_out,np.nan), color=col, lw=2.8,
                     solid_capstyle='round', zorder=6, path_effects=halo)
         ax.plot([], [], color='#333', lw=2.8, label='Resultat (gruixut)')
 
@@ -826,27 +864,20 @@ class TimeoutCompositionDialog(QDialog):
         reply = QMessageBox.question(
             self,
             "Aplicar composició",
-            "Es substituirà el cromatograma DOC de la rèplica seleccionada "
-            "amb el senyal composat.\n\n"
-            "L'original es conserva (reversible).\n\nContinuar?",
+            "Aplicar la composició DOC? Les rèpliques es poden recuperar amb Automàtic.\n"
+            "En una recàrrega només s’utilitza la font disponible. Si falten totes dues, el tram queda exclòs.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes
         )
         if reply != QMessageBox.Yes:
             return
 
-        selected = self.sample_data.get("selected", {})
-        sel_key = selected.get("doc", self.rep_keys[0])
-        sel_rep = self.sample_data["replicas"].get(sel_key)
+        from hpsec_results import selected_doc
+        sel_key, sel_rep = selected_doc(self.sample_data)
         if not sel_rep:
-            sel_rep = self.sample_data["replicas"][self.rep_keys[0]]
-            sel_key = self.rep_keys[0]
-
-        # Backup de l'ORIGINAL només el primer cop (si re-apliquem, NO el
-        # sobreescrivim amb el senyal ja compost → evita acumular composicions).
+            QMessageBox.warning(self, "Composició", "Selecciona la rèplica DOC de destinació.")
+            return
         y_current = sel_rep.get("y_doc_net")
-        if y_current is not None and "y_doc_net_pre_composition" not in sel_rep:
-            sel_rep["y_doc_net_pre_composition"] = np.asarray(y_current).copy()
 
         # IMPORTANT: NO canviem la llargada de t_doc. La rèplica té altres arrays
         # alineats amb t_doc (y_doc_uib_net, y_doc_direct_net); si t_doc canviés
@@ -857,49 +888,63 @@ class TimeoutCompositionDialog(QDialog):
         ct = np.asarray(self._composed_t, dtype=float) if self._composed_t is not None else None
         cy = np.asarray(self._composed_y, dtype=float)
         if ct is not None and ct.size == cy.size and orig_t.size > 1:
-            y_store = np.interp(orig_t, ct, cy)
+            from hpsec_temporal import display_delta
+            reps = self.sample_data["replicas"]
+            delta = display_delta(reps[self.rep_keys[0]],reps[self.rep_keys[1]])
+            if delta is None:
+                QMessageBox.warning(self, "Composició", "Cal verificar el rellotge de les dues rèpliques.")
+                return
+            target = orig_t + (delta if sel_key == self.rep_keys[1] else 0.)
+            y_store = np.interp(target, ct, cy, left=np.nan, right=np.nan)
+            outside = (target<ct[0]) | (target>ct[-1])
+            y_store[outside] = np.asarray(y_current)[outside]
         else:
-            y_store = cy
-        sel_rep["y_doc_net"] = y_store
-        sel_rep["timeout_composition"] = {
-            "segments": self.segments,
-            "source_replicas": list(self.rep_keys),
-            "blend_width_min": 0.2,
-            "composed_from": "timeout_repair",
-        }
-
+            QMessageBox.warning(self,"Composició","Falta la graella temporal.")
+            return
+        from copy import deepcopy
+        from hpsec_temporal import composition_trace,integrate_mean
+        if any(rep.get("timeout_composition") for rep in reps.values()):
+            QMessageBox.warning(self,"Composició","Torna a Automàtic abans de tornar a compondre.")
+            return
         try:
-            from hpsec_analyze import calcular_fraccions_temps
-            new_areas = calcular_fraccions_temps(orig_t, y_store)
-            if new_areas:
-                sel_rep["areas"] = new_areas
-        except Exception as e:
-            logger.warning(f"Error recalculant àrees: {e}")
+            trace = composition_trace(reps[self.rep_keys[0]],reps[self.rep_keys[1]],ct,cy)
+            new_areas = integrate_mean(trace,"BP" if self.is_bp else "COLUMN")
+            if not np.isfinite(new_areas["total"]) or new_areas["total"]<=0:
+                raise ValueError("Àrea no vàlida")
+            for part in trace["segments"]:
+                t = part["t_min"]
+                m = (target>=t[0]) & (target<=t[-1])
+                y_store[m] = np.interp(target[m],t,part["doc"])
+            if not np.isfinite(y_store).all():
+                raise ValueError("Senyal incomplet")
+        except ValueError as exc:
+            QMessageBox.warning(self,"Composició no aplicada",str(exc))
+            return
 
-        # Revaloració de validesa: la composició REPARA el timeout del pic de la
-        # rèplica composta. Marquem les seves anomalies invalidants com a
-        # reparades i, si la rèplica seleccionada queda neta, la mostra passa a
-        # VÀLIDA (quantificable). És l'opció 1 demanada: revalorar en reparar.
-        try:
-            from hpsec_warnings import ANOMALY_CATALOG
-            def _inval(a):
-                return (isinstance(a, dict)
-                        and ANOMALY_CATALOG.get(a.get("code", ""), {}).get("invalidates"))
-            for a in (sel_rep.get("anomalies") or []):
-                if _inval(a):
-                    a["repaired"] = True
-            sel_rep["timeout_in_peak"] = False
-            sel_ok = not any(
-                _inval(a) and not (a.get("repaired") or a.get("dismissed"))
-                for a in (sel_rep.get("anomalies") or []))
-            if sel_ok:
-                self.sample_data["sample_valid"] = True
-                rec = self.sample_data.get("recommendation") or {}
-                if rec.get("doc"):
-                    rec["doc"]["valid"] = True
-            self.sample_data["repaired"] = True
-        except Exception as e:
-            logger.warning(f"Error revalorant validesa post-composició: {e}")
+        before = deepcopy(dict(areas=sel_rep["areas"]["DOC"], anomalies=sel_rep.get("anomalies",[]),
+                               timeout=sel_rep.get("timeout_in_peak",False),
+                               valid=self.sample_data.get("sample_valid",True),
+                               repaired=self.sample_data.get("repaired",False)))
+        meta = self._composed_meta if isinstance(self._composed_meta,dict) else {}
+        sel_rep.update(y_doc_net_pre_composition=np.asarray(y_current).copy(),y_doc_net=y_store)
+        sel_rep["areas"] = dict(sel_rep["areas"],DOC=new_areas)
+        sel_rep["timeout_composition"] = dict(
+            segments=deepcopy(self.segments),source_replicas=list(self.rep_keys),delta_min=delta,
+            reference_replica=self.rep_keys[0],method=meta.get("method"),
+            blend_width_min=meta.get("blend_width_min"),before=before,trace=trace)
+        self.sample_data["quantification"] = None
+        self.sample_data["repaired"] = True
+        # Només resoldre el timeout del pic quan l'altra font el cobreix.
+        from hpsec_results import _excluded
+        other = reps[self.rep_keys[1] if sel_key==self.rep_keys[0] else self.rep_keys[0]]
+        if not trace["gaps"] and not _excluded(other) and not other.get("timeout_in_peak"):
+            for anomaly in sel_rep.get("anomalies") or []:
+                if isinstance(anomaly,dict) and anomaly.get("code")=="TIMEOUT_IN_PEAK":
+                    anomaly["repaired"] = True
+            if sel_rep.get("timeout_in_peak"):
+                sel_rep["timeout_in_peak"] = False
+                if not _excluded(sel_rep):
+                    self.sample_data["sample_valid"] = True
 
         logger.info(f"Composició aplicada a {self.sample_name} R{sel_key}")
 
@@ -910,7 +955,6 @@ class TimeoutCompositionDialog(QDialog):
             "QPushButton { background-color: #95a5a6; color: white; "
             "font-weight: bold; padding: 8px 16px; border-radius: 4px; }")
 
-        # Redraw chromatogram to show final result
-        self._update_preview()
+        # La previsualització ja mostra els trams aplicats.
 
         self.composition_completed.emit(self.sample_name)

@@ -1218,6 +1218,42 @@ def area_to_ppm(area, rf_mass, volume_uL, intercept=0.0):
     return area_corrected * 1000.0 / (rf_mass * volume_uL)
 
 
+def distribute_doc(areas, ppm):
+    """Repartiment COLUMN sobre el total operatiu. No renormalitzar les finestres."""
+    from math import fsum, isfinite, ulp
+    from hpsec_config import get_config
+
+    config = get_config()
+    excluded = set(areas.get("excluded_fractions") or ())
+    names = [name for name, _ in config.get_all_fractions() if name not in excluded]
+    total = areas.get("total")
+    def valid(value):
+        return isinstance(value, (int, float)) and isfinite(value) and value >= 0
+
+    if not valid(total) or not total or not valid(ppm) or not names:
+        return None
+    if not all(valid(areas.get(name)) for name in names):
+        return None
+    remaining = total - fsum(areas[name] for name in names)
+    if remaining < -len(names) * ulp(total):
+        return None  # Àrees incompatibles amb el total
+    remaining = max(0., remaining)
+    def share(area):
+        return float(ppm * (area / total))
+    # Les subzones ja estan incloses al pare. No se sumen al balanç.
+    children = {name: share(areas[name])
+                for name, (parent, _, _) in config.get_all_subzones().items()
+                if parent in names and valid(areas.get(name)) and areas[name] <= areas[parent]}
+    balance = areas.get("window_balance")
+    outside = {}
+    if balance:
+        outside = {k: share(balance[k]) for k in ("before","after","between")}
+        remaining = fsum(balance[k] for k in outside)
+    return dict(outside_ppm=outside, fractions={name: share(areas[name]) for name in names},
+                subzones=children, unassigned_area=remaining,
+                unassigned_pct=100 * remaining / total, unassigned_ppm=share(remaining))
+
+
 def area_to_rf_mass(area, conc_ppm, volume_uL):
     """
     RF_mass d'un punt de calibració (inversa d'area_to_ppm sense intercept):

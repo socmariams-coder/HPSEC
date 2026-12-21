@@ -73,8 +73,8 @@ def _num(v, nd=None):
 
 
 def _sel_doc_replica(sample):
-    sel = sample.get("selected") or {}
-    return (sample.get("replicas") or {}).get(sel.get("doc", "1"), {}) or {}
+    from hpsec_results import selected_doc
+    return selected_doc(sample)[1]
 
 
 def _dad_columns(df_dad):
@@ -140,7 +140,20 @@ def _provenance(sample, config, net_delay_min):
     _req = prov.get("repesca_equivalence") or {}
     return {
         "injection_index": rep.get("injection_index"),
-        "doc_replica": sel.get("doc"),
+        "doc_replica": q.get("selected_replica") if q.get("decision") else sel.get("doc"),
+        "doc_decision": q.get("decision"),
+        "doc_reason": q.get("reason"),
+        "doc_contributors": "|".join((q.get("composition") or {}).get("source_replicas") or q.get("contributors") or []),
+        "doc_repairs": "|".join(q.get("repaired_replicas") or []),
+        "doc_composition": json.dumps(q.get("composition") or {},default=str),
+        "doc_area_method": q.get("area_method") or "",
+        "doc_trace_replica": _trace_key(sample),
+        "doc_replica_values": json.dumps({k: v.get("ppm_direct") for k, v in
+                                         (q.get("per_replica") or {}).items()}),
+        "doc_exclusions": json.dumps(q.get("excluded_replicas") or {}),
+        "calibration_status": (q.get("curve") or {}).get("status"),
+        "calibration_reason": (q.get("curve") or {}).get("reason"),
+        "provisional_ppm": _num(q.get("provisional_ppm"), 6),
         "dad_replica": sel.get("dad"),
         # Alineació temporal (abans no quedava registrada enlloc)
         "shift_direct_min": _num(align.get("shift_direct_min"), 4),
@@ -196,6 +209,18 @@ def _results_columns(target_wls):
         ("mode", "string", "", "Chromatographic mode: COLUMN (size separation) or BP (bypass)"),
         ("sample", "string", "", "Sample name"),
         ("sample_type", "string", "", "SAMPLE, BLANK, CONTROL or KHP (standard)"),
+        ("doc_decision", "string", "", "mean, composed, single, excluded or pending"),
+        ("doc_reason", "string", "", "Reason for the DOC decision"),
+        ("doc_contributors", "string", "", "Replica keys contributing to the result"),
+        ("doc_repairs", "string", "", "Replicas with a repaired DOC peak"),
+        ("doc_composition", "string", "", "Composition method, source order and requested segments"),
+        ("doc_area_method", "string", "", "Integration method for the selected signal"),
+        ("doc_trace_replica", "string", "", "Single DOC trace shown, even when the result is a mean"),
+        ("doc_replica_values", "string", "", "Diagnostic ppm by replicate, not final results"),
+        ("doc_exclusions", "string", "", "Excluded replicates and reasons"),
+        ("calibration_status", "string", "", "applicable, retrospective, review or blocked"),
+        ("calibration_reason", "string", "", "Justification for applying or holding the curve"),
+        ("provisional_ppm", "number", "mg C/L", "Preview only, not a released concentration"),
         ("valid", "boolean", "", "Whether the selected replica passed quality checks"),
         ("conc_ppm_doc", "number", "mg C/L", "DOC concentration from the direct TOC signal"),
         ("doc_area_total", "number", "a.u.*min", "Total integrated DOC peak area"),
@@ -264,17 +289,26 @@ def _results_columns(target_wls):
     return cols + prov
 
 
+def _trace_key(sample):
+    from hpsec_results import selected_doc
+    key, _ = selected_doc(sample)
+    # El manifest pot identificar la injecció encara que no hi hagi arrays carregats.
+    return key if key in (sample.get("replicas") or {}) and key.lower() not in ("none", "comp", "cap") else None
+
+
 def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
                  config, net_delay_min, seq_path=None):
     is_light = sample.get("analysis_type") == "light"
     rep = _sel_doc_replica(sample)
     q = sample.get("quantification") or {}
     sel = sample.get("selected") or {}
-    is_invalid = (sel.get("doc") == "none"
+    is_invalid = (not q or q.get("valid") is False or sel.get("doc") == "none"
                   or sample.get("sample_valid") is False
                   or sample.get("skip_quantification", False))
-    areas = rep.get("areas") or {}
-    doc = areas.get("DOC") or {}
+    from hpsec_results import final_doc
+    dad_key = sel.get("dad", sel.get("doc"))
+    areas = ((sample.get("replicas") or {}).get(dad_key) or {}).get("areas") or {}
+    doc = final_doc(sample)
     a254 = areas.get("A254") or {}
     stype = (sample.get("sample_type")
              or rep.get("sample_type", "BLANK" if is_light else "SAMPLE"))
@@ -283,8 +317,8 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
         "sequence": seq_name, "analysis_date": seq_date, "technique": TECHNIQUE,
         "mode": mode, "sample": sample_name, "sample_type": stype,
         "valid": ("" if is_light else (not is_invalid)),
-        "conc_ppm_doc": _num(q.get("concentration_ppm_direct")
-                             or q.get("concentration_ppm"), 4),
+        "conc_ppm_doc": None if is_invalid else _num(
+            q.get("concentration_ppm_direct", q.get("concentration_ppm")), 6),
         "doc_area_total": _num(doc.get("total"), 3),
     }
     total_doc = doc.get("total") or 0
@@ -304,7 +338,7 @@ def _results_row(sample_name, sample, seq_name, seq_date, mode, target_wls,
     for wl in target_wls:
         row[f"a{wl}_total"] = _num((areas.get(f"A{wl}") or {}).get("total"), 3)
     row.update(_provenance(sample, config, net_delay_min))
-    row.update(_file_provenance(seq_path, sample_name, sel))
+    row.update(_file_provenance(seq_path, sample_name, dict(sel, doc=_trace_key(sample))))
     return row
 
 
@@ -440,7 +474,8 @@ def _write_trace(path, sample_name, sample, mode, target_wls, seq_path):
         return wl_out
 
     # COLUMN
-    t_doc = rep.get("t_doc")
+    from hpsec_native import doc_axis
+    t_doc = doc_axis(rep)
     y_doc = rep.get("y_doc_net")
     if t_doc is None or y_doc is None:
         return []
@@ -481,6 +516,36 @@ def _write_trace(path, sample_name, sample, mode, target_wls, seq_path):
         rows.append([_num(col[i], 5) for col in data])
     _write_rows(path, rows)
     return wl_out
+
+
+_SIGNAL_FIELDS = [
+    ("sample","string","","Sample name"),
+    ("decision","string","","DOC selection"),
+    ("segment","integer","","Integrate separately within each sample and segment"),
+    ("time_min","number","min","Time used for integration, before export alignment"),
+    ("doc","number","a.u.","Selected net DOC signal"),
+]
+
+
+def _signal_rows(groups):
+    from hpsec_results import selected_doc
+    yield [c[0] for c in _SIGNAL_FIELDS]
+    for name,group in sorted(groups.items()):
+        q = group.get("quantification") or {}
+        kind = q.get("decision")
+        if kind not in ("mean","single","composed") or not q.get("valid"):
+            continue
+        _,rep = selected_doc(group)
+        trace = q.get("mean_trace") if kind=="mean" else q.get("single_trace")
+        if kind=="composed":
+            comp = rep.get("timeout_composition")
+            trace = comp.get("trace") if isinstance(comp,dict) else None
+        if not trace and kind=="single" and rep.get("t_doc") is not None and rep.get("y_doc_net") is not None:
+            from hpsec_native import doc_axis
+            trace = {"segments":[dict(t_min=doc_axis(rep),doc=rep["y_doc_net"])]}
+        for i,part in enumerate((trace or {}).get("segments",[]),1):
+            for t,y in zip(part["t_min"],part["doc"],strict=True):
+                yield [name,kind,i,float(t),float(y)]
 
 
 def _write_rows(path, rows):
@@ -532,6 +597,12 @@ def _build_datapackage(seq_name, seq_date, mode, target_wls, results_cols,
         "description": ("One row per sample: identity, DOC concentration, DOC and "
                         "UV fraction areas, and full processing provenance."),
     }]
+    resources.append({
+        "name":"selected-doc","path":"signals/doc_selected.csv","format":"csv",
+        "mediatype":"text/csv","encoding":"utf-8","dialect":{"delimiter":CSV_SEP},
+        "schema":{"fields":fields(_SIGNAL_FIELDS)},
+        "description":"Selected DOC segments for released concentrations, in integration coordinates."
+    })
     for res in trace_resources:
         resources.append({
             "name": res["name"], "path": res["path"],
@@ -566,7 +637,7 @@ def _build_datapackage(seq_name, seq_date, mode, target_wls, results_cols,
             "sequence": seq_name,
             "analysis_date": seq_date,
             "mode": mode,
-            "calibration": cal,
+            "calibration": calibration_data if (calibration_data or {}).get("status") else cal,
             **({"regime": regime} if regime else {}),
         },
         "resources": resources,
@@ -599,7 +670,10 @@ FILES
                          baseline, delay, calibration, volume, anomalies).
                          Reported concentration = conc_ppm_doc (direct TOC
                          signal).
-  traces/                One CSV per sample with the time-resolved chromatogram.
+  signals/doc_selected.csv
+                         Net DOC used for quantification in COLUMN and BP.
+                         Integrate each segment separately. Never join gaps.
+  traces/                Diagnostic trace for one replica per sample.
                          COLUMN mode: columns are time_min, doc and one column
                          per UV wavelength (a220 ... a362).
                          BP mode: the UV spectrum at the peak maximum
@@ -645,7 +719,14 @@ def generate_data_package(samples_grouped, output_dir, mode="COLUMN",
     if not target_wls:
         target_wls = [220, 252, 254, 272, 290, 362]
 
-    _MANIFEST_CACHE.clear()   # manifest llegit de nou a cada paquet (pot haver-se reimportat)
+    from hpsec_results import checked_groups
+    samples_grouped = checked_groups(samples_grouped, seq_path, mode)
+    ctx = next(((g.get("quantification") or {}).get("curve") for g in samples_grouped.values()
+                if (g.get("quantification") or {}).get("curve")), None)
+    if ctx:
+        seq_date = ctx.get("acquired") or seq_date
+        calibration_data = ctx
+    _MANIFEST_CACHE.clear()
     os.makedirs(output_dir, exist_ok=True)
     traces_dir = os.path.join(output_dir, "traces")
 
@@ -677,6 +758,10 @@ def generate_data_package(samples_grouped, output_dir, mode="COLUMN",
                 "description": f"Time-resolved chromatogram for sample {name}.",
             })
     _write_rows(os.path.join(output_dir, "results_SEC.csv"), rows)
+
+    signals = os.path.join(output_dir,"signals")
+    os.makedirs(signals,exist_ok=True)
+    _write_rows(os.path.join(signals,"doc_selected.csv"),_signal_rows(samples_grouped))
 
     # --- datapackage.json ---
     # Règim instrumental (bloc de comparabilitat) — per data d'ADQUISICIÓ

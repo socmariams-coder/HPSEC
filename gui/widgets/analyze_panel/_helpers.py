@@ -610,7 +610,7 @@ def classify_sample_status(doc_rep_data, dad_rep_data, comparison,
             repair_text = f"R\u2713 ({n_repaired})"
             repair_tooltip = "Reparaci\u00f3 aplicada \u2014 Clic per desfer o veure detalls"
         elif n_pending > 0:
-            repair_color = COLOR_ERROR
+            repair_color = COLOR_ERROR if classified_r["blocker"] else COLOR_WARNING
             repair_text = "R" if can_repair else "\u26a0"
             repair_tooltip = "Cim irregular detectat \u2014 Clic per revisar i reparar"
         # Afegir detalls per cada replica
@@ -661,14 +661,8 @@ def resolve_doc_replica(sample_data):
 
     Returns (replica_key, replica_data_dict).
     """
-    doc_sel = (sample_data.get("selected", {}) or {}).get("doc", "1")
-    replicas = sample_data.get("replicas", {})
-    if doc_sel == "comp":
-        for rk, rv in replicas.items():
-            if rv.get("timeout_composition"):
-                return rk, rv
-        return doc_sel, {}
-    return doc_sel, replicas.get(doc_sel, {})
+    from hpsec_results import selected_doc
+    return selected_doc(sample_data)
 
 
 def find_repair_targets(sample_name, samples_grouped):

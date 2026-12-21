@@ -539,6 +539,8 @@ def trobar_excel_mestre(folder_seq, prefer_new=True):
     old_format = []
 
     for p in sorted(candidats):
+        if "_backup_" in os.path.basename(p).lower() or "_erroni" in os.path.basename(p).lower():
+            continue
         fmt = detect_master_format(p)
         if fmt == "NEW":
             new_format.append(p)
@@ -860,6 +862,7 @@ def extract_doc_from_masterfile(toc_df, row_start, row_end, t_start=None, detect
         "time (min)": t_min.values,
         "DOC": pd.to_numeric(seg[sig_col], errors="coerce").values
     })
+    df_doc.attrs["first_excel_row"] = start_idx + 8
     df_doc = df_doc.dropna(subset=["time (min)", "DOC"])
 
     # Truncar si supera la durada màxima (útil per última mostra)
@@ -2509,6 +2512,9 @@ def write_toc_calc_sheet(master_path, toc_calc_df, backup=True):
             ("Data", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
             ("Versió Suite", SUITE_FULL),
         ]
+        if toc_calc_df.attrs.get("assignment"):
+            meta.extend([("Assignació","DOC Direct · punts processats per rèplica"),
+                         ("Finestres reajustades per DAD 254",toc_calc_df.attrs.get("dad",0))])
         for r, (k, v) in enumerate(meta, 1):
             ws.cell(row=r, column=1, value=k)
             ws.cell(row=r, column=2, value=v)
@@ -2546,22 +2552,14 @@ def write_toc_calc_sheet(master_path, toc_calc_df, backup=True):
     return res
 
 
-def update_toc_calc_sheet(seq_path):
-    """Acció explícita «Actualitzar 4-TOC_CALC»: recalcula PER HORES i escriu la fulla
-    (backup + atòmic). Retorna dict {success, n_changed, backup_path, error}."""
-    master_path, _fmt = trobar_excel_mestre(seq_path)
-    if not master_path:
-        return {"success": False, "error": "No s'ha trobat el MasterFile", "n_changed": 0}
-    md = llegir_masterfile_nou(master_path)
-    st = check_toc_calc_sheet(master_path, master_data=md)
-    computed = compute_toc_calc(md, md.get("toc"), delay_mode="hours") if md else None
-    if computed is None or computed.empty:
-        return {"success": False, "error": st.get("message") or "No es pot calcular",
-                "n_changed": 0}
-    res = write_toc_calc_sheet(master_path, computed)
-    res["n_changed"] = st.get("n_changed", 0)
-    res["master_path"] = master_path
-    return res
+def update_toc_calc_sheet(seq_path, imported=None):
+    """Publica només l’assignació desada. Mai substitueix una tria per un càlcul de rellotges."""
+    from hpsec_assignment import sync
+    try:
+        return sync(seq_path,imported)
+    except Exception as exc:
+        logger.warning("4-TOC_CALC no actualitzada: %s",exc)
+        return dict(success=False,n_changed=0,error=str(exc))
 
 
 def compute_toc_calc(master_data, toc_df, warnings_out=None, warnings_structured_out=None,
@@ -3476,6 +3474,7 @@ def find_data_for_injection(injection, seq_path, uib_files, dad_files, dad_csv_f
 
                 result["direct"] = {
                     "path": "MasterFile:2-TOC",
+                    "_toc_rows": df_doc.index.to_numpy(dtype=int)+int(df_doc.attrs["first_excel_row"]),
                     "t": t_direct,
                     "y": y_direct,
                     "row_start": row_start,
@@ -4473,6 +4472,7 @@ def build_bp_continuous_dad254(result):
         'uib_continuous': {'t': t_uib_cont.tolist(), 'y': y_uib_cont.tolist()},
         'toc_continuous': {'t': t_toc.tolist(), 'y': y_toc_clean.tolist()},
         'per_injection': per_injection,
+        'missing_clock_rows': (np.flatnonzero(nan_mask)+8).tolist(),
         'toc_timeouts': toc_timeouts,
         'delay_blocks': delay_blocks,
         'n_injections': len(injs),
@@ -4727,6 +4727,7 @@ def reassign_bp_by_dad254(result, toc_df, config=None):
                 old_rs = direct.get("row_start")
                 old_re = direct.get("row_end")
 
+                direct["_toc_rows"] = df_doc.index.to_numpy(dtype=int)+int(df_doc.attrs["first_excel_row"])
                 direct["t"] = t_direct
                 direct["y"] = y_direct
                 direct["y_net"] = y_net
@@ -4903,6 +4904,7 @@ def _relocate_bp_windows(result, toc_df):
                 y_net_new = y_new - baseline_new
 
                 # Update direct data
+                direct["_toc_rows"] = df_doc.index.to_numpy(dtype=int)+int(df_doc.attrs["first_excel_row"])
                 direct["t"] = t_new
                 direct["y"] = y_new
                 direct["y_net"] = y_net_new
@@ -4922,6 +4924,129 @@ def _relocate_bp_windows(result, toc_df):
 
     return n_relocated
 
+
+
+def _trim_postrun(result):
+    """Mateixa finestra DOC a la importació i en reprendre-la."""
+    # Detectar i TALLAR mostres amb dades ANÒMALES
+    # 1. Calcular durada mitjana de les injeccions normals
+    is_bp = result.get("method", "").upper() == "BP"
+    min_points = 50 if is_bp else 200
+    min_duration = 5.0 if is_bp else 30.0
+    max_expected = 15.0 if is_bp else 85.0  # Límit inicial
+
+    all_durations = []
+    for sample_name, sample in result["samples"].items():
+        for rep_key, rep_data in sample.get("replicas", {}).items():
+            direct = rep_data.get("direct", {})
+            if not direct:
+                continue
+            t_array = direct.get("t")
+            if t_array is not None and len(t_array) > min_points:
+                t_max = float(t_array[-1])
+                # Només incloure duracions "normals" per calcular mitjana
+                if min_duration < t_max < max_expected * 2:
+                    all_durations.append(t_max)
+
+    # Calcular durada referència (mediana de les normals)
+    if all_durations:
+        all_durations.sort()
+        median_duration = all_durations[len(all_durations) // 2]
+        # Permetre 5% extra per variabilitat
+        trim_threshold = median_duration * 1.05
+    else:
+        trim_threshold = max_expected
+
+    truncated_samples = []
+    postrun_samples = []
+    trimmed_samples = []
+
+    for sample_name, sample in result["samples"].items():
+        for rep_key, rep_data in sample.get("replicas", {}).items():
+            direct = rep_data.get("direct", {})
+            if not direct:
+                continue
+
+            t_array = direct.get("t")
+            y_array = direct.get("y")
+            y_net = direct.get("y_net")
+
+            if t_array is None or len(t_array) == 0:
+                continue
+
+            import numpy as np
+            t_array = np.asarray(t_array)
+            n_points = len(t_array)
+            t_max = float(t_array[-1])
+            sample_id = f"{sample_name}_R{rep_key}"
+
+            # Detectar dades truncades (massa poques)
+            if n_points > 0 and (n_points < min_points or t_max < min_duration):
+                truncated_samples.append(f"{sample_id} ({n_points}pts, {t_max:.1f}min)")
+
+            # Detectar i TALLAR postrun
+            if t_max > trim_threshold * 1.5:  # >50% més llarg que normal
+                original_duration = t_max
+                original_points = n_points
+
+                # Trobar índex on tallar
+                trim_idx = np.searchsorted(t_array, trim_threshold)
+                if trim_idx < len(t_array) - 10:  # Deixar mínim 10 punts marge
+                    # Tallar arrays
+                    direct["t"] = t_array[:trim_idx].tolist()
+                    if y_array is not None:
+                        direct["y"] = np.asarray(y_array)[:trim_idx].tolist()
+                    if y_net is not None:
+                        direct["y_net"] = np.asarray(y_net)[:trim_idx].tolist()
+
+                    # Actualitzar metadata
+                    direct["t_max_original"] = original_duration
+                    direct["n_points_original"] = original_points
+                    direct["trimmed_at"] = trim_threshold
+                    direct["postrun_removed"] = True
+
+                    trimmed_samples.append(
+                        f"{sample_id} ({original_duration:.0f}→{trim_threshold:.0f}min)"
+                    )
+                else:
+                    # No es pot tallar prou, només warning
+                    postrun_samples.append(
+                        f"{sample_id} ({t_max:.0f}min = {t_max/60:.1f}h)"
+                    )
+
+    if truncated_samples:
+        result["warnings"].append(
+            f"⚠️ DADES TRUNCADES: {', '.join(truncated_samples[:3])}"
+            f"{'...' if len(truncated_samples) > 3 else ''} - poques dades, run interromput?"
+        )
+        result["truncated_samples"] = truncated_samples
+
+    if trimmed_samples:
+        # No warning - el tall és automàtic i transparent
+        # Només guardem metadata per traçabilitat
+        result["trimmed_samples"] = trimmed_samples
+        result["trim_threshold"] = trim_threshold
+
+    if postrun_samples:
+        result["warnings"].append(
+            f"⚠️ POSTRUN NO TALLAT: {', '.join(postrun_samples[:3])}"
+            f"{'...' if len(postrun_samples) > 3 else ''} - revisar manualment"
+        )
+        result["postrun_samples"] = postrun_samples
+
+
+def _uib_timeout_metadata(info):
+    """En BP la finestra Direct reassignada ja no coincideix amb la UIB."""
+    if info.get("manual_assignment") or info.get("manual_file"):
+        return None
+    if "timeout_info" in info:
+        return info["timeout_info"]
+    ranges = info.get("timeout_ranges")
+    if ranges:
+        return {"timeouts": ranges, "n_timeouts": len(ranges),
+                "severity": info.get("timeout_severity"),
+                "timeout_at_boundary": info.get("timeout_at_boundary", False)}
+    return None
 
 
 def import_sequence(seq_path, config=None, progress_callback=None):
@@ -5044,6 +5169,7 @@ def import_sequence(seq_path, config=None, progress_callback=None):
         uib_sensitivity = _safe_float(master_info.get("uib_sensitivity"))
         if uib_sensitivity is not None:
             result["uib_sensitivity"] = uib_sensitivity
+            result["uib_sensitivity_source"] = "master"
 
         report_progress(20, "Parsejant injeccions del MasterFile...")
 
@@ -5118,10 +5244,7 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 warnings_structured_out=result.setdefault("warnings_structured", []))
             if toc_calc_df is not None and not toc_calc_df.empty:
                 result["master_data"]["toc_calc"] = toc_calc_df
-                _tc = check_toc_calc_sheet(master_path, master_data=result["master_data"],
-                                           toc_df=toc_df)
-                result["toc_calc_status"] = _tc
-                _toc_calc_warning(_tc, result["warnings"], result["warnings_structured"])
+                # La comparació espera els límits finals, inclòs el reajustament BP.
             else:
                 result["warnings"].append(
                     "⚠️ No s'ha pogut calcular 4-TOC_CALC. DOC Direct no disponible."
@@ -5471,111 +5594,7 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 "first_with_data": injection_order[n_lost][1] if n_lost < len(injection_order) else None
             }
 
-        # Detectar i TALLAR mostres amb dades ANÒMALES
-        # 1. Calcular durada mitjana de les injeccions normals
-        is_bp = result.get("method", "").upper() == "BP"
-        min_points = 50 if is_bp else 200
-        min_duration = 5.0 if is_bp else 30.0
-        max_expected = 15.0 if is_bp else 85.0  # Límit inicial
-
-        all_durations = []
-        for sample_name, sample in result["samples"].items():
-            for rep_key, rep_data in sample.get("replicas", {}).items():
-                direct = rep_data.get("direct", {})
-                if not direct:
-                    continue
-                t_array = direct.get("t")
-                if t_array is not None and len(t_array) > min_points:
-                    t_max = float(t_array[-1])
-                    # Només incloure duracions "normals" per calcular mitjana
-                    if min_duration < t_max < max_expected * 2:
-                        all_durations.append(t_max)
-
-        # Calcular durada referència (mediana de les normals)
-        if all_durations:
-            all_durations.sort()
-            median_duration = all_durations[len(all_durations) // 2]
-            # Permetre 5% extra per variabilitat
-            trim_threshold = median_duration * 1.05
-        else:
-            trim_threshold = max_expected
-
-        truncated_samples = []
-        postrun_samples = []
-        trimmed_samples = []
-
-        for sample_name, sample in result["samples"].items():
-            for rep_key, rep_data in sample.get("replicas", {}).items():
-                direct = rep_data.get("direct", {})
-                if not direct:
-                    continue
-
-                t_array = direct.get("t")
-                y_array = direct.get("y")
-                y_net = direct.get("y_net")
-
-                if t_array is None or len(t_array) == 0:
-                    continue
-
-                import numpy as np
-                t_array = np.asarray(t_array)
-                n_points = len(t_array)
-                t_max = float(t_array[-1])
-                sample_id = f"{sample_name}_R{rep_key}"
-
-                # Detectar dades truncades (massa poques)
-                if n_points > 0 and (n_points < min_points or t_max < min_duration):
-                    truncated_samples.append(f"{sample_id} ({n_points}pts, {t_max:.1f}min)")
-
-                # Detectar i TALLAR postrun
-                if t_max > trim_threshold * 1.5:  # >50% més llarg que normal
-                    original_duration = t_max
-                    original_points = n_points
-
-                    # Trobar índex on tallar
-                    trim_idx = np.searchsorted(t_array, trim_threshold)
-                    if trim_idx < len(t_array) - 10:  # Deixar mínim 10 punts marge
-                        # Tallar arrays
-                        direct["t"] = t_array[:trim_idx].tolist()
-                        if y_array is not None:
-                            direct["y"] = np.asarray(y_array)[:trim_idx].tolist()
-                        if y_net is not None:
-                            direct["y_net"] = np.asarray(y_net)[:trim_idx].tolist()
-
-                        # Actualitzar metadata
-                        direct["t_max_original"] = original_duration
-                        direct["n_points_original"] = original_points
-                        direct["trimmed_at"] = trim_threshold
-                        direct["postrun_removed"] = True
-
-                        trimmed_samples.append(
-                            f"{sample_id} ({original_duration:.0f}→{trim_threshold:.0f}min)"
-                        )
-                    else:
-                        # No es pot tallar prou, només warning
-                        postrun_samples.append(
-                            f"{sample_id} ({t_max:.0f}min = {t_max/60:.1f}h)"
-                        )
-
-        if truncated_samples:
-            result["warnings"].append(
-                f"⚠️ DADES TRUNCADES: {', '.join(truncated_samples[:3])}"
-                f"{'...' if len(truncated_samples) > 3 else ''} - poques dades, run interromput?"
-            )
-            result["truncated_samples"] = truncated_samples
-
-        if trimmed_samples:
-            # No warning - el tall és automàtic i transparent
-            # Només guardem metadata per traçabilitat
-            result["trimmed_samples"] = trimmed_samples
-            result["trim_threshold"] = trim_threshold
-
-        if postrun_samples:
-            result["warnings"].append(
-                f"⚠️ POSTRUN NO TALLAT: {', '.join(postrun_samples[:3])}"
-                f"{'...' if len(postrun_samples) > 3 else ''} - revisar manualment"
-            )
-            result["postrun_samples"] = postrun_samples
+        _trim_postrun(result)
 
         # === BP/COLUMN: Reconstruir continu DOC/DAD/UIB i calcular delays reals ===
         if result["method"] in ("BP", "COLUMN"):
@@ -5626,6 +5645,14 @@ def import_sequence(seq_path, config=None, progress_callback=None):
                 except Exception:
                     pass
 
+        from hpsec_assignment import capture,compare
+        assignment=capture(result)
+        if assignment:
+            result["toc_assignment"]=assignment
+            stored=read_toc_calc_sheet(master_path)[0]
+            status=compare(stored,assignment)
+            result["toc_calc_status"]=status
+            _toc_calc_warning(status,result["warnings"],result["warnings_structured"])
         result["success"] = True
         report_progress(100, "Importació completada")
 
@@ -5997,6 +6024,7 @@ def generate_import_manifest(imported_data, include_injection_details=True):
             "date": str(imported_data.get("date", "")),
             "method": imported_data.get("method", ""),  # COLUMN o BP
             "data_mode": imported_data.get("data_mode", ""),  # DUAL, DIRECT, UIB
+            "uib_sensitivity_source": imported_data.get("uib_sensitivity_source"),
             "uib_sensitivity": imported_data.get("uib_sensitivity"),  # Sensibilitat UIB (700, 1000, etc.)
         },
 
@@ -6012,6 +6040,8 @@ def generate_import_manifest(imported_data, include_injection_details=True):
                                                 imported_data.get("seq_path", ""))),
         },
 
+        "toc_assignment": imported_data.get("toc_assignment"),
+        "toc_calc_status": imported_data.get("toc_calc_status"),
         # Pack/siblings info (si aplica)
         "is_pack": imported_data.get("is_pack", False),
         "pack_sources": imported_data.get("pack_sources", []),
@@ -6106,6 +6136,7 @@ def generate_import_manifest(imported_data, include_injection_details=True):
                     "t_min": float(min(t_arr)),
                     "t_max": float(max(t_arr)),
                     "baseline": uib.get("baseline"),
+                    "timeout_info": _uib_ti,
                     "has_timeout": _uib_ti.get("n_timeouts", 0) > 0,
                     "timeout_severity": _uib_ti.get("severity", "OK"),
                     "timeout_at_boundary": uib.get("timeout_at_boundary", False),
@@ -6345,6 +6376,7 @@ def _load_doc_direct(toc_df, row_start, row_end, mode, config, seq_timeouts=None
 
         return {
             "path": "MasterFile:2-TOC",
+            "_toc_rows": df_doc.index.to_numpy(dtype=int)+int(df_doc.attrs["first_excel_row"]),
             "t": t_direct,
             "y": y_direct,
             "row_start": row_start,
@@ -6481,6 +6513,7 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         "seq_name": seq_info.get("name", os.path.basename(seq_path)),
         "method": seq_info.get("method", "COLUMN"),
         "data_mode": seq_info.get("data_mode", "DUAL"),
+        "uib_sensitivity_source": seq_info.get("uib_sensitivity_source") or "manifest",
         "uib_sensitivity": _safe_float(seq_info.get("uib_sensitivity")),  # Restaurar sensibilitat UIB
         "date": seq_info.get("date", ""),
         "master_file": mf_info.get("path", ""),
@@ -6499,6 +6532,8 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         "orphan_warning_dismissed": manifest.get("orphan_warning_dismissed", False),
         "warnings_confirmed": manifest.get("warnings_confirmed", False),
         "master_fingerprint": mf_info.get("fingerprint"),
+        "toc_assignment": manifest.get("toc_assignment"),
+        "toc_calc_status": manifest.get("toc_calc_status"),
     }
 
     # Traçabilitat: algun fitxer ha canviat des de la importació?
@@ -6549,7 +6584,9 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
         # 4-TOC_CALC: el DOC Direct surt de row_start/row_end del manifest; la fulla
         # només es COMPARA amb el càlcul per hores (no s'escriu, regla 3).
         if toc_df is not None:
-            _tc = check_toc_calc_sheet(master_path, toc_df=toc_df)
+            from hpsec_assignment import compare
+            _tc = (compare(toc_calc_df,manifest["toc_assignment"]) if manifest.get("toc_assignment")
+                   else check_toc_calc_sheet(master_path, toc_df=toc_df))
             result["toc_calc_status"] = _tc
             _toc_calc_warning(_tc, result.setdefault("warnings", []),
                               result.setdefault("warnings_structured", []))
@@ -6690,6 +6727,7 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                     "y": None,
                     "file": uib_file,
                     "n_points": uib_info.get("n_points", 0),
+                    "saved_timeout": None if _changes else _uib_timeout_metadata(uib_info),
                     "y_net": None,
                     "baseline": None,
                     "manual_assignment": uib_info.get("manual_assignment", False),
@@ -6710,10 +6748,11 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
                         uib_result = _load_uib_csv(uib_file, _uib_search_path, mode)
                     if uib_result:
                         uib_result["manual_assignment"] = uib_info.get("manual_assignment", False)
-                        # Propagar timeout_info de Direct a UIB (mateix detector TOC)
-                        direct_ti = (rep_data.get("direct") or {}).get("timeout_info", {})
-                        uib_result["timeout_info"] = direct_ti
-                        uib_result["timeout_at_boundary"] = direct_ti.get("timeout_at_boundary", False)
+                        saved_ti = rep_data["uib"].get("saved_timeout")
+                        if saved_ti is None:
+                            saved_ti = (rep_data.get("direct") or {}).get("timeout_info", {})
+                        uib_result["timeout_info"] = saved_ti
+                        uib_result["timeout_at_boundary"] = saved_ti.get("timeout_at_boundary", False)
                         rep_data["uib"] = uib_result
                         rep_data["has_data"] = True
 
@@ -7016,11 +7055,71 @@ def import_from_manifest(seq_path, manifest=None, config=None, progress_callback
     result["data_deferred"] = not load_data  # True quan les dades crues no s'han carregat
 
     if load_data:
+        _manifest_clock(result, toc_df, master_path, config, report_progress, reassign=False)
+        _trim_postrun(result)
         report_progress(100, "Importació des de manifest completada")
     else:
         report_progress(100, "Manifest carregat (dades diferides)")
 
     return result
+
+
+def _manifest_clock(imported_data, toc_df, master_path, config, report_progress, *, reassign):
+    """Mateix rellotge en obrir immediatament o amb dades diferides."""
+    mode = imported_data.get("method")
+    # BP/COLUMN: construir bp_alignment (overlay DOC/DAD/UIB per verificar alineació)
+    if mode in ("BP", "COLUMN") and toc_df is not None and not imported_data.get("bp_alignment"):
+        report_progress(92, "Alineant BP per DAD254...")
+        try:
+            # build_bp_continuous_dad254 necessita master_data amb toc i hplc_seq
+            if not imported_data.get("master_data"):
+                imported_data["master_data"] = {}
+            imported_data["master_data"]["toc"] = toc_df
+            # Llegir HPLC seq si no present
+            if imported_data["master_data"].get("hplc_seq") is None:
+                try:
+                    with pd.ExcelFile(master_path, engine="openpyxl") as xl:
+                        for sn in xl.sheet_names:
+                            if 'hplc' in sn.lower() and 'seq' in sn.lower():
+                                # Mateixa correcció G-L→A-F que a la reimportació
+                                # (llegir_masterfile_nou): sense ella, 287/288/291
+                                # no situaven cap injecció al continu.
+                                imported_data["master_data"]["hplc_seq"], _ = _autofix_shifted_columns(
+                                    pd.read_excel(xl, sheet_name=sn, header=0, engine="openpyxl"))
+                                break
+                except Exception:
+                    pass
+            # Llegir info si no present
+            if not imported_data["master_data"].get("info"):
+                try:
+                    with pd.ExcelFile(master_path, engine="openpyxl") as xl:
+                        if "0-INFO" in xl.sheet_names:
+                            info_df = pd.read_excel(xl, sheet_name="0-INFO",
+                                                    header=None, engine="openpyxl")
+                            info_dict = {}
+                            for _, row in info_df.iterrows():
+                                if pd.notna(row.iloc[0]) and pd.notna(row.iloc[1]):
+                                    info_dict[str(row.iloc[0])] = row.iloc[1]
+                            imported_data["master_data"]["info"] = info_dict
+                except Exception:
+                    pass
+
+            n_dad = build_bp_continuous_dad254(imported_data)
+            if n_dad > 0:
+                apply_khp_delay_choice(imported_data)
+                # reassign NOMÉS BP: retalla finestres ~11 min (cadència bypass); en
+                # COLUMN (injeccions ~78 min) retallaria el DOC. L'overlay (build) val
+                # per COLUMN, la reassignació no.
+                n_reassigned = 0
+                if reassign and mode == "BP":
+                    n_reassigned = reassign_bp_by_dad254(imported_data, toc_df, config)
+                logger.info("ensure_data_loaded: %d DAD, %d reassigned", n_dad, n_reassigned)
+        except Exception as e:
+            logger.warning("ensure_data_loaded: BP alignment failed: %s", e)
+
+    # Alliberar 2-TOC DataFrame (les dades DOC ja estan extretes a rep_data["direct"]["t"/"y"])
+    if imported_data.get("master_data") and imported_data["master_data"].get("toc") is not None:
+        imported_data["master_data"]["toc"] = None
 
 
 def ensure_data_loaded(imported_data, config=None, progress_callback=None):
@@ -7086,7 +7185,9 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
 
     # 4-TOC_CALC: només es COMPARA amb el càlcul per hores (no s'escriu, regla 3).
     if toc_df is not None:
-        _tc = check_toc_calc_sheet(master_path, toc_df=toc_df)
+        from hpsec_assignment import compare
+        _tc = (compare(toc_calc_df,imported_data["toc_assignment"]) if imported_data.get("toc_assignment")
+               else check_toc_calc_sheet(master_path, toc_df=toc_df))
         imported_data["toc_calc_status"] = _tc
         _toc_calc_warning(_tc, imported_data.setdefault("warnings", []),
                           imported_data.setdefault("warnings_structured", []))
@@ -7131,10 +7232,11 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
                     uib_result = _load_uib_csv(uib_file, seq_path, mode)
                     if uib_result:
                         uib_result["manual_assignment"] = uib.get("manual_assignment", False)
-                        # Propagar timeout_info de Direct a UIB (mateix detector TOC)
-                        direct_ti = (rep_data.get("direct") or {}).get("timeout_info", {})
-                        uib_result["timeout_info"] = direct_ti
-                        uib_result["timeout_at_boundary"] = direct_ti.get("timeout_at_boundary", False)
+                        saved_ti = uib.get("saved_timeout")
+                        if saved_ti is None:
+                            saved_ti = (rep_data.get("direct") or {}).get("timeout_info", {})
+                        uib_result["timeout_info"] = saved_ti
+                        uib_result["timeout_at_boundary"] = saved_ti.get("timeout_at_boundary", False)
                         rep_data["uib"] = uib_result
                         rep_data["has_data"] = True
 
@@ -7206,59 +7308,11 @@ def ensure_data_loaded(imported_data, config=None, progress_callback=None):
                     rep_data["dad_source"] = dad_src
                     rep_data["has_data"] = True
 
-    # BP/COLUMN: construir bp_alignment (overlay DOC/DAD/UIB per verificar alineació)
-    if mode in ("BP", "COLUMN") and toc_df is not None and not imported_data.get("bp_alignment"):
-        report_progress(92, "Alineant BP per DAD254...")
-        try:
-            # build_bp_continuous_dad254 necessita master_data amb toc i hplc_seq
-            if not imported_data.get("master_data"):
-                imported_data["master_data"] = {}
-            imported_data["master_data"]["toc"] = toc_df
-            # Llegir HPLC seq si no present
-            if imported_data["master_data"].get("hplc_seq") is None:
-                try:
-                    with pd.ExcelFile(master_path, engine="openpyxl") as xl:
-                        for sn in xl.sheet_names:
-                            if 'hplc' in sn.lower() and 'seq' in sn.lower():
-                                # Mateixa correcció G-L→A-F que a la reimportació
-                                # (llegir_masterfile_nou): sense ella, 287/288/291
-                                # no situaven cap injecció al continu.
-                                imported_data["master_data"]["hplc_seq"], _ = _autofix_shifted_columns(
-                                    pd.read_excel(xl, sheet_name=sn, header=0, engine="openpyxl"))
-                                break
-                except Exception:
-                    pass
-            # Llegir info si no present
-            if not imported_data["master_data"].get("info"):
-                try:
-                    with pd.ExcelFile(master_path, engine="openpyxl") as xl:
-                        if "0-INFO" in xl.sheet_names:
-                            info_df = pd.read_excel(xl, sheet_name="0-INFO",
-                                                    header=None, engine="openpyxl")
-                            info_dict = {}
-                            for _, row in info_df.iterrows():
-                                if pd.notna(row.iloc[0]) and pd.notna(row.iloc[1]):
-                                    info_dict[str(row.iloc[0])] = row.iloc[1]
-                            imported_data["master_data"]["info"] = info_dict
-                except Exception:
-                    pass
+    _trim_postrun(imported_data)
+    imported_data["seq_timeouts"] = seq_timeouts
 
-            n_dad = build_bp_continuous_dad254(imported_data)
-            if n_dad > 0:
-                apply_khp_delay_choice(imported_data)
-                # reassign NOMÉS BP: retalla finestres ~11 min (cadència bypass); en
-                # COLUMN (injeccions ~78 min) retallaria el DOC. L'overlay (build) val
-                # per COLUMN, la reassignació no.
-                n_reassigned = 0
-                if imported_data.get("method") == "BP":
-                    n_reassigned = reassign_bp_by_dad254(imported_data, toc_df, config)
-                logger.info("ensure_data_loaded: %d DAD, %d reassigned", n_dad, n_reassigned)
-        except Exception as e:
-            logger.warning("ensure_data_loaded: BP alignment failed: %s", e)
-
-    # Alliberar 2-TOC DataFrame (les dades DOC ja estan extretes a rep_data["direct"]["t"/"y"])
-    if imported_data.get("master_data") and imported_data["master_data"].get("toc") is not None:
-        imported_data["master_data"]["toc"] = None
+    _manifest_clock(imported_data, toc_df, master_path, config, report_progress,
+                    reassign=not bool(imported_data.get("toc_assignment")))
 
     imported_data["data_deferred"] = False
     report_progress(100, "Dades carregades")

@@ -486,7 +486,7 @@ class ConfigPanel(QWidget):
         layout.addWidget(sec_pr)
 
         # --- Secció: Planificació Seqüència ---
-        sec_seq = ConfigSection("Planificació Seqüència", "Futur", STYLE_BADGE_FUTURE)
+        sec_seq = ConfigSection("Paràmetres de seqüència", "Anàlisi", STYLE_BADGE_RETROACTIVE)
         g = sec_seq.content_layout
         row = 0
 

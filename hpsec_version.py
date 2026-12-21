@@ -22,17 +22,32 @@ SUITE_FULL = f"{SUITE_NAME} v{SUITE_VERSION}"
 # REGLA: cada cop que es canvia alguna cosa que faria sortir un resultat diferent
 # sobre les MATEIXES dades crues, s'incrementa aquest número i s'afegeix una
 # entrada al changelog de sota.
-ANALYSIS_ENGINE_VERSION = 2
+ANALYSIS_ENGINE_VERSION = 7
 
 # Historial de canvis que invaliden anàlisis desades (versió → què va canviar).
 ANALYSIS_ENGINE_CHANGELOG = [
+    {"version": 7, "date": "2026-12-21",
+     "change": "Diagnòstic TOC natiu, revisió de KHP i cua de decisions.",
+     "invalidates": True},
+    {"version": 6, "date": "2026-12-21",
+     "change": "Reparació DOC neta nativa i cobertura temporal comuna.",
+     "invalidates": True},
+    {"version": 5, "date": "2026-12-21",
+     "change": "Selecció DOC abans de la recta, trams vàlids i edició reversible.",
+     "invalidates": True},
+    {"version": 4, "date": "2026-12-21",
+     "change": "Àrees i ppm de la mitjana DOC exclusivament a partir dels segments comuns.",
+     "invalidates": True},
+    {"version": 3, "date": "2026-12-21",
+     "change": "Temps d'injecció verificat i mitjana DOC per trams comuns.",
+     "invalidates": True},
     {"version": 2, "date": "2026-12-01",
-     "change": "Separació BATMAN (doble pic real, valls) vs ROUGH_TOP (cim rugós "
+     "change": "Separació CIM IRREGULAR (doble pic real, valls) vs ROUGH_TOP (cim rugós "
                "sense vall, informatiu). Abans un cim rugós disparava el blocker "
                "'doble pic' (fals positiu). Reclassifica anomalies IRREGULAR_TOP.",
      "invalidates": True},
     {"version": 1, "date": "pre-2026-12",
-     "change": "Línia base (lògica anterior a la separació BATMAN/ROUGH_TOP).",
+     "change": "Línia base (lògica anterior a la separació CIM IRREGULAR/ROUGH_TOP).",
      "invalidates": False},
 ]
 

@@ -13,9 +13,9 @@ Para cambiar tipografía: modificar FONT_FAMILY y FONT_SIZES
 
 COLORS = {
     # Primarios
-    "primary": "#2563EB",          # Azul principal (botones, acciones)
-    "primary_hover": "#1D4ED8",    # Azul hover
-    "primary_light": "#DBEAFE",    # Azul claro (backgrounds)
+    "primary": "#08776e",          # Azul principal (botones, acciones)
+    "primary_hover": "#086960",    # Azul hover
+    "primary_light": "#d6f1ec",    # Azul claro (backgrounds)
 
     # Secundarios
     "secondary": "#64748B",        # Gris azulado
@@ -29,7 +29,7 @@ COLORS = {
     "error": "#EF4444",            # Rojo error
     "error_bg": "#FEE2E2",
     "info": "#3B82F6",             # Azul info
-    "info_bg": "#DBEAFE",
+    "info_bg": "#d6f1ec",
 
     # Fondos
     "background": "#F8FAFC",       # Fondo principal (gris muy claro)
@@ -149,8 +149,8 @@ QPushButton {{
     border-radius: {RADIUS['sm']};
     padding: 6px 16px;
     font-weight: 500;
-    min-width: 80px;
-    min-height: 32px;
+    min-width: 0px;
+    min-height: 17px;
     line-height: 20px;
 }}
 

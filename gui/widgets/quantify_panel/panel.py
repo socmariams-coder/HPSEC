@@ -8,9 +8,7 @@ Aplica la recta de calibració global al resultat d'Analitzar i mostra:
   mostra seleccionada (per rèplica + fraccions).
 - Secció col·lapsable a sota: vista global agregada.
 
-Quantifica TOTES les rèpliques vàlides de cada mostra; el ppm final és
-el de la rèplica seleccionada (per backwards compat), però es mostren
-les estadístiques (mean ± SD, RSD%) entre rèpliques.
+Resultat únic, mitjana concordant o revisió. Les ppm provisionals queden separades.
 """
 
 from __future__ import annotations
@@ -41,12 +39,6 @@ except ImportError:
 FRACTION_COLORS = {
     "BioP": "#E74C3C", "HS": "#F39C12", "BB": "#27AE60",
     "SB": "#3498DB", "LMW": "#95A5A6",
-}
-FRACTION_ORDER = ["BioP", "HS", "BB", "SB", "LMW"]
-SUBZONE_ORDER = ["HS-1", "HS-2", "HS-3", "HS-4", "BB-1", "BB-2"]
-SUBZONE_PARENT = {
-    "HS-1": "HS", "HS-2": "HS", "HS-3": "HS", "HS-4": "HS",
-    "BB-1": "BB", "BB-2": "BB",
 }
 
 
@@ -88,8 +80,8 @@ class QuantifyPanel(QWidget):
 
         # ─── Empty state ───
         self.empty_state = QLabel(
-            "Cal completar Analitzar abans de quantificar.\n"
-            "Quan acabis l'anàlisi, aquest pas aplicarà la recta de calibració."
+            "Cal revisar les mostres.\n"
+            "Comprova la recta abans de calcular les concentracions."
         )
         self.empty_state.setStyleSheet(
             "color: #6c757d; padding: 40px; background: #f8f9fa; "
@@ -116,21 +108,22 @@ class QuantifyPanel(QWidget):
 
         actions_row = QHBoxLayout()
         actions_row.setSpacing(6)
-        self._apply_btn = QPushButton("▶ Aplicar quantificació")
-        self._apply_btn.setStyleSheet(
-            "QPushButton { background: #2563EB; color: white; padding: 6px 14px;"
-            " border: none; border-radius: 4px; font-size: 11px; font-weight: bold; }"
-            "QPushButton:hover { background: #1D4ED8; }"
-            "QPushButton:disabled { background: #adb5bd; }")
+        self._apply_btn = QPushButton("Quantificar")
+        self._apply_btn.setObjectName("primary")
         self._apply_btn.clicked.connect(self._run_quantify)
         actions_row.addWidget(self._apply_btn)
+        self._retro = QPushButton("Confirma recta posterior…")
+        self._retro.hide()
+        self._retro.clicked.connect(self._confirm_retro)
+        actions_row.addWidget(self._retro)
+        from ..incidents_dialog import open_incidents
+        self._incidents = QPushButton("Incidències…")
+        self._incidents.clicked.connect(lambda: open_incidents(self, self.main_window, self))
+        actions_row.addWidget(self._incidents)
 
-        self._pdf_btn = QPushButton("📄 PDF")
-        self._pdf_btn.setStyleSheet(
-            "QPushButton { background: white; color: #2563EB; padding: 6px 12px;"
-            " border: 1px solid #2563EB; border-radius: 4px; font-size: 11px; }"
-            "QPushButton:hover { background: #DBEAFE; }"
-            "QPushButton:disabled { color: #adb5bd; border-color: #ced4da; }")
+        self._pdf_btn = QPushButton("PDF de resultats")
+        for control in (self._retro,self._incidents,self._pdf_btn):
+            control.setObjectName("quiet")
         self._pdf_btn.setEnabled(False)
         self._pdf_btn.clicked.connect(self._generate_pdf)
         actions_row.addWidget(self._pdf_btn)
@@ -225,6 +218,10 @@ class QuantifyPanel(QWidget):
             "QTableWidget { font-size: 11px; }"
             "QHeaderView::section { background: #f1f3f5; padding: 3px;"
             " border: 1px solid #dee2e6; font-weight: bold; }")
+        note = QLabel("ppm segons el % d’àrea total. Les subzones ja formen part del pare. "
+                      "Exterior i entre finestres són àrees mesurades. Els buits interns no s’integren.")
+        note.setWordWrap(True)
+        frac_layout.addWidget(note)
         frac_layout.addWidget(self._frac_table)
         self._detail_tabs.addTab(tab_frac, "Fraccions")
         self._frac_tab_idx = 1
@@ -292,6 +289,8 @@ class QuantifyPanel(QWidget):
         self._analysis_result = None
         self._quantification_result = None
         self._selected_sample = None
+        self.main_window._quant_job = None
+        self._apply_btn.setEnabled(True)
         self._table.setRowCount(0)
         self._frac_table.setRowCount(0)
         self._detail_title.setText("Selecciona una mostra a l'esquerra")
@@ -312,6 +311,8 @@ class QuantifyPanel(QWidget):
 
     def load(self, analysis_result: dict):
         """Carrega el resultat d'Analitzar i prepara la UI."""
+        self._quantification_result = None
+        self._pdf_btn.setEnabled(False)
         self._analysis_result = analysis_result
         if not analysis_result or not analysis_result.get("samples_grouped"):
             self.empty_state.setVisible(True)
@@ -325,6 +326,8 @@ class QuantifyPanel(QWidget):
         self._main_splitter.setVisible(True)
         self._global_collapsible["frame"].setVisible(True)
 
+        from hpsec_results import invalidate_stale
+        invalidate_stale(analysis_result, self.main_window.seq_path)
         self._update_cal_info()
 
         # Si la quantificació ja s'havia fet, mostrar directament
@@ -339,36 +342,45 @@ class QuantifyPanel(QWidget):
 
     # ────────────────────────────────────────────────── Header (recta) ────
 
+    def _curve(self):
+        from hpsec_results import curve_context
+        result = self._analysis_result
+        return curve_context(self.main_window.seq_path, result.get("method") or "COLUMN",
+                             approval=(result.get("curve_context") or {}).get("approval"))
+
     def _update_cal_info(self):
-        if not self._analysis_result:
-            return
+        from html import escape
+        ctx = self._curve()
+        self._retro.setVisible(ctx["status"] == "review")
+        from hpsec_incidents import history
         try:
-            from hpsec_calibrate import get_rf_mass_cal, get_calibration_intercept
-            method = (self._analysis_result.get("method") or "COLUMN").lower()
-            mode_key = "bp" if method == "bp" else "column"
-            rf_d = get_rf_mass_cal(signal="direct", mode=mode_key)
-            in_d = get_calibration_intercept(signal="direct", mode=mode_key)
-            parts = []
-            if rf_d is not None:
-                parts.append(
-                    f"<b>Direct/{mode_key.upper()}:</b> RF={rf_d:.1f}"
-                    f"&nbsp;·&nbsp;intercept={in_d:.2f}")
-            if not parts:
-                self._cal_info_label.setText(
-                    "<span style='color:#EF4444'>"
-                    "⚠ Cap recta de calibració activa per aquest mode.</span> "
-                    "Per activar-ne una: processa una SEQ de calibració (nom amb "
-                    "<b>_CAL</b>) o consulta l'estat a "
-                    "<a href='goto_cal'>Calibració Global</a>.")
-                self._apply_btn.setEnabled(False)
-            else:
-                self._cal_info_label.setText(
-                    "Recta vigent:&nbsp;&nbsp;" + "&nbsp;&nbsp;|&nbsp;&nbsp;".join(parts))
-                self._apply_btn.setEnabled(True)
-        except Exception as e:
-            logger.warning("Error info calibració: %s", e)
-            self._cal_info_label.setText(
-                f"<span style='color:#EF4444'>Error: {e}</span>")
+            active = [x for x in history() if x["sequence"] == ctx["sequence"]
+                      and x["status"] in ("observed","suspected")]
+            self._incidents.setText(f"Incidències ({len(active)})…" if active else "Incidències…")
+            self._incidents.setToolTip("\n".join(x["observation"] for x in active))
+        except OSError:
+            self._incidents.setToolTip("Registre no disponible")
+        self._apply_btn.setEnabled(ctx["status"] != "blocked")
+        details = [ctx["mode"].upper(), ctx.get("acquired"), "Règim de resposta analítica", ctx.get("regime_id"),
+                   ctx.get("id"), ctx["reason"]]
+        if ctx.get("id"):
+            details.extend([f"Vigent des de {ctx['valid_from']}", f"RF {ctx['rf']}",
+                            f"intercept {ctx['intercept']}"])
+        self._cal_info_label.setText(" · ".join(escape(str(s)) for s in details if s))
+
+    def _confirm_retro(self):
+        from PySide6.QtWidgets import QInputDialog
+        from hpsec_results import approval_for
+        ctx = self._curve()
+        if ctx["status"] != "review":
+            self._update_cal_info()
+            return
+        reason, ok = QInputDialog.getText(self, "Aplicació retrospectiva només a aquesta seqüència",
+            f"{ctx['id']} · {ctx['mode']} · {ctx['regime_id']}\\n"
+            f"Adquisició {ctx['acquired']} · Vigència des de {ctx['valid_from']}\\n"
+            "Justifica l'aplicació retrospectiva. No es modifica el registre global.")
+        if ok and reason.strip():
+            self._run_quantify(approval=approval_for(ctx, reason))
 
     def _goto_global_calibration(self, _link=None):
         """Porta l'usuari al tab Calibració Global (escenari sense recta)."""
@@ -379,10 +391,12 @@ class QuantifyPanel(QWidget):
 
     # ─────────────────────────────────────────── Run quantify (worker) ────
 
-    def _run_quantify(self):
-        if not self._analysis_result:
-            self._status_label.setText(
-                "<span style='color:#EF4444'>✗ Cal completar Analitzar primer.</span>")
+    def _run_quantify(self, *, approval=None):
+        if self._worker and self._worker.isRunning():
+            self._status_label.setText("Espera que acabi el càlcul en curs.")
+            return
+        if not self._analysis_result or self._analysis_result is not self.main_window.processed_data:
+            self._on_quantify_error("Cal passar per Revisar primer.")
             return
         self._apply_btn.setEnabled(False)
         self._status_label.setText("Quantificant…")
@@ -393,25 +407,40 @@ class QuantifyPanel(QWidget):
         from .worker import QuantifyWorker
         self._worker = QuantifyWorker(
             self._analysis_result, seq_path=seq_path, mode=mode)
+        self._worker.approval = approval
         self._worker.completed.connect(self._on_quantify_completed)
         self._worker.error.connect(self._on_quantify_error)
         self._worker.progress.connect(self._on_quantify_progress)
-        self._worker.start()
+        self._worker.launch(self.main_window)
 
     @Slot(str, int)
     def _on_quantify_progress(self, msg: str, pct: int):
-        self._status_label.setText(f"{msg} ({pct}%)")
+        from hpsec_workflow import current_job
+        if current_job(self.main_window, self.sender()):
+            self._status_label.setText(f"{msg} ({pct}%)")
 
     @Slot(dict)
     def _on_quantify_completed(self, result: dict):
+        from hpsec_workflow import commit_job
+        try:
+            result = commit_job(self.main_window, self.sender(), result)
+        except Exception as exc:
+            logger.exception("Quantificació no desada")
+            self._on_quantify_error(f"No s'ha pogut desar. Torna a quantificar. {exc}")
+            return
+        if result is None:
+            return
         self._quantification_result = result
-        self._apply_btn.setEnabled(True)
+        if result.get("curve_context"):
+            self._update_cal_info()
+        self._apply_btn.setEnabled((result.get("curve_context") or {}).get("status") != "blocked")
         self._pdf_btn.setEnabled(True)
         n = sum(1 for sg in result.get("samples_grouped", {}).values()
                 if (sg.get("quantification") or {}).get("concentration_ppm_direct") is not None)
         self._status_label.setText(
             f"<span style='color:#22C55E'>✓ Quantificat ({n} mostres)</span>")
-        self._persist_result()
+        if result.get("needs_review"):
+            self._status_label.setText(f"Revisió pendent · {n} amb ppm finals")
         # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
         try:
             from hpsec_samples_db import register_samples_from_analysis
@@ -423,30 +452,19 @@ class QuantifyPanel(QWidget):
 
     @Slot(str)
     def _on_quantify_error(self, msg: str):
+        from hpsec_workflow import current_job
+        from PySide6.QtCore import QThread
+        if isinstance(self.sender(), QThread) and not current_job(self.main_window, self.sender()):
+            return
+        self.main_window._quant_job = None
+        self._pdf_btn.setEnabled(False)
+        wizard = getattr(self.main_window, "process_panel", None)
+        if wizard:
+            wizard._process_all = False
+            wizard._set_tab_state(3, "error")
         self._apply_btn.setEnabled(True)
         self._status_label.setText(
             f"<span style='color:#EF4444'>✗ Error: {msg}</span>")
-
-    def _persist_result(self):
-        if not self._quantification_result:
-            return
-        seq_path = self._quantification_result.get("seq_path") \
-            or getattr(self.main_window, "seq_path", "")
-        if not seq_path:
-            return
-        json_path = os.path.join(seq_path, "CHECK", "data", "analysis_result.json")
-        try:
-            # Atòmic + NumpyEncoder (mateix encoder que save_analysis_result).
-            # strip_flat_sample_arrays: la llista plana 'samples' no porta arrays
-            # a disc — escriure el dict cru re-inflava el fitxer a >20 MB
-            # (l'única còpia persistida dels senyals és samples_grouped).
-            from hpsec_utils import NumpyEncoder, _atomic_write_json
-            from hpsec_analyze import strip_flat_sample_arrays
-            _atomic_write_json(json_path,
-                               strip_flat_sample_arrays(self._quantification_result),
-                               indent=None, ensure_ascii=False, cls=NumpyEncoder)
-        except Exception as e:
-            logger.error("Error persistint quantificació: %s", e)
 
     def _generate_pdf(self):
         if not self._quantification_result:
@@ -491,7 +509,10 @@ class QuantifyPanel(QWidget):
         # Si hi havia selecció prèvia, mantenir-la; sinó la primera
         if self._table.rowCount() > 0:
             if not self._table.currentItem():
-                self._table.selectRow(0)
+                groups=self._analysis_result.get("samples_grouped",{})
+                first=next((i for i in range(self._table.rowCount())
+                            if self._table.item(i,0) and groups.get(self._table.item(i,0).text(),{}).get("sample_type")=="SAMPLE"),0)
+                self._table.selectRow(first)
         self._render_global_chart()
 
     def _is_bp(self):
@@ -504,7 +525,7 @@ class QuantifyPanel(QWidget):
         rows = [(name, sg) for name, sg in samples.items()
                 if sg.get("sample_type") != "KHP"]
 
-        headers = ["Mostra", "n", "ppm̄ Direct ± SD", "RSD%", "Estat"]
+        headers = ["Mostra", "n", "ppm final", "RSD%", "Origen", "Provisional", "DAD"]
         self._table.setColumnCount(len(headers))
         self._table.setHorizontalHeaderLabels(headers)
         self._table.setRowCount(len(rows))
@@ -514,46 +535,25 @@ class QuantifyPanel(QWidget):
             stats = q.get("statistics") or {}
             sd = stats.get("direct") or {}
 
-            # Estat
-            sample_type = sg.get("sample_type", "SAMPLE")
-            valid = q.get("valid", True)
-            reason = q.get("reason", "")
-
             if pending:
-                ppm_d_txt = "—"
-                rsd_txt = "—"
-                n_txt = "—"
-                estat = "pendent"
-                estat_color = "#888"
-            elif sample_type == "BLANK":
-                ppm_d_txt = "—"
-                rsd_txt = "—"
-                n_txt = "—"
-                estat = "BLANC"
-                estat_color = "#888"
-            elif not valid:
-                ppm_d_txt = "—"
-                rsd_txt = "—"
-                n_txt = "—"
-                estat = "✗ " + (reason or "no vàlida")
-                estat_color = "#EF4444"
-            else:
-                n = sd.get("n", 0)
-                mean_d = sd.get("mean")
-                sd_d = sd.get("sd")
-                rsd_d = sd.get("rsd_pct")
-                n_txt = str(n) if n else "—"
-                ppm_d_txt = (f"{mean_d:.3f} ± {sd_d:.3f}" if mean_d is not None and sd_d is not None
-                             else (f"{mean_d:.3f}" if mean_d is not None else "—"))
-                rsd_txt = f"{rsd_d:.2f}" if rsd_d is not None else "—"
-                estat = "✓"
-                estat_color = "#22C55E"
-
-            cells = [name, n_txt, ppm_d_txt, rsd_txt, estat]
+                q, sd = {}, {}
+            final = q.get("concentration_ppm_direct")
+            preview = q.get("provisional_ppm")
+            def fmt(v):
+                return "—" if v is None else f"{v:.3f}"
+            rsd = sd.get("rsd_pct")
+            rsd_txt = "—" if rsd is None else f"{rsd:.2f}"
+            origin = {"mean": "Mitjana", "composed": "Composta", "excluded": "Exclosa",
+                      "single": f"R{q.get('selected_replica')}", "pending": "Revisa"}
+            label = origin.get(q.get("decision"), "Pendent" if pending else "Històric")
+            estat_color = "#b45309" if final is None else "#13705a"
+            cells = [name, sd.get("n", "—"), fmt(final), rsd_txt, label,
+                     fmt(preview), (sg.get("selected") or {}).get("dad") or "—"]
             for c, val in enumerate(cells):
                 item = QTableWidgetItem(str(val))
                 if c == 4:
                     item.setForeground(QBrush(QColor(estat_color)))
+                item.setToolTip(q.get("reason", ""))
                 # Marca RSD alt
                 if c == 3 and rsd_txt not in ("—",):
                     try:
@@ -635,13 +635,14 @@ class QuantifyPanel(QWidget):
         if not sg:
             return
         self._detail_title.setText(sample_name)
-        q = sg.get("quantification") or {}
+        q = {} if self._analysis_result.get("quantification_pending") else sg.get("quantification") or {}
         per_rep = q.get("per_replica") or {}
         stats = q.get("statistics") or {}
 
         # ─── Tab 1: per rèplica ───
-        if HAS_MATPLOTLIB and per_rep:
-            self._draw_replica_bars(per_rep, sample_data=sg,
+        bars = {k: v for k, v in per_rep.items() if v.get("ppm_direct") is not None}
+        if HAS_MATPLOTLIB and bars:
+            self._draw_replica_bars(bars, sample_data=sg,
                                      selected=q.get("selected_replica"))
         elif HAS_MATPLOTLIB:
             self._rep_figure.clear()
@@ -661,8 +662,18 @@ class QuantifyPanel(QWidget):
                 rsd = sd.get("rsd_pct")
                 rsd_txt = f"&nbsp;&nbsp;<i>RSD={rsd:.2f}%</i>" if rsd is not None else ""
                 parts.append(
-                    f"<b>Direct</b>: {sd['mean']:.3f} ± {sd.get('sd', 0):.3f} "
+                    f"<b>Mitjana descriptiva</b> · {sd['mean']:.3f} ± {(sd.get('sd') or 0):.3f} "
                     f"(n={sd.get('n', 0)}){rsd_txt}")
+            from html import escape
+            parts.append(escape(q.get("reason", "")))
+            for key, entry in per_rep.items():
+                global_val = entry.get("ppm_direct")
+                local_val = entry.get("local_ppm")
+                text = f"R{key} · global " + (f"{global_val:.3f}" if global_val is not None else "—")
+                text += " · local de control " + (f"{local_val:.3f}" if local_val is not None else "—")
+                parts.append(escape(text))
+            for key, reason in (q.get("excluded_replicas") or {}).items():
+                parts.append(escape(f"R{key} · {reason}"))
             sel_rep = q.get("selected_replica")
             if sel_rep:
                 parts.append(f"<i>Rèplica final: R{sel_rep}</i>")
@@ -672,7 +683,7 @@ class QuantifyPanel(QWidget):
 
         # ─── Tab 2: fraccions ───
         if not self._is_bp():
-            self._populate_fractions_table(sg)
+            self._populate_fractions_table(dict(sg, quantification=q))
 
     def _draw_replica_bars(self, per_rep: dict, sample_data: dict = None,
                             selected: str = None):
@@ -693,14 +704,17 @@ class QuantifyPanel(QWidget):
             self._rep_canvas.draw_idle()
             return
 
-        # Llegir àrees de cada rèplica per derivar ppm per fracció
-        replicas_full = (sample_data or {}).get("replicas") or {}
+        # Fer servir exclusivament el repartiment calculat pel motor.
+        from hpsec_config import get_config
+        order = [name for name, _ in get_config().get_all_fractions()]
         is_bp = self._is_bp()
 
         labels = []
         ppm_direct_total = []
         # Per cada fracció, llista de ppm per cada rèplica (mateix ordre que keys)
-        frac_ppm = {fn: [] for fn in FRACTION_ORDER}
+        frac_ppm = {fn: [] for fn in order}
+        residual, unavailable = [], []
+        exterior, between = [], []
 
         for k in keys:
             v = per_rep[k] or {}
@@ -709,20 +723,15 @@ class QuantifyPanel(QWidget):
             p_d = v.get("ppm_direct") or 0
             ppm_direct_total.append(p_d)
 
-            # Àrees de la rèplica per derivar ppm per fracció
-            rd = replicas_full.get(k) or {}
-            areas_doc = (rd.get("areas") or {}).get("DOC") or {}
-            total_area = areas_doc.get("total") or 0
-            for fn in FRACTION_ORDER:
-                if is_bp:
-                    # BP: cap fracció — tot el ppm va a una sola "fracció" pic
-                    frac_ppm[fn].append(p_d if fn == "BioP" else 0)
-                else:
-                    a_frac = areas_doc.get(fn) or 0
-                    if total_area > 0 and p_d > 0:
-                        frac_ppm[fn].append(p_d * a_frac / total_area)
-                    else:
-                        frac_ppm[fn].append(0)
+            if not is_bp:
+                balance = v.get("fraction_balance")
+                for fn in order:
+                    frac_ppm[fn].append((v.get("fractions") or {}).get(fn, 0) if balance else 0)
+                outside = (balance or {}).get("outside_ppm") or {}
+                exterior.append(outside.get("before",0)+outside.get("after",0))
+                between.append(outside.get("between",0))
+                residual.append(balance["unassigned_ppm"] if balance and not outside else 0)
+                unavailable.append(0 if balance else p_d)
 
         x = list(range(len(labels)))
         w = 0.55
@@ -736,8 +745,9 @@ class QuantifyPanel(QWidget):
                                           color="#2563EB", alpha=0.85,
                                           label="DOC (BP)")
         else:
-            for fn in FRACTION_ORDER:
-                vals = frac_ppm[fn]
+            for fn, vals in [*frac_ppm.items(), ("Exterior", exterior),
+                             ("Entre finestres", between), ("Sense assignar", residual),
+                             ("Sense desglossament", unavailable)]:
                 if not any(vals):
                     continue
                 bars = ax.bar(x, vals, w, bottom=bottom,
@@ -767,6 +777,8 @@ class QuantifyPanel(QWidget):
         ax.set_xticks(x)
         ax.set_xticklabels(labels, fontsize=9)
         ax.set_ylabel("ppm DOC", fontsize=9)
+        if not ((sample_data or {}).get("quantification") or {}).get("valid"):
+            ax.set_title("Rèpliques · valors provisionals", fontsize=9)
         ax.tick_params(labelsize=8)
         ax.grid(True, axis="y", alpha=0.25)
         ax.spines["top"].set_visible(False)
@@ -775,91 +787,113 @@ class QuantifyPanel(QWidget):
         # Llegenda compacta: fraccions principals
         handles, leg_labels = ax.get_legend_handles_labels()
         if handles:
-            ax.legend(handles, leg_labels, fontsize=7, loc="upper right",
-                      framealpha=0.85, ncol=min(len(handles), 6))
-
-        try:
-            self._rep_figure.tight_layout()
-        except Exception:
-            pass
+            ax.legend(handles, leg_labels, fontsize=7, loc="upper center",
+                      bbox_to_anchor=(0.5,-0.14),frameon=False,ncol=min(len(handles), 4))
+        self._rep_figure.subplots_adjust(left=.16,right=.96,bottom=.28 if handles else .14,top=.83)
         self._rep_canvas.draw_idle()
 
     def _populate_fractions_table(self, sg: dict):
-        """Taula de fraccions: àrea + % per rèplica + mitjana."""
-        per_rep = (sg.get("quantification") or {}).get("per_replica") or {}
+        """Les rèpliques són diagnòstiques. El resultat ve de la decisió DOC."""
+        q = sg.get("quantification") or {}
+        per_rep = q.get("per_replica") or {}
+        final = q.get("doc_areas") or {}
         replicas_full = sg.get("replicas") or {}
-        # Llista de noms d'àrea a mostrar (principals + subzones)
-        # Determinades pels keys disponibles a la primera rèplica vàlida
-        first_areas = None
-        for k in per_rep.keys():
-            rd = replicas_full.get(k)
-            if isinstance(rd, dict):
-                first_areas = (rd.get("areas") or {}).get("DOC") or {}
-                if first_areas:
-                    break
-        if not first_areas:
-            self._frac_table.setRowCount(0)
-            self._frac_table.setColumnCount(0)
-            return
-
-        # Ordenar: principals primer, després subzones
-        all_keys = [k for k in first_areas.keys()
-                    if k != "total" and isinstance(first_areas[k], (int, float))]
-        principal = [k for k in FRACTION_ORDER if k in all_keys]
-        subzones = [k for k in SUBZONE_ORDER if k in all_keys]
-        others = [k for k in all_keys if k not in principal and k not in subzones]
-        frac_keys = principal + subzones + sorted(others)
+        from hpsec_config import get_config
+        config = get_config()
+        order = [name for name, _ in config.get_all_fractions()]
+        parents = {name: parent for name, (parent, _, _) in config.get_all_subzones().items()}
+        fields = set(final)
+        for key in per_rep:
+            fields.update(((replicas_full.get(key) or {}).get("areas") or {}).get("DOC") or {})
+        frac_keys = [name for name in order if name in fields]
+        frac_keys += [name for name in parents if name in fields]
+        balance = q.get("fraction_balance") if q.get("valid") else None
+        windows = final.get("window_balance")
+        outside = {"Exterior anterior":"before", "Exterior posterior":"after",
+                   "Entre finestres":"between"} if windows else {}
+        values = {}
+        if balance:
+            values.update(q["fractions"])
+            values.update(balance["subzones"])
+            values["Total"] = q["concentration_ppm_direct"]
+            if windows:
+                values.update({k:balance["outside_ppm"][code] for k,code in outside.items()})
+            else:
+                values["Sense assignar"] = balance["unassigned_ppm"]
+                frac_keys.append("Sense assignar")
+        if windows or balance:
+            frac_keys.extend([*outside, "Total"])
 
         rep_keys = sorted(per_rep.keys(), key=lambda x: (int(x) if x.isdigit() else 999))
-        headers = ["Fracció"] + [f"R{k}" for k in rep_keys] + ["Mitjana", "% del total"]
+        headers = ["Fracció"] + [f"R{k}" for k in rep_keys] + ["Àrea final", "% total / pare", "Cobertura", "Buit intern (s)", "DOC (ppm)"]
         self._frac_table.setColumnCount(len(headers))
         self._frac_table.setHorizontalHeaderLabels(headers)
         self._frac_table.setRowCount(len(frac_keys))
 
         for r, fk in enumerate(frac_keys):
             # Indentar subzones per claredat visual
-            display_name = f"  └─ {fk}" if fk in SUBZONE_ORDER else fk
+            display_name = f"  └─ {fk}" if fk in parents else fk
             name_item = QTableWidgetItem(display_name)
-            if fk in FRACTION_ORDER:
+            if fk in order:
                 color = FRACTION_COLORS.get(fk, "#555")
                 f = QFont(); f.setBold(True)
                 name_item.setFont(f)
                 name_item.setForeground(QBrush(QColor(color)))
-            elif fk in SUBZONE_ORDER:
-                parent = SUBZONE_PARENT.get(fk)
+            elif fk in parents:
+                parent = parents.get(fk)
                 color = FRACTION_COLORS.get(parent, "#888")
                 name_item.setForeground(QBrush(QColor(color)))
             self._frac_table.setItem(r, 0, name_item)
 
-            vals = []
-            totals = []
             for c, rk in enumerate(rep_keys, start=1):
                 rd = replicas_full.get(rk) or {}
-                areas = (rd.get("areas") or {}).get("DOC") or {}
-                v = areas.get(fk, 0)
-                tot = areas.get("total", 0) or 0
-                if v:
-                    vals.append(v)
-                    totals.append(tot)
-                txt = f"{v:.1f}" if v else "—"
+                areas = per_rep[rk].get("doc_areas") or (rd.get("areas") or {}).get("DOC") or {}
+
+                v = areas.get("total" if fk == "Total" else fk)
+                if fk in outside:
+                    v = (areas.get("window_balance") or {}).get(outside[fk])
+                if fk == "Sense assignar":
+                    v = (per_rep[rk].get("fraction_balance") or {}).get("unassigned_area")
+                txt = f"{v:.1f}" if v is not None else "—"
                 item = QTableWidgetItem(txt)
                 item.setTextAlignment(Qt.AlignCenter)
                 self._frac_table.setItem(r, c, item)
 
-            mean_v = sum(vals) / len(vals) if vals else None
-            mean_total = sum(totals) / len(totals) if totals else 0
-            pct = (100 * mean_v / mean_total) if (mean_v and mean_total > 0) else None
-            mean_txt = f"{mean_v:.1f}" if mean_v else "—"
+            area = final.get(fk)
+            pct = final.get(f"{fk}_pct")
+            coverage = gap = "—"
+            if windows and fk in windows["bounds"]:
+                left, right = windows["bounds"][fk]
+                duration = windows["measured_min"][fk]
+                coverage = f"{100*duration/(right-left):.1f}%"
+                gap = f'{60*windows["missing_internal_min"][fk]:.1f}'
+            if fk in outside:
+                area = windows[outside[fk]]
+                pct = 100*area/final["total"] if final["total"] else None
+            elif fk == "Sense assignar":
+                area, pct = balance["unassigned_area"], balance["unassigned_pct"]
+            elif fk == "Total":
+                area, pct = final["total"], 100.
+            elif fk in (final.get("excluded_fractions") or ()):
+                pct = None
+            area_txt = f"{area:.1f}" if area is not None else "—"
             pct_txt = f"{pct:.1f}%" if pct is not None else "—"
-            m_item = QTableWidgetItem(mean_txt)
+            m_item = QTableWidgetItem(area_txt)
             m_item.setTextAlignment(Qt.AlignCenter)
             p_item = QTableWidgetItem(pct_txt)
             p_item.setTextAlignment(Qt.AlignCenter)
-            self._frac_table.setItem(r, len(headers) - 2, m_item)
-            self._frac_table.setItem(r, len(headers) - 1, p_item)
+            ppm_item = QTableWidgetItem(f"{values[fk]:.4f}" if fk in values else "—")
+            ppm_item.setTextAlignment(Qt.AlignCenter)
+            self._frac_table.setItem(r, len(headers) - 5, m_item)
+            self._frac_table.setItem(r, len(headers) - 4, p_item)
+            for col, text in [(-3,coverage),(-2,gap)]:
+                cell = QTableWidgetItem(text)
+                cell.setTextAlignment(Qt.AlignCenter)
+                self._frac_table.setItem(r, len(headers)+col, cell)
+            self._frac_table.setItem(r, len(headers) - 1, ppm_item)
 
         header = self._frac_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         for i in range(1, len(headers)):
             header.setSectionResizeMode(i, QHeaderView.ResizeToContents)
 
@@ -877,12 +911,12 @@ class QuantifyPanel(QWidget):
                 continue
             q = sg.get("quantification") or {}
             stats = (q.get("statistics") or {}).get("direct") or {}
-            m = stats.get("mean")
+            m = q.get("concentration_ppm_direct")
             if m is None:
                 continue
             names.append(name[:18])
             means.append(m)
-            sds.append(stats.get("sd") or 0)
+            sds.append((stats.get("sd") or 0) if q.get("decision") == "mean" else 0)
         if not names:
             ax.text(0.5, 0.5, "Sense mostres quantificades",
                     ha="center", va="center", color="#888", transform=ax.transAxes)
@@ -893,7 +927,7 @@ class QuantifyPanel(QWidget):
                    color="#2563EB", alpha=0.85, ecolor="#1D4ED8")
             ax.set_xticks(x)
             ax.set_xticklabels(names, rotation=45, ha="right", fontsize=8)
-            ax.set_ylabel("ppm DOC Direct (mitjana ± SD)", fontsize=9)
+            ax.set_ylabel("ppm DOC final (SD si mitjana)", fontsize=9)
             ax.grid(True, axis="y", alpha=0.3)
             ax.tick_params(labelsize=8)
         try:

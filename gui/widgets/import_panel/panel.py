@@ -700,15 +700,20 @@ class ImportPanel(QWidget):
                                     "l'error es desa a import_error.json")
                     except Exception:
                         pass
-                    with open(target, "w", encoding="utf-8") as f:
-                        json.dump(error_json, f, indent=2, ensure_ascii=False)
+                    from hpsec_utils import _atomic_write_json
+                    _atomic_write_json(target, error_json, indent=2, ensure_ascii=False)
             except Exception as e:
                 logger.warning(f"No s'ha pogut guardar JSON d'error: {e}")
             self.import_completed.emit({'success': False, 'errors': errors})
             return
 
         # Verificar si cal preguntar la sensibilitat UIB
-        self._check_uib_sensitivity(result)
+        try:
+            self._check_uib_sensitivity(result)
+        except ValueError as exc:
+            self._on_import_error(str(exc))
+            self.import_completed.emit({"success": False, "errors": [str(exc)]})
+            return
 
         self.imported_data = result
         self.main_window.imported_data = result
@@ -736,7 +741,11 @@ class ImportPanel(QWidget):
         except _SkipWrite:
             pass
         except Exception as e:
-            logger.warning(f"No s'ha pogut guardar manifest: {e}")
+            self.main_window.manifest_saved = False
+            self.main_window.imported_data = None
+            self._on_import_error(str(e))
+            self.import_completed.emit({"success": False, "errors": [str(e)]})
+            return
 
         # Auto-generar PDF d'importació (només en una importació llançada per la usuària)
         try:
@@ -769,7 +778,7 @@ class ImportPanel(QWidget):
     # Nota: _show_warnings_bar eliminada - avisos es gestionen des del wizard header
 
     def _check_uib_sensitivity(self, result):
-        """Verifica si cal preguntar la sensibilitat UIB i actualitza el MasterFile."""
+        """Verifica si cal preguntar la sensibilitat UIB i la conserva al manifest."""
         # Només per mode DUAL o UIB
         data_mode = result.get("data_mode", "")
         if data_mode not in ["DUAL", "UIB"]:
@@ -785,7 +794,8 @@ class ImportPanel(QWidget):
         if self.existing_manifest:
             manifest_sens = (self.existing_manifest.get("sequence") or {}).get("uib_sensitivity")
             if manifest_sens is not None and str(manifest_sens).strip() not in ("", "None"):
-                result["uib_sensitivity"] = float(manifest_sens)
+                from hpsec_workflow import set_uib
+                set_uib(result, manifest_sens, "manifest")
                 logger.debug(f"Sensibilitat UIB del manifest: {manifest_sens}")
                 return
 
@@ -800,31 +810,8 @@ class ImportPanel(QWidget):
         )
 
         if ok and text.strip():
-            try:
-                sens_value = float(text.strip())
-            except ValueError:
-                logger.warning(f"Valor UIB sensitivity no numèric: {text}")
-                return
-
-            result["uib_sensitivity"] = sens_value
-
-            # Escriure al MasterFile per no tornar a preguntar
-            master_file = result.get("master_file")
-            # Des del manifest la ruta arribava sense carpeta i no s'escrivia; ara arriba
-            # completa: es manté el comportament d'abans (pendent regla 3, B5).
-            if result.get("from_manifest"):
-                master_file = None
-            if master_file and os.path.exists(master_file):
-                try:
-                    import openpyxl
-                    wb = openpyxl.load_workbook(master_file)
-                    if "0-INFO" in wb.sheetnames:
-                        ws = wb["0-INFO"]
-                        ws["B5"] = sens_value
-                        wb.save(master_file)
-                        logger.info(f"Sensibilitat UIB escrita al MasterFile: {sens_value}")
-                except Exception as e:
-                    logger.warning(f"No s'ha pogut actualitzar MasterFile: {e}")
+            from hpsec_workflow import set_uib
+            set_uib(result, text.strip(), "manual")
 
     def _on_import_error(self, error_msg):
         self.main_window.show_progress(-1)
@@ -1362,7 +1349,9 @@ class ImportPanel(QWidget):
         show = st.get("status") in ("outdated", "missing")
         self.toc_calc_label.setText(st.get("message", "") if show else "")
         self.toc_calc_label.setVisible(show)
-        self.btn_toc_calc.setVisible(show)
+        self.btn_toc_calc.setVisible(show and bool((result or {}).get("toc_assignment")))
+        if show and not (result or {}).get("toc_assignment"):
+            self.toc_calc_label.setText("Cal tornar a importar per comparar el mapa de punts DOC.")
 
     def _on_update_toc_calc(self):
         """Acció explícita: escriu la fulla 4-TOC_CALC al MasterFile."""
@@ -1373,13 +1362,16 @@ class ImportPanel(QWidget):
         reply = QMessageBox.question(
             self, "Actualitzar 4-TOC_CALC",
             f"{self.toc_calc_label.text()}.\n\n"
-            "S'escriurà la fulla 4-TOC_CALC del MasterFile amb el retard per hores "
-            "(capçalera: retard, origen, data i versió). Abans es farà una còpia de "
+            "S’escriurà a 4-TOC_CALC l’assignació final de la importació desada "
+            "(files de 2-TOC, mostra, rèplica i temps, inclosos els reajustos BP). Abans es farà una còpia de "
             "seguretat amb data. Continuar?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if reply != QMessageBox.Yes:
             return
-        res = update_toc_calc_sheet(self.seq_path)
+        if self.main_window.busy():
+            self.main_window.set_status("Espera que acabi el procés actiu.",5000)
+            return
+        res = update_toc_calc_sheet(self.seq_path,self.main_window.imported_data or self.imported_data)
         if res.get("success"):
             self.toc_calc_label.setVisible(False)
             self.btn_toc_calc.setVisible(False)

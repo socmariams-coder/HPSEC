@@ -1,5 +1,90 @@
 # FLUX_DADES.md — Mapa real del flux de dades de la Suite HPSEC
 
+## Fase 4c · Cinc passos i assignació DOC (versió de treball)
+
+Importar → Verificar → Revisar → Quantificar → Exportar. En avançar des de Verificar, l'anàlisi pendent s'executa en segon pla. Obrir una seqüència no la reprocessa. La cua mostra el progrés i les notes es poden associar a la mostra.
+El manifest individual conserva les files i els temps finals de DOC Direct per rèplica, després del reajust BP si escau. L'actualització de 4-TOC_CALC requereix una acció explícita a Importar i crea una còpia de seguretat. Els grups i els manifestos antics sense mapa no admeten aquesta operació. No s'ha aprovat cap recta ni canvi de règim.
+
+## Fase 4 · Revisar dins la seqüència · 2026-12-21
+
+StageBar mapeja sis posicions als cinc índexs tècnics (0, 1, 2, None, 3, 4). Revisar treballa amb samples_grouped de l’anàlisi vigent. La tria modifica selected.doc_history, invalida les ppm i deixa quantification_pending. La lectura d’un resultat històric no invalida fases posteriors. Processar tot s’atura si queden decisions de senyal. Les tasques de recta es resolen a Quantificar. La generació automàtica de resultats després d’una quantificació completa manté el comportament previ.
+
+## Fase 4 · Espai de treball · 2026-12-21
+
+La cua llegeix SequenceState i la referència de calibració en segon pla. Cada entrada té un pas prioritari independent de les etapes desades. Cobertura llegeix les estadístiques del manifest. Els lots només inclouen etapes fins a Analitzar, amb comprovació de canvis abans d’executar.
+
+DecisionView crea una vista de revisió que amaga la quantificació caducada. candidate aplica choose_doc i resolve_signal a una còpia del grup. commit demana motiu, afegeix selected.doc_history, invalida les concentracions i desa atòmicament abans de canviar la memòria activa. El recàlcul aprofita el context existent quan està disponible. La lectura diferida de l’alineació des de Revisió DOC treballa en una còpia i descarta el resultat si canvia la tasca o es cancel·la. Cap modificació d’ancoratges ni dels criteris de càlcul.
+
+## Fase 3 · Revisió DOC · 2026-12-21
+
+1. Importar lliura direct.t i direct.y a hpsec_shape.detect. La màscara de recàrregues i els buits limiten el suport. El nivell és descriptiu i conserva el règim d'adquisició. No hi ha cap llindar absolut compartit entre règims.
+2. En mostres, annotate combina l'evidència després d'attach i abans de recomanar rèpliques. Un patró curt de tres o quatre passos requereix suport als extrems i inversió interior. La coincidència de classe i nivell dins el 5 % de la mitjana reforça el diagnòstic. El cim repetit bloqueja la selecció fins que es revisa. L'avís de flanc i un patró aïllat en una sola rèplica són advertiments. La rugositat no determina la reparació. Els codis informatius no s'enumeren com a bloquejos.
+3. En KHP Direct, Verificar comprova que el màxim sigui dins dels límits del patró. Una detecció que requereix revisió genera KHP_SHAPE i segueix la decisió de calibració ja existent. La prova auxiliar de límits pot usar una còpia reconstruïda. L'àrea s'integra sobre el net sense aplicar automàticament la paràbola. Les correccions manuals segueixen disponibles.
+4. Les reparacions es fan al net natiu de cada rèplica. Una correcció de flanc marca l'avís propi si cobreix les dues posicions indicades. Desfer el restaura. La composició, l'edició i els canvis de selecció passen pel circuit d'invalidació de quantificació. Les recàrregues continuen excloses. Cal reanalitzar les versions anteriors, sense migració automàtica.
+5. hpsec_review.queue deriva les tasques de l'estat corrent. Una recta pendent genera una tasca comuna si hi ha resultats que en depenen. L'exportació manté les seves comprovacions independents. Vegeu ARQUITECTURA_GUI.md.
+
+## Motor 6 · DOC Direct natiu i reparació per rèplica · 2026-12-21
+
+1. Importar conserva TOC, base i rellotge. La fase de diagnòstic encara pot construir una traça interpolada i una còpia suavitzada. No es fan servir com a font de reparació de mostres DOC Direct.
+2. En attach, si hi ha retard, es verifica la correspondència entre el net d’importació i la traça diagnòstica abans de retenir y_doc_clock com a referència i copiar els valors natius a y_doc_net. timeline.native_doc identifica les mostres recuperades. El temps local t_doc continua compartit amb UIB. En BP sense retard, el net d’entrada ja és natiu. Una traça desplaçada sense font verificable no es pot reparar.
+3. hpsec_native.source proporciona la rèplica local. L’editor de cim i la previsualització comparteixen fit. L’editor de flanc manté la recta o PCHIP i les ancores manuals. No es pot reparar una composició activa. El suport no pot travessar buits de lectura. El backup conserva el senyal anterior, les àrees i l’estat per desfer. Els avisos de timeout es revisen separadament.
+4. El temps DOC de la rèplica és t_doc + shift_s/60. Per superposar rèpliques se suma la diferència origin_s respecte de la primera. No es modifica l’eix del DAD. El residual per Pearson és diagnòstic. L’àrea de la rèplica és informativa. Reparar obliga a revisar la concordança i a recalcular la decisió.
+5. resolve_signal selecciona la mitjana si les rèpliques són concordants i vàlides, o la tria explícita. La mitjana usa la unió de nusos sobre suport comú. La composició usa els trams seleccionats i, als buits, només la font disponible. El motor integra per trams sense cobrir intervals absents. Només la decisió seleccionada passa a quantificació amb una recta compatible. Els patrons segueixen la ruta de Verificar.
+6. Una anàlisi feta amb un motor anterior requereix reanàlisi. No s’ha migrat cap resultat històric. Les geometries de reparacions noves són locals a la rèplica. L’exportació FAIR de senyal seleccionat empra els segments de la decisió.
+
+## DOC Direct i patrons KHP · còpia de desenvolupament · 2026-12-21
+
+Importar conserva els rellotges, les files TOC i els intervals invàlids. Verificar associa el KHP al 254 i al màxim mesurat al continu. Projecta la posició sobre l'eix de Direct sense interpolar les intensitats. Contrasta la finestra d'integració després de la reparació i guarda direct_peaks amb el diagnòstic de totes les rèpliques. El grup khp_control reutilitza la proposta i el cal_id local. L'àrea de pic no es barreja amb el total de la mostra. La sèrie UIB manté avisos propis.
+
+El motor enllaça adquisició i patró amb el règim de resposta. La vigència de les altes noves es gestiona per mètode amb applies_to i end_by_mode. source_dates conserva les dates per patró. Els orígens històrics conjunts sense desglossament per mètode es comproven plegats. Una retenció o un canvi de selecció invalida la reutilització del resultat desat. Les dades anteriors sense direct_peaks requereixen tornar a Verificar. QC de línia base pot previsualitzar sense desar.
+
+
+## Selecció DOC · motor 5 · 2026-12-21
+
+resolve_signal decideix sense recta. choose_doc restaura les fonts en sortir de la composició. La còpia de treball de la rèplica de destinació conserva la traça anterior i timeout_composition.before. timeout_composition.trace conté els segments que s’integren. En reparació es desen senyal anterior, àrees, avisos i procedència. Les edicions invaliden les ppm. quantify_group aplica la recta després de la selecció. Els diagnòstics individuals es conserven. A FAIR la traça seleccionada es publica per mostra i segment en un recurs independent. Vegeu ../Seleccion/Guia.html.
+
+
+## Mitjana DOC · motor 4 · 2026-12-21
+
+Quantificar → quantify_group → mean_trace (segments, gaps, missing_internal_s) → integrate_mean → doc_areas → quantify_sample. Els buits interns guarden límits temporals i fraccions COLUMN afectades. mean_individual_areas només intervé al contrast. Sense traça no hi ha mitjana. Una mitjana antiga basada en les àrees individuals queda obsoleta. La taula Qt consumeix doc_areas. Sense cap escriptura addicional. Vegeu ../Areas/Informe.html.
+
+
+## Planificació HPSEC · 2026-12-21
+
+Planificació opcional. Nombre de mostres i ajustos → injection_names → sequence_plan → plan → taula en memòria i còpia manual al porta-retalls. Sense escriptures ni connexió a l’equip. Els blancs extra no són controls analítics. Vegeu ../Planificador/Informe.html.
+
+
+## Rellotge d'injecció i mitjana DOC · còpia experimental, motor 3
+
+1. El manifest complet i el diferit comparteixen el constructor del rellotge. La lectura immediata respecta les files desades. No es canvien el MasterFile ni el DAD.
+2. En analitzar, hpsec_temporal.attach incorpora provenance.timeline amb la línia HPLC, la referència temporal absoluta, l'interval de files TOC, les hores, la cadència, l'origen i els motius de revisió. El temps local es conserva. origin_s és la diferència entre el rellotge TOC de la finestra i el de la injecció. No és un retard físic. En BP es mantenen les etiquetes KHP de provenance.alignment. En COLUMN el shift ja aplicat només es trasllada al temps natiu quan es verifica que les intensitats originals netes reprodueixen la traça processada.
+3. comparison.doc.timeline informa del Pearson, la cobertura, el desplaçament entre talls i el residual diagnòstic. El residual no s'aplica. Els paràmetres a temporal_model són provisionals. Un error d'assignació no autoritza la mitjana. Reanalitzar els resultats antics sense rellotge. No tornar a quantificar a partir d'una mitjana antiga.
+4. Quantificar conserva diagnòstics individuals, decisió i contribuents. mean_trace conté segments sobre la unió dels temps natius en suport comú. Amb continuïtat, integrar la traça comuna. Amb interrupcions internes, conservar la mitjana de les àrees individuals, que poden incloure trapezis sobre buits. common_areas i common_area_change_pct són el contrast, no una imputació de carboni. Si la diferència supera el llindar d'àrea, cal revisió. No usar la coincidència global per validar fraccions ni el règim de resposta. Selecció manual, reparació i composició continuen disponibles.
+5. Les taules i els diàlegs Qt utilitzen la mateixa procedència i projecten la segona traça a l'origen de la primera. Les marques de timeout es conserven, i la composició torna a la graella de destinació. No hi ha cap pas de confirmació nou. Informació del pilot a ../Temporal/Informe.html.
+
+
+## Incidències i règim de resposta analítica · còpia de fase 2
+
+1. Llegir la llista d'incidències no escriu. Només una acció explícita desa a `incidents` de Calibration_Reference.json. La identificació és per nom de SEQ. L'historial conserva observació, revisions, impacte, origen, persistència i hora.
+2. Una sospita no crea cap règim. La confirmació desa la frontera i la decisió en una sola escriptura atòmica. Els candidats automàtics de manteniment continuen a `regime_pending_events` i no resolen les incidències manuals.
+3. `curve_context` comprova els bloquejos i els identificadors de revisió. No reutilitzar les ppm anteriors a un bloqueig. En tancar-lo, tornar a quantificar i regenerar els lliuraments afectats. Els fitxers externs ja emesos no s'editen.
+4. La comparació de rèpliques utilitza àrees individuals. La composició conserva els segments i la traça prèvia. La seva àrea s'integra sobre la graella de la rèplica de destinació. L'àrea d'una rèplica preseleccionada encara pot aparèixer en algunes sortides sense decisió definitiva. Falta separar completament validació d'àrees i aplicació de recta.
+
+## Fase 2 · Decisions DOC i règim instrumental (còpia de treball)
+
+1. Verificar conserva les mesures. Analitzar invalida la quantificació quan canvien la selecció o els senyals.
+2. Quantificar resol el règim per adquisició i selecciona només la recta Direct del mateix règim i mode. Una única recta posterior es presenta per revisar. Si se'n confirma l'ús, el motiu, l'hora i la signatura queden a `curve_context.approval`. Més d'una candidata requereix revisar el registre. Mai es modifica el registre des de la confirmació.
+3. `hpsec_results.quantify_group` retorna `per_replica`, `contributors`, `decision`, `reason`, `doc_areas` i ppm finals o provisionals. Una mitjana no crea cap cromatograma nou. KHP conserva el diagnòstic per rèplica. `quantify_sample` sense context és un càlcul diagnòstic de baix nivell.
+4. `quantification_pending` indica si cal executar el càlcul. `needs_review` indica si encara hi ha decisions pendents. Reobrir i exportar comproven la referència. Cap canvi de règim torna a escriure en bloc els resultats antics. Cal regenerar els lliuraments externs afectats.
+
+## Actualització 2026-12-18 · Fase 1 en còpia
+
+1. La sensibilitat UIB introduïda es desa a `sequence.uib_sensitivity` amb `uib_sensitivity_source` al manifest. No es modifica B5. El postrun DOC es retalla amb la mateixa funció en la importació i les dues càrregues del manifest. En reprendre sense canvis es conserva el detall de timeout UIB.
+2. En refer des de l'assistent o iniciar un lot amb resultats previs, `preserve_results` copia i comprova els JSON d'etapa a `CHECK/history/<data_hora_microsegons>/`. Els marcadors posteriors es retiren després de l'èxit de l'etapa. El reset explícit també conserva una còpia dels JSON abans d'esborrar. Per recuperar decisions, comparar aquesta carpeta amb CHECK/data de la mateixa seqüència. La còpia conserva decisions anteriors sense confirmar automàticament els avisos nous.
+3. El lot reutilitza la importació de la mateixa execució. La verificació prepara els registres locals en memòria i desa el conjunt al final. L'anàlisi deixa la quantificació pendent. El lot no passa a Quantificar. `stop_reason` identifica bloquejos per mostra.
+4. Quantificar treballa sobre còpia. En acabar, comprova feina, objecte de dades i ruta, llegeix la versió compacta de disc i només hi aplica els camps calculats. Conserva notes i revisions de disc. Després del desat atòmic es pot publicar. Una edició invalida el càlcul pendent.
+5. Exportar genera el paquet FAIR i l'informe. El tauler comprova quantificació, revisió correcta i els fitxers no buits results_SEC.csv i datapackage.json, amb data almenys igual a l'anàlisi. És un criteri de vigència per data, no una validació del contingut del paquet. Un canvi posterior de notes també pot fer que calgui comprovar el lliurament.
+
 > Font única de veritat sobre: què escriu cada etapa a disc, les tres numeracions
 > d'etapes, com funciona la càrrega diferida (per què un preview pot semblar buit),
 > com neixen i es mostren els avisos, i què esborra cada reset.
@@ -11,7 +96,7 @@ Verificat contra el codi el 2026-12-04.
 
 ## 1. Què escriu cada etapa a disc
 
-Tot el que marca l'estat d'una seqüència viu a `<SEQ>/CHECK/data/`:
+Els marcadors principals de la seqüència viuen a `<SEQ>/CHECK/data/`:
 
 | Etapa (wizard) | Fitxer marcador (CHECK/data/) | Altres sortides |
 |---|---|---|
@@ -19,7 +104,7 @@ Tot el que marca l'estat d'una seqüència viu a `<SEQ>/CHECK/data/`:
 | Verificar  | `calibration_result.json` | `khp_plots/` (cromatogrames KHP) |
 | Analitzar  | `analysis_result.json` | — |
 | Quantificar| *(cap fitxer propi)* → derivat de `analysis_result.json` (`quantification_pending`) | — |
-| Exportar/Resultats | `review_result.json` | `<SEQ>/RESULTATS/` (Excels + CSV FAIR), `CHECK/SUMMARY.xlsx` |
+| Exportar/Resultats | `review_result.json` | `<SEQ>/RESULTATS/` (paquet FAIR i informe PDF) |
 
 Font: `gui/models/sequence_state.py` (`_check_phase`), `hpsec_import.py`.
 

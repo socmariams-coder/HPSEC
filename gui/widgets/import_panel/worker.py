@@ -118,7 +118,7 @@ class SiblingImportWorker(QThread):
                         try:
                             save_import_manifest(result)
                         except Exception as e:
-                            logger.warning("No s'ha pogut guardar manifest de %s: %s", name, e)
+                            result = {"success": False, "errors": [f"{name}: {e}"]}
 
                 results[path] = result
                 self.sibling_finished.emit(path, result)

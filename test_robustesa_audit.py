@@ -41,6 +41,94 @@ def _sense_dades(label):
 
 
 # ---------------------------------------------------------------------------
+def test_reobertura_fase1():
+    """El manifest ha de reproduir tant la finestra com la decisió de rèplica."""
+    import hpsec_import as hi
+    import hpsec_calibrate as hc
+    import hpsec_analyze as ha
+    import hpsec_workflow as wf
+    print("[fase 1] reprendre del manifest")
+    for seq_name, sample in (("287_SEQ_BP", "LQ0204"), ("293_SEQ_CAL", "MQ2")):
+        if not os.path.isdir(os.path.join(DADES3, seq_name)):
+            _sense_dades(seq_name)
+            continue
+        with _SandboxSeq(seq_name) as seq:
+            fresh = hi.import_sequence(seq)
+            hi.save_import_manifest(fresh)
+
+            def values(imp):
+                cal = hc.calibrate_from_import(imp)
+                result = wf.analyze_stage(imp, cal)
+                ha.quantify_sequence(result, seq_path=seq)
+                group = result["samples_grouped"][sample]
+                check(f"{sample} sense autorització no publica ppm",
+                      group["quantification"]["concentration_ppm_direct"] is None)
+                return (group["selected"]["doc"],
+                        group["quantification"]["per_replica"][group["selected"]["doc"]]["ppm_direct"],
+                        [(r["areas"]["DOC"]["total"], r.get("timeout_in_peak_uib"))
+                         for r in group["replicas"].values()])
+
+            ref = values(fresh)
+            check(f"{sample} referència mesurada", ref[0] == "2" and ref[1] is not None
+                  and (sample != "LQ0204" or ref[2][0][1] is True))
+            for deferred in (False, True):
+                imp = hi.import_from_manifest(seq, load_data=not deferred)
+                if deferred:
+                    hi.ensure_data_loaded(imp)
+                check(f"{sample} diferit={deferred} àrees, rèplica, timeout i ppm", values(imp) == ref)
+
+
+def test_fase1():
+    from test_fase1 import comprovar
+    comprovar(check)
+
+
+def test_planner():
+    import unittest
+    from test_planner import PlannerTests
+    for case in unittest.defaultTestLoader.loadTestsFromTestCase(PlannerTests):
+        result = unittest.TestResult()
+        case.run(result)
+        check(str(case) + str(result.errors + result.failures),
+              result.wasSuccessful() and not result.skipped)
+
+
+def test_temporal():
+    import unittest
+    from test_temporal import Temporal
+    from test_native import Native
+    from test_shape import Shape
+    from test_studio import Studio
+    for case in unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(cls) for cls in (Temporal,Native,Shape,Studio)):
+        result = unittest.TestResult()
+        case.run(result)
+        check(str(case) + str(result.errors + result.failures),
+              result.wasSuccessful() and not result.skipped)
+
+
+def test_incidencies():
+    import unittest
+    from test_incidencies import Decisions
+    for case in unittest.defaultTestLoader.loadTestsFromTestCase(Decisions):
+        result = unittest.TestResult()
+        case.run(result)
+        check(str(case) + str(result.errors + result.failures),
+              result.wasSuccessful() and not result.skipped)
+
+
+def test_decisions_fase2():
+    import unittest
+    from test_fase2 import TestFase2
+    from test_motor_khp import Motor
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestFase2)
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(Motor))
+    for case in suite:
+        result = unittest.TestResult()
+        case.run(result)
+        check(str(case) + str(result.errors + result.failures),
+              result.wasSuccessful() and not result.skipped)
+
+
 def test_atomic_write_and_cache_poisoning():
     """S2/S7: una escriptura fallida ha d'invalidar el cache i deixar el disc
     intacte (cap calibració fantasma)."""
@@ -194,7 +282,7 @@ def test_no_np_trapz_in_production():
 def test_303_analyze_ok():
     """303: analitza sense error després d'arreglar np.trapz (abans: totes les
     seqs amb control/NaOH petaven)."""
-    seq = r'C:\Users\maria\Proyectos\Dades3\303_SEQ'
+    seq = os.path.join(os.environ.get("HPSEC_TEST_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_data")), "303_SEQ")
     if not os.path.isdir(seq):
         _sense_dades("303")
         return
@@ -322,12 +410,16 @@ def test_regims_instrumentals():
         }, open(ref_path, "w", encoding="utf-8"))
 
         # Test d'equivalència: els tres veredictes amb els llindars del QC
-        check("+5% -> equivalent",
-              hc.check_calibration_equivalence(840)["verdict"] == "equivalent")
-        check("+18% -> warning (zona ambigua)",
-              hc.check_calibration_equivalence(944)["verdict"] == "warning")
-        check("+30% -> break",
-              hc.check_calibration_equivalence(1040)["verdict"] == "break")
+        from unittest.mock import patch
+        check("sense seqüència no es compara amb l'activa",
+              hc.check_calibration_equivalence(840)["verdict"] == "no_reference")
+        with patch.object(hc,"sequence_reference",return_value=hc.get_active_global_calibration()):
+            check("+5% -> equivalent",
+                  hc.check_calibration_equivalence(840,seq_path="X")["verdict"] == "equivalent")
+            check("+18% -> warning (zona ambigua)",
+                  hc.check_calibration_equivalence(944,seq_path="X")["verdict"] == "warning")
+            check("+30% -> break",
+                  hc.check_calibration_equivalence(1040,seq_path="X")["verdict"] == "break")
 
         # Cas 305: canvi de columna + KHP equivalent -> candidat descartat, cap bloc nou
         hc.add_pending_regime_event("2026-07-01", "Canvi columna", source="event")
@@ -498,7 +590,7 @@ def test_autofix_columns_synthetic():
 def test_291_doc_direct_recovered():
     """291: amb l'auto-fix centralitzat, compute_toc_calc ha de poder calcular
     el 4-TOC_CALC → DOC Direct disponible (cap avís 'DOC Direct no disponible')."""
-    seq = r'C:\Users\maria\Proyectos\Dades3\291_SEQ'
+    seq = os.path.join(os.environ.get("HPSEC_TEST_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_data")), "291_SEQ")
     if not os.path.isdir(seq):
         _sense_dades("291")
         return
@@ -845,7 +937,7 @@ def _test_verificar_continu_column_309_body(seq):
     fake = SimpleNamespace(main_window=SimpleNamespace(set_status=lambda *a, **k: None))
 
     # Cas 1: precarregat lleuger (diferit), com el dashboard
-    imp = import_from_manifest(seq)
+    imp = import_from_manifest(seq, load_data=False)
     check("manifest sense bp_alignment (punt de partida)", not imp.get("bp_alignment"))
     al = CalibratePanel._build_alignment_if_missing(fake, imp)
     t = np.asarray((al or {}).get("toc_continuous", {}).get("t", []))
@@ -858,6 +950,7 @@ def _test_verificar_continu_column_309_body(seq):
 
     # Cas 2: dades ja carregades però sense alineació
     imp2 = ensure_data_loaded(import_from_manifest(seq))
+    check("lectura immediata amb rellotge", bool((imp2.get("bp_alignment") or {}).get("t0_clock")))
     imp2.pop("bp_alignment", None)
     al2 = CalibratePanel._build_alignment_if_missing(fake, imp2)
     check("cas carregat: continu construït",
@@ -1188,7 +1281,7 @@ def _test_parada_no_es_mostra_body(seq):
 
 
 # ---------------------------------------------------------------------------
-DADES3 = r'C:\Users\maria\Proyectos\Dades3'
+DADES3 = os.environ.get("HPSEC_TEST_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_data"))
 
 
 def _mtimes_dades3():
@@ -1468,15 +1561,11 @@ def test_quantificacio_khp_309_recta_activa():
         res = ha.analyze_sequence(imp, cal, do_quantify=True)
         r1 = copy.deepcopy(res["samples_grouped"]["KHP2"]["replicas"]["1"])
         q = ha.quantify_sample(r1, cal, mode="COLUMN", seq_date=hc.get_seq_acquisition_date(seq))
-        q = q if isinstance(q, dict) and q.get("concentration_ppm_direct") is not None else (r1.get("quantification") or r1)
-    ppm = q.get("concentration_ppm_direct")
-    print("    KHP2 R1: àrea total %.1f, recta %s, %.0f µL -> %.3f ppm (nominal 2)"
-          % (q.get("area_total") or 0, q.get("calibration_id_direct"), q.get("volume_uL") or 0, ppm or float("nan")))
-    check("quantificació executada amb la recta activa real (CAL_20260626_092621_DIRECT, 400 µL)",
-          q.get("calibration_id_direct") == "CAL_20260626_092621_DIRECT" and q.get("volume_uL") == 400.0)
-    known_failure("KHP2 309 (2 ppm) quantificat = 11,48±0,02 ppm amb la recta del règim inicial "
-                  "(correcte seria ~2; pendent calibració per règim)",
-                  ppm is not None and abs(ppm - 11.48) <= 0.02)
+        check("309 sense recta compatible", q["concentration_ppm_direct"] is None
+              and res["curve_context"]["status"]=="blocked")
+        control = res["samples_grouped"]["KHP2"]["quantification"]
+        check("Pic Direct KHP2 i cap ppm del cromatograma", control["concentration_ppm_direct"] is None
+              and abs(control["khp_control"]["peak_area"] - 3340.19)<0.02)
 
 
 def test_salt_linia_base():
@@ -2001,8 +2090,10 @@ def test_regla3_toc_calc_boto():
                   and (st.get("n_changed") or 0) > 0)
             check("288: avís IMP_TOC_CALC_OUTDATED a la importació",
                   any(a.get("code") == "IMP_TOC_CALC_OUTDATED" for a in r.get("warnings_structured", [])))
-            check("288: delay per hores (no el corregit)", st.get("net_delay_source") in
-                  ("0-INFO_explicit", "calculated_from_clocks"))
+            check("288: assignació final", st.get("basis") == "processed"
+                  and st.get("net_delay_source") == r["toc_assignment"]["origin"])
+            check("288: diagnòstic per hores separat", hi.check_toc_calc_sheet(mf)["status"]=="outdated")
+            hi.save_import_manifest(r)
             check("288: MasterFile idèntic després d'importar", sh() == h0)
             hi.ensure_data_loaded(dict(r, data_deferred=True))
             check("288: MasterFile idèntic després d'ensure_data_loaded", sh() == h0)
@@ -2014,9 +2105,9 @@ def test_regla3_toc_calc_boto():
                   len(bk) == 1 and hashlib.sha256(open(bk[0], "rb").read()).hexdigest()
                   == list(h0.values())[0])
             _df, meta = hi.read_toc_calc_sheet(mf)
-            check("288: capçalera (retard, origen per hores, data, versió)",
+            check("288: capçalera (retard, origen real, data, versió)",
                   all(k in meta for k in ("Retard usat (min)", "Origen del retard", "Data", "Versió Suite"))
-                  and "per hores" in str(meta.get("Origen del retard")))
+                  and meta.get("Assignació") and meta.get("Origen del retard")==hi._DELAY_SOURCE_LABEL[st["net_delay_source"]])
             hi._TOC_CALC_CHECK_CACHE.clear()
             h1 = sh()
             r2 = hi.import_sequence(seq)
@@ -2530,17 +2621,18 @@ def test_qc_linia_base_dades():
     check("292: columnes bc_* = baseline_checks directe (%d/%d injeccions)" % (n_eq, n_tot),
           n_tot >= 16 and n_eq == n_tot)
     by = {(r["mostra"], str(r["replica"])): r for r in rows}
-    for nm, lo, hi_ in (("KHP1", 0.9, 1.2), ("KHP2", 1.8, 2.6)):
+    for nm in ("KHP1", "KHP2"):
         for rk in ("1", "2"):
             v = (by.get((nm, rk)) or {}).get("ppm_regla_avui")
-            check("292 %s R%s: ppm regla d'avui %s dins %.1f–%.1f" % (nm, rk, v, lo, hi_),
-                  v is not None and lo <= v <= hi_)
+            check("292 %s R%s: àrea de diagnòstic, no ppm de mostra" % (nm,rk),
+                  v is None and by[nm,rk]["area_total_regla_avui"] > 0)
     m = by.get(("MQ2", "2")) or {}
     check("292 MQ2 R2: final-base %s sense avís; ppm %s (avui) i %s (mediana)"
           % (m.get("bc_end_minus_base"), m.get("ppm_regla_avui"), m.get("ppm_mediana_previ")),
           m.get("bc_end_minus_base") is not None and abs(m["bc_end_minus_base"] + 2.7) < 0.05
-          and m.get("bc_warn_end") is False and abs((m.get("ppm_regla_avui") or 0) - 0.38) < 0.01
-          and (m.get("ppm_mediana_previ") or 1) < 0.15)
+          and m.get("bc_warn_end") is False and m.get("ppm_regla_avui") is None
+          and m.get("ppm_mediana_previ") is None
+          and m["area_total_mediana_previ"] < m["area_total_regla_avui"])
     bad = [(r["mostra"], r["replica"]) for r in rows
            if r.get("area_total_regla_avui") is not None and r.get("area_total_mediana_previ") is not None
            and r.get("dif_bases") is not None
@@ -2600,7 +2692,8 @@ def test_import_fitxers_ambigus():
     rows = Q.run_seq("284_SEQ_BP")["rows"]
     for rk in ("1", "2"):
         v = next((r.get("ppm_regla_avui") for r in rows if r["mostra"] == "KHP2" and str(r["replica"]) == rk), None)
-        check("284_BP KHP2 R%s: %s ppm (1,8–2,2)" % (rk, v), v is not None and 1.8 <= v <= 2.2)
+        check("284_BP KHP2 R%s: sense règim, cap ppm" % rk, v is None and any(
+              r["mostra"]=="KHP2" and str(r["replica"])==rk and r["area_total_regla_avui"]>0 for r in rows))
 
 
 def test_hplc_seq_desplacat_des_del_manifest():
@@ -2721,8 +2814,8 @@ def test_qc_linia_base_verificar():
             res = ql.compute_sequence(imp, ql.pick_calibration(load_local_calibrations(seq)), seq_path=seq)
     finally:
         logging.disable(logging.NOTSET)
-    cols = ("bc_base", "bc_noise", "bc_ripple_p95_p5", "deriva_qc_ppm_eq", "incertesa_ppm_eq", "ppm_regla_avui",
-            "k_area_per_ppm", "primera", "ultima")
+    # La taula antiga utilitzava la recta anterior a la reparació i un altre pic.
+    cols = ("bc_base", "bc_noise", "bc_ripple_p95_p5", "primera", "ultima")
     n_eq = n_tot = 0
     for a, b in zip(res["rows"], ref):
         for c in cols:
@@ -2731,10 +2824,14 @@ def test_qc_linia_base_verificar():
     khp = [(r["replica"], r["ppm_regla_avui"]) for r in res["rows"] if r["tipus"] == "KHP"]
     check("309 Verificar = taula: %d/%d valors (%d injeccions); KHP2 ppm %s" % (n_eq, n_tot, len(ref), khp),
           len(res["rows"]) == len(ref) == 6 and n_eq == n_tot)
-    check("309: avís de deriva a la MQ R1 (1,73 > 0,24 ppm eq.); IC mediana %s ppb (2-TOC)"
+    check("309: sense ppm publicades, escala local del pic de 2 ppm",
+          all(r.get("ppm_regla_avui") is None and r.get("ppm_mediana_previ") is None for r in res["rows"])
+          and abs(res["seq"]["k_area_per_ppm"]-3340.190486/2)<0.01
+          and abs(res["rows"][0]["deriva_qc_ppm_eq"]-1.6464)<0.001)
+    check("309: avís de deriva a la MQ R1; IC mediana %s ppb (2-TOC)"
           % res["resum"]["ic_mediana_ppb"],
           res["rows"][0]["avis_deriva"] and not res["rows"][0]["avis_incertesa"]
-          and res["resum"]["n_avis"] == 1 and res["resum"]["ic_mediana_ppb"] == 3.89)
+          and res["resum"]["n_avis"] == 3 and res["resum"]["ic_mediana_ppb"] == 3.89)
     # GUI: obrir no escriu; botó → històric
     with _SandboxSeq("309_SEQ") as seq:
         reg = os.path.join(os.path.dirname(seq), "REGISTRY")
@@ -2762,7 +2859,7 @@ def test_qc_linia_base_verificar():
             g.pump()
             hist = ql.load_history(hpath) if os.path.exists(hpath) else {"entries": {}}
         check("GUI 309: recuadre visible amb %d files i resum (%s…)" % (nrow, txt[:60]),
-              box is not None and nrow == 6 and "avisen 1 de 5" in txt
+              box is not None and nrow == 6 and "avisen 3 de 5" in txt
               and [r.get("bc_base") for r in shown.get("rows") or []] == [r.get("bc_base") for r in res["rows"]])
         check("GUI 309: obrir i recórrer pestanyes no escriu cap fitxer (%d), tampoc l'històric"
               % len(written_open), not written_open)
@@ -2828,7 +2925,7 @@ if __name__ == "__main__":
               test_qc_linia_base_dades,
               test_import_fitxers_ambigus,
               test_hplc_seq_desplacat_des_del_manifest,
-              test_qc_linia_base_verificar):
+              test_qc_linia_base_verificar, test_fase1, test_reobertura_fase1, test_decisions_fase2, test_incidencies, test_temporal, test_planner):
         _n0 = len(_PASS) + len(_FAIL) + len(_KNOWN)
         _nd0 = len(_NO_DATA)
         _TESTS_RUN.append(t.__name__)

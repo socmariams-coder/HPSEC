@@ -270,27 +270,12 @@ def _create_appearance(
 
     # Àrees per fracció (extreure de DOC)
     fractions = {}
-    selected_rep = selected.get("doc", "1")
-    if selected_rep in replicas:
-        rep_data = replicas[selected_rep] or {}
-        areas = rep_data.get("areas") or {}
-        # L'estructura és: {"DOC": {"BB": x, "BB_pct": y, ...}, "A220": {...}, ...}
-        # Agafem les fraccions de DOC amb els valors _pct
-        doc_areas = areas.get("DOC") or {}
-        if isinstance(doc_areas, dict):
-            for key, value in doc_areas.items():
-                if key.endswith("_pct") and isinstance(value, (int, float)):
-                    frac_name = key.replace("_pct", "")
-                    fractions[frac_name] = round(value, 1)
-
-    # Obtenir area_total de DOC
-    area_total = None
-    if selected_rep in replicas:
-        rep_data = replicas[selected_rep] or {}
-        areas = rep_data.get("areas") or {}
-        doc_areas = areas.get("DOC") or {}
-        if isinstance(doc_areas, dict):
-            area_total = doc_areas.get("total")
+    from hpsec_results import final_doc
+    selected_rep = quantification.get("selected_replica", selected.get("doc"))
+    doc_areas = final_doc(sample_data)
+    fractions = {k[:-4]: round(v, 1) for k, v in doc_areas.items()
+                 if k.endswith("_pct") and isinstance(v, (int, float))}
+    area_total = doc_areas.get("total")
 
     # Cercar BP aparellat
     bp_paired = sample_data.get("bp_data") is not None
@@ -303,6 +288,12 @@ def _create_appearance(
         "date_processed": datetime.now().isoformat(),
         "n_replicas": len(replicas),
         "selected_replica": selected_rep,
+        "decision": quantification.get("decision"),
+        "reason": quantification.get("reason"),
+        "contributors": quantification.get("contributors"),
+        "per_replica": quantification.get("per_replica"),
+        "curve": quantification.get("curve"),
+        "dad_replica": selected.get("dad"),
         "area_total": area_total,
         "concentration_ppm": quantification.get("concentration_ppm"),
         # Analitzar deixa el ppm «pendent»; Quantificar l'omple

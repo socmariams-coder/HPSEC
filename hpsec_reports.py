@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 from datetime import datetime
 from matplotlib.backends.backend_pdf import PdfPages
 import matplotlib.pyplot as plt
+from hpsec_results import final_doc, selected_doc, checked_groups
 import matplotlib.patches as mpatches
 from matplotlib.gridspec import GridSpec
 
@@ -2371,8 +2372,8 @@ def _ana_draw_page1_summary(pdf, data, seq_name):
         ["Mostres valides", str(n_valid),
          "No valides", str(n_invalid) if n_invalid else "-"],
         ["Amb anomalies critiques", str(n_blocker) if n_blocker else "-",
-         "Irregular top (batman)", str(n_batman) if n_batman else "-"],
-        ["Batman reparat", str(n_batman_repaired) if n_batman_repaired else "-",
+         "Cim irregular", str(n_batman) if n_batman else "-"],
+        ["Cim irregular reparat", str(n_batman_repaired) if n_batman_repaired else "-",
          "BLANC/CONTROL", str(n_light) if n_light else "-"],
     ]
 
@@ -2452,18 +2453,20 @@ def _ana_draw_results_pages(pdf, data, page_start=2):
         comparison = sg.get("comparison") or {}
         doc_sel = selected.get("doc", "1")
         dad_sel = selected.get("dad", "1")
-        doc_rep = (sg.get("replicas") or {}).get(doc_sel, {})
+        doc_sel, doc_rep = selected_doc(sg)
         dad_rep = (sg.get("replicas") or {}).get(dad_sel, {})
         sample_valid = sg.get("sample_valid", True)
         is_control = sample_name in control_set
 
         # Area DOC: per KHP usa area_peak (coherent amb calibració)
         areas = doc_rep.get("areas") or {}
-        doc_areas = areas.get("DOC") or {}
+        doc_areas = final_doc(sg)
         peak_info = doc_rep.get("peak_info") or {}
-        if is_khp(sample_name) and peak_info.get("area"):
-            area_direct = peak_info["area"]
-            area_label = f"{format_value(area_direct, '.0f')}*"
+        khp = quant.get("khp_control") or {}
+        if is_khp(sample_name):
+            area_direct = khp.get("peak_area")
+            area_label = f"{format_value(area_direct, '.0f')}*" if area_direct else "—"
+            doc_sel = "+R".join(khp.get("contributors",[])) or "none"
         else:
             area_direct = doc_areas.get("total", 0)
             area_label = format_value(area_direct, ".0f")
@@ -2482,20 +2485,23 @@ def _ana_draw_results_pages(pdf, data, page_start=2):
         anomalies = doc_rep.get("anomalies", [])
         status = _ana_status_text(anomalies, sample_valid)
         color = _ana_get_status_color(anomalies)
+        if is_khp(sample_name):
+            status = "KHP pendent" if khp.get("review",True) else "KHP"
         # Salt de línia base: l'àrea total i la ppm el porten a dins (marca †)
         # (no al KHP: s'hi mostra l'àrea del pic sol; no a les àrees nul·les)
         salt = bool((sg.get("baseline_step") or {}).get("flag_salt_linia_base")) \
-            and not (is_khp(sample_name) and peak_info.get("area")) and bool(area_direct)
+            and not is_khp(sample_name) and bool(area_direct)
         if salt:
             area_label = f"{area_label}†"
 
         return {
             "row": [
                 sample_name[:20],
-                f"R{doc_sel}" if doc_sel != "none" else "Cap",
+                {"mean": "Mitj.", "composed": "Comp.", "pending": "Rev.", "excluded": "Cap"}.get(
+                    quant.get("decision"), f"R{doc_sel}" if doc_sel != "none" else "Cap"),
                 f"R{dad_sel}" if dad_sel != "none" else "Cap",
                 area_label,
-                (format_value(ppm_d, ".2f") + ("†" if salt else "")) if sample_valid and ppm_d else "-",
+                (format_value(ppm_d, ".2f") + ("†" if salt else "")) if sample_valid and ppm_d is not None else "-",
                 format_value(snr_d, ".0f"),
                 format_value(area_254, ".1f"),
                 format_value(snr_254, ".0f"),
@@ -2587,12 +2593,11 @@ def _ana_draw_fraction_table(ax, sg, is_bp, fracs, wl_cols):
     """Dibuixa taula de fraccions a un axes."""
     ax.axis('off')
     selected = sg.get("selected") or {}
-    rep_sel = selected.get("doc", "1")
-    rep_data = (sg.get("replicas") or {}).get(rep_sel, {})
-
-    sel_areas = rep_data.get("areas") or {}
+    rep_sel, rep_data = selected_doc(sg)
+    dad = (sg.get("replicas") or {}).get(selected.get("dad", rep_sel)) or {}
+    sel_areas = dad.get("areas") or {}
     areas_uib = rep_data.get("areas_uib") or {}
-    doc_areas = sel_areas.get("DOC", {})
+    doc_areas = final_doc(sg)
     doc_total = doc_areas.get("total", 0)
     uib_total = areas_uib.get("total", 0)
 
@@ -2702,15 +2707,19 @@ def _ana_draw_chromatogram_pages(pdf, data, page_start):
         r1 = replicas.get(rep_keys[0], {})
         r2 = replicas.get(rep_keys[1], {}) if len(rep_keys) > 1 else None
 
+        from hpsec_temporal import view, display_delta, shifted_timeouts, axis
         t1 = r1.get("t_doc")
         y1_d = r1.get("y_doc_net")
         y1_u = r1.get("y_doc_uib_net")
         has_chromatogram_data = t1 is not None and y1_d is not None
 
         # Timeout info from selected replica
-        doc_sel = selected.get("doc", rep_keys[0])
-        sel_rep_data = replicas.get(doc_sel, r1)
-        timeout_info = sel_rep_data.get("timeout_info") or {}
+        doc_sel, sel_rep_data = selected_doc(sg)
+        timeout_info = shifted_timeouts(sel_rep_data,
+            (display_delta(r1,sel_rep_data) or 0.)+(axis(sel_rep_data).get("shift_s") or 0.)/60)
+        doc_t1,doc_y1,_ = view(r1)
+        if r2:
+            doc_t2,doc_y2,_ = view(r2,display_delta(r1,r2) or 0.)
 
         # BLANK/CONTROL: simplified page (DOC only, full width)
         if is_light and has_chromatogram_data:
@@ -2721,12 +2730,12 @@ def _ana_draw_chromatogram_pages(pdf, data, page_start):
             ax = fig.add_axes([0.08, 0.10, 0.84, 0.75])
             t1 = np.asarray(t1)
             y1_d = np.asarray(y1_d)
-            ax.plot(t1, y1_d, color='#888', lw=LW, label=f'R{rep_keys[0]}')
+            ax.plot(doc_t1, doc_y1, color='#888', lw=LW, label=f'R{rep_keys[0]}')
             if r2:
                 t2 = r2.get("t_doc")
                 y2_d = r2.get("y_doc_net")
                 if t2 is not None and y2_d is not None:
-                    ax.plot(np.asarray(t2), np.asarray(y2_d),
+                    ax.plot(doc_t2, doc_y2,
                             color='#bbb', lw=LW, alpha=0.7, label=f'R{rep_keys[1]}')
             ax.set_ylabel("DOC Direct", fontsize=8)
             ax.set_xlabel("Temps (min)", fontsize=8)
@@ -2809,12 +2818,12 @@ def _ana_draw_chromatogram_pages(pdf, data, page_start):
 
         t1 = np.asarray(t1)
         y1_d = np.asarray(y1_d)
-        ax_doc.plot(t1, y1_d, color=C1, lw=LW, label=f'R{rep_keys[0]}')
+        ax_doc.plot(doc_t1, doc_y1, color=C1, lw=LW, label=f'R{rep_keys[0]}')
         if r2:
             t2 = r2.get("t_doc")
             y2_d = r2.get("y_doc_net")
             if t2 is not None and y2_d is not None:
-                ax_doc.plot(np.asarray(t2), np.asarray(y2_d),
+                ax_doc.plot(doc_t2, doc_y2,
                             color=C2, lw=LW, alpha=0.7, label=f'R{rep_keys[1]}')
 
         ax_doc.set_ylabel("DOC Direct", fontsize=7)
@@ -3152,8 +3161,8 @@ def _ana_draw_doc_overlay_page(pdf, data, page_num):
         if sel == "none":
             continue
         rep = (sg.get("replicas") or {}).get(sel, {})
-        t = rep.get("t_doc")
-        y = rep.get("y_doc_net")
+        from hpsec_temporal import view
+        t,y,_ = view(rep)
         if t is None or y is None:
             continue
         t, y = np.asarray(t), np.asarray(y)
@@ -3166,8 +3175,8 @@ def _ana_draw_doc_overlay_page(pdf, data, page_num):
         if sel == "none":
             continue
         rep = (sg.get("replicas") or {}).get(sel, {})
-        t = rep.get("t_doc")
-        y = rep.get("y_doc_net")
+        from hpsec_temporal import view
+        t,y,_ = view(rep)
         if t is None or y is None:
             continue
         t, y = np.asarray(t), np.asarray(y)
@@ -3331,7 +3340,7 @@ def _ana_draw_doc_areas_page(pdf, data, page_num):
                     values.append(0)
                     continue
                 rep = (sg.get("replicas") or {}).get(sel, {})
-                doc_areas = (rep.get("areas") or {}).get("DOC", {})
+                doc_areas = final_doc(sg)
                 values.append(doc_areas.get(frac_name, 0))
             values = np.array(values, dtype=float)
             color = _FRAC_COLORS.get(frac_name, '#888')
@@ -3355,7 +3364,7 @@ def _ana_draw_doc_areas_page(pdf, data, page_num):
                 values.append(0)
                 continue
             rep = (sg.get("replicas") or {}).get(sel, {})
-            doc_areas = (rep.get("areas") or {}).get("DOC", {})
+            doc_areas = final_doc(sg)
             values.append(doc_areas.get("total", 0))
         values = np.array(values, dtype=float)
         bar_colors = ['#C0C0C0' if n in control_names else COLORS["primary"]
@@ -3719,6 +3728,37 @@ def _ana_draw_notes_page(pdf, seq_path, page_num):
     return page_num + 1
 
 
+def _decision_pages(pdf, groups, page):
+    """Separate measured replicas, preview and released result."""
+    import textwrap
+    lines = []
+    for name, group in groups.items():
+        q = group.get("quantification") or {}
+        if not q.get("decision"):
+            continue
+        ctx = q["curve"]
+        if not lines:
+            lines.extend(textwrap.wrap(f"{ctx.get('regime_id')} · {ctx.get('acquired')} · "
+                                       f"{ctx.get('id') or 'Sense recta'} · {ctx['reason']}", 96))
+        def ppm(v):
+            return "—" if v is None else f"{v:.4f}"
+        detail = "   ".join(f"R{k} {ppm(v['ppm_direct'])}" for k, v in q["per_replica"].items())
+        lines.extend(textwrap.wrap(f"{name} · {q['decision']} · DOC {q['contributors']} · "
+                                   f"DAD {q.get('dad_replica')} · final {ppm(q['concentration_ppm_direct'])} · "
+                                   f"provisional {ppm(q.get('provisional_ppm'))} · {q['reason']} · {detail}", 96))
+        lines.append("")
+    for start in range(0, len(lines), 48):
+        fig = plt.figure(figsize=(8.27, 11.69))
+        fig.text(.06, .94, "Resultats DOC · ppm i procedència", fontsize=15, weight="bold")
+        for idx, line in enumerate(lines[start:start+48]):
+            fig.text(.06, .90 - idx * .0175, line, fontsize=8)
+        draw_report_footer(fig, page)
+        pdf.savefig(fig)
+        plt.close(fig)
+        page += 1
+    return page
+
+
 def generate_analysis_report(seq_path, output_path=None, analysis_data=None):
     """
     Genera PDF d'analisi complet.
@@ -3743,7 +3783,8 @@ def generate_analysis_report(seq_path, output_path=None, analysis_data=None):
         return None
 
     seq_name = data.get("seq_name", Path(seq_path).name)
-    samples_grouped = data.get("samples_grouped", {})
+    samples_grouped = checked_groups(data.get("samples_grouped", {}), seq_path, data.get("method") or "COLUMN")
+    data = dict(data, samples_grouped=samples_grouped)
 
     if not samples_grouped:
         print(f"No hi ha mostres agrupades a {seq_path}")
@@ -3771,6 +3812,7 @@ def generate_analysis_report(seq_path, output_path=None, analysis_data=None):
     with PdfPages(pdf_path) as pdf:
         _ana_draw_page1_summary(pdf, data, seq_name)
         next_page = _ana_draw_results_pages(pdf, data, page_start=2)
+        next_page = _decision_pages(pdf, samples_grouped, next_page)
         # Overlay pages (sequence-level)
         next_page = _ana_draw_doc_overlay_page(pdf, data, next_page)
         next_page = _ana_draw_a254_overlay_page(pdf, data, next_page)

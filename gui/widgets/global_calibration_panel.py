@@ -200,6 +200,9 @@ class GlobalCalibrationPanel(QWidget):
         dash_header = QHBoxLayout()
         dash_header.addWidget(QLabel("<b>Seqüències de calibració</b>"))
         dash_header.addStretch()
+        from .maintenance_panel import MaintenancePanel
+        from .studio import button
+        dash_header.addWidget(button("Marcar canvi de règim…",lambda:MaintenancePanel._mark_regime(self),"quiet"))
 
         self._btn_refresh = QPushButton("Actualitzar")
         self._btn_refresh.setFixedWidth(80)
@@ -462,6 +465,13 @@ class GlobalCalibrationPanel(QWidget):
             QMessageBox.warning(self, "Error", "Cap entrada KHP trobada a les SEQs seleccionades.")
             return
 
+        from hpsec_calibrate import source_regime, load_calibration_reference, get_seq_acquisition_date
+        dates = {os.path.basename(p):get_seq_acquisition_date(p) for p in paths}
+        if (len(methods)!=1 or len(dates)!=len(paths) or
+                set(dates)!={e["_source_seq"] for e in all_entries_direct} or
+                not source_regime(load_calibration_reference() or {},dates)):
+            QMessageBox.warning(self,"KHP","Cal un sol mètode i règim, dates verificades i cap incidència bloquejant.")
+            return
         # Construir seq_cal_data combinat
         combined = {
             'entries': all_entries_direct,
@@ -471,6 +481,7 @@ class GlobalCalibrationPanel(QWidget):
             'signal': 'direct',
             'has_direct': bool(all_entries_direct),
             '_combined': True,
+            '_source_paths': paths,
             '_source_seqs': [os.path.basename(p) for p in paths],
         }
 
@@ -1546,6 +1557,7 @@ class CalibrationLineView(QWidget):
         self._imported_data = imported_data
         self._is_combined = seq_cal_data.get('_combined', False)
         self._source_seqs = seq_cal_data.get('_source_seqs', [seq_name])
+        self._source_paths = seq_cal_data.get('_source_paths',[seq_path])
         self._message_label.setVisible(False)
         self._summary_group.setVisible(False)
         self.seq_cal_group.setVisible(False)
@@ -1575,8 +1587,8 @@ class CalibrationLineView(QWidget):
             logger.info(f"  entries_direct: {len(self._seq_cal_entries_direct)} entries, "
                         f"primer doc_source={src}")
 
-        # Auto-excloure punts amb UIB saturada (només si senyal = uib)
-        self._seq_cal_excluded = set()
+        self._seq_cal_excluded = {i for i,e in enumerate(entries)
+                                  if e.get("peak_blocked") or e.get("decision") in ("pendent","rebutjada")}
 
         self._seq_cal_signal = "direct"
 
@@ -1971,7 +1983,9 @@ class CalibrationLineView(QWidget):
                 continue
             enabled.append(entry)
 
+        self._seq_cal_regression = None
         if len(enabled) < 2:
+            self._populate_seq_cal_table(cal_entries)
             self.seq_cal_info.setText(
                 f"<b>⚠ Insuficients punts ({len(enabled)})</b> — "
                 "Mínim 2 punts per la regressió."
@@ -2021,6 +2035,9 @@ class CalibrationLineView(QWidget):
             # Checkbox (Col 0)
             cb = QCheckBox()
             cb.setChecked(i not in self._seq_cal_excluded)
+            cb.setEnabled(not entry.get("peak_blocked"))
+            if entry.get("decision") == "pendent":
+                cb.setToolTip("KHP pendent. Marca per incloure la proposta en aquest ajust.")
             cb.stateChanged.connect(lambda state, idx=i: self._on_seq_cal_point_toggled(idx, state))
             cb_widget = QWidget()
             cb_layout = QHBoxLayout(cb_widget)
@@ -2149,7 +2166,9 @@ class CalibrationLineView(QWidget):
             )
             sel_info = entry.get('selection', {})
             current_method = sel_info.get('method', 'average')
-            n_available = sel_info.get('n_replicas_available', n_rep)
+            available = [r.get("replica_num",k) for k,r in enumerate(entry.get("replicas",[]),1)]
+            n_available = len(available)
+            sel_combo.setEnabled(not entry.get("peak_blocked"))
 
             # Opcions: [Promig], R1, R2, ..., [Millor Q], [Original], Outlier
             # Cada opció porta tooltip descriptiu
@@ -2162,7 +2181,7 @@ class CalibrationLineView(QWidget):
             combo_options = []
             if n_available > 1:
                 combo_options.append(("Promig", "average"))
-            for r_num in range(1, n_available + 1):
+            for r_num in available:
                 combo_options.append((f"R{r_num}", f"R{r_num}"))
             if n_available > 1:
                 combo_options.append(("Millor Q", "best_quality"))
@@ -2415,8 +2434,8 @@ class CalibrationLineView(QWidget):
                 " padding: 5px 14px; color: #E67E22; font-weight: bold; }"
                 "QPushButton:hover { background: #FEF9E7; }")
             repair_btn.setToolTip(
-                "Reparar el cim irregular (batman) del pic d'aquest punt — "
-                "mateix diàleg que al pas Analitzar. Reversible.")
+                "Reparar el cim irregular del pic d'aquest punt — "
+                "mateix diàleg que a l’editor de senyal. Reversible.")
             repair_btn.clicked.connect(lambda: self._repair_seq_cal_entry(entry, dialog))
             btn_bar.addWidget(repair_btn)
             btn_bar.addStretch()
@@ -2538,6 +2557,11 @@ class CalibrationLineView(QWidget):
     def _on_seq_cal_point_toggled(self, idx, state):
         """Quan l'usuari marca/desmarca un punt de la regressió → sincronitza amb dropdown."""
         combo = self._sel_combos.get(idx)
+        entry = self._seq_cal_entries[idx]
+        if entry.get("peak_blocked"):
+            return
+        if state and entry.get("decision") in ("pendent","rebutjada"):
+            entry["decision"] = "acceptada"
         if state == 0:
             self._seq_cal_excluded.add(idx)
             # Sincronitzar dropdown → "Outlier"
@@ -2557,7 +2581,7 @@ class CalibrationLineView(QWidget):
             # Sincronitzar dropdown → "Promig" (o primera opció)
             if combo:
                 combo.blockSignals(True)
-                avg_idx = combo.findData('average')
+                avg_idx = combo.findData((entry.get("selection") or {}).get("method","average"))
                 combo.setCurrentIndex(avg_idx if avg_idx >= 0 else 0)
                 combo.blockSignals(False)
             # Restaurar color fila
@@ -2609,6 +2633,8 @@ class CalibrationLineView(QWidget):
         # Si venia d'outlier, re-incloure
         was_excluded = row in self._seq_cal_excluded
         if was_excluded:
+            if entry.get("decision") in ("pendent","rebutjada"):
+                entry["decision"] = "acceptada"
             self._seq_cal_excluded.discard(row)
             cb_widget = self.seq_cal_points_table.cellWidget(row, 0)
             if cb_widget:
@@ -2663,6 +2689,9 @@ class CalibrationLineView(QWidget):
         else:
             return
 
+        if entry.get("peak_blocked"):
+            QMessageBox.warning(self, "KHP", "Pic no disponible. Revisa els intervals a Verificar.")
+            return
         # Actualitzar l'entry amb la nova selecció
         # CRÍTIC: sincronitzar camps específics per senyal —
         # fit_calibration_from_history llegeix area_u (UIB) o area_254 (254nm)
@@ -2702,6 +2731,7 @@ class CalibrationLineView(QWidget):
 
     def _run_seq_cal_regression_no_table(self, cal_entries, method):
         """Recalcula regressió i actualitza gràfics/comparació SENSE reconstruir la taula."""
+        self._seq_cal_regression = None
         enabled = []
         for i, entry in enumerate(cal_entries):
             if i in self._seq_cal_excluded:
@@ -2748,7 +2778,8 @@ class CalibrationLineView(QWidget):
 
         signal = self._seq_cal_signal
         sens = self._seq_cal_sensitivity
-        current_cal = get_active_global_calibration(signal=signal, sensitivity=sens)
+        from hpsec_calibrate import sequence_reference
+        current_cal = sequence_reference(self._seq_path, method, signal, sens)
 
         # Extreure dades vigent
         current_rf = 0
@@ -2760,11 +2791,9 @@ class CalibrationLineView(QWidget):
 
         if current_cal:
             has_vigent = True
-            current_rf = get_rf_mass_cal(signal=signal, mode=method.lower(),
-                                         sensitivity=sens) or 0
-            current_intercept = get_calibration_intercept(signal=signal, mode=method.lower(),
-                                                          sensitivity=sens) or 0
-
+            from hpsec_calibrate import _extract_rf_from_cal, _extract_intercept_from_cal
+            current_rf = _extract_rf_from_cal(current_cal,method,signal) or 0
+            current_intercept = _extract_intercept_from_cal(current_cal,method,signal) or 0
             current_r2_raw = current_cal.get('r2', {})
             if isinstance(current_r2_raw, dict):
                 current_r2_val = current_r2_raw.get(method.lower(), 0) or 0
@@ -2957,10 +2986,10 @@ class CalibrationLineView(QWidget):
             from hpsec_calibrate import get_rf_mass_cal, get_calibration_intercept
             cal_signal = getattr(self, '_seq_cal_signal', 'direct') or 'direct'
             cal_sens = getattr(self, '_seq_cal_sensitivity', None)
-            current_rf = get_rf_mass_cal(signal=cal_signal, mode=method.lower(),
-                                         sensitivity=cal_sens) or 0
-            current_intercept = get_calibration_intercept(signal=cal_signal, mode=method.lower(),
-                                                          sensitivity=cal_sens) or 0
+            from hpsec_calibrate import sequence_reference, _extract_rf_from_cal, _extract_intercept_from_cal
+            ref = sequence_reference(self._seq_path,method,cal_signal,cal_sens) or {}
+            current_rf = _extract_rf_from_cal(ref,method,cal_signal) or 0
+            current_intercept = _extract_intercept_from_cal(ref,method,cal_signal) or 0
             if current_rf > 0:
                 y_current = current_rf * x_line + current_intercept
                 ax_main.plot(x_line, y_current, '--', color='#E67E22', linewidth=1.5, alpha=0.7,
@@ -3151,21 +3180,16 @@ class CalibrationLineView(QWidget):
             seq_num_match = re.match(r'^(\d+)', item.name)
             seq_num = int(seq_num_match.group(1)) if seq_num_match else 0
 
-            if by_seq:
-                # Filtrar per número ≥ seq_from
-                if seq_num < seq_from:
-                    continue
-            else:
-                # Filtrar per data d'anàlisi ≥ valid_from
-                if valid_from_str:
-                    try:
-                        with open(json_path, 'r', encoding='utf-8') as f:
-                            meta = json.load(f)
-                        analysis_date = (meta.get('timestamp') or meta.get('date') or '')[:10]
-                        if analysis_date and analysis_date < valid_from_str:
-                            continue
-                    except (json.JSONDecodeError, OSError):
-                        continue
+            from hpsec_calibrate import get_seq_acquisition_date, get_regime_for_date
+            day = get_seq_acquisition_date(str(item))
+            reference_day = get_seq_acquisition_date(self._seq_path) if self._seq_path else None
+            regime = get_regime_for_date(reference_day)
+            if not regime or get_regime_for_date(day) != regime:
+                continue
+            if by_seq and seq_num < seq_from:
+                continue
+            if not by_seq and valid_from_str and day < valid_from_str:
+                continue
 
             seq_list.append((item.name, str(json_path), seq_num))
 
@@ -3181,7 +3205,7 @@ class CalibrationLineView(QWidget):
 
         for seq_name, json_path, seq_num in seq_list:
             cb = QCheckBox(seq_name)
-            cb.setChecked(True)
+            cb.setChecked(False)
             cb.setProperty("json_path", json_path)
             cb.setStyleSheet("border: none; background: transparent; font-size: 10px;")
             cb.toggled.connect(self._update_retro_count)
@@ -3252,10 +3276,19 @@ class CalibrationLineView(QWidget):
         mode_key_eq = "bp" if is_bp else "column"
         uib_sens_eq = None
         seq_acq_date = (get_seq_acquisition_date(self._seq_path)
-                        if self._seq_path else None) or valid_from
+                        if self._seq_path else None)
+        if not seq_acq_date:
+            QMessageBox.warning(self, "Calibració", "Falta la data d'adquisició del patró. Revisa la seqüència.")
+            return
+        from hpsec_calibrate import source_regime, load_calibration_reference
+        dates = {os.path.basename(p):get_seq_acquisition_date(p) for p in self._source_paths}
+        if not source_regime(load_calibration_reference() or {},dates):
+            QMessageBox.warning(self,"KHP","Revisa les dates, el règim i les incidències dels patrons.")
+            return
+        seq_acq_date = max(dates.values())
         equiv = check_calibration_equivalence(
             rf_new, signal_scope=cal_signal,
-            uib_sensitivity=uib_sens_eq, mode=mode_key_eq)
+            uib_sensitivity=uib_sens_eq, mode=mode_key_eq, seq_path=self._seq_path)
         verdict = equiv.get('verdict')
         dev = equiv.get('deviation_pct') or 0.0
 
@@ -3391,7 +3424,13 @@ class CalibrationLineView(QWidget):
 
             # Source info — amb traçabilitat per mode
             other_mode = 'column' if mode_key == 'bp' else 'bp'
+            from hpsec_calibrate import get_regime_for_date
+            current_regime = get_regime_for_date(seq_acq_date) or {}
             this_mode_source = {
+                "acquired": seq_acq_date,
+                "regime_id": current_regime.get("regime_id"),
+                "seq_references": list(dates),
+                "source_dates": dates,
                 "description": f"Regressió from {self._seq_name}",
                 "r2": r2,
                 "n_points": n_pts,
@@ -3399,7 +3438,7 @@ class CalibrationLineView(QWidget):
             # Font de l'altre mode: heretar de la calibració anterior
             other_mode_source = {}
             if current_cal:
-                prev_spm = current_cal.get('source_per_mode', {})
+                prev_spm = (current_cal.get('source') or {}).get('per_mode') or current_cal.get('source_per_mode', {})
                 if other_mode in prev_spm:
                     other_mode_source = prev_spm[other_mode]
                 else:
@@ -3412,16 +3451,22 @@ class CalibrationLineView(QWidget):
                     prev_n = len([p for p in prev_rd.get('points', [])
                                   if not p.get('excluded')]) if prev_rd else None
                     other_mode_source = {
+                        "seq_references": prev_source.get("seq_references"),
+                        "acquired": prev_source.get("acquired"),
                         "description": prev_source.get('description', '?'),
                         "r2": float(prev_r2) if prev_r2 else 0,
                     }
                     if prev_n:
                         other_mode_source["n_points"] = prev_n
 
+            other_mode_source = dict(other_mode_source or {})
+            other_mode_source.setdefault("regime_id", (current_cal or {}).get("regime_id"))
             source = {
+                "acquired": seq_acq_date,
                 "type": "SEQ_CAL",
                 "description": f"Regressió from {self._seq_name}",
-                "seq_references": [self._seq_name],
+                "seq_references": list(dates),
+                "source_dates": dates,
                 "mode": method,
                 "per_mode": {
                     mode_key: this_mode_source,
@@ -3430,6 +3475,8 @@ class CalibrationLineView(QWidget):
             }
 
             reg_data = dict(self._seq_cal_regression) if self._seq_cal_regression else {}
+            reg_data["points"] = [dict(p,date=dates.get(p.get("seq_name"),""))
+                                  for p in reg_data.get("points",[])]
             reg_data['mode'] = method
             reg_data['signal'] = cal_signal
             reg_data['model'] = reg_data.get('model', 'intercept')
@@ -3484,7 +3531,8 @@ class CalibrationLineView(QWidget):
                             new_rf_direct=rf_col,
                             new_intercept_direct=int_col,
                             new_rf_bp=rf_bp,
-                            new_intercept_bp=int_bp,
+                            new_intercept_bp=int_bp, curve_id=cal_id,
+                            reason=f"Selecció explícita en aplicar {self._seq_name} al mateix règim",
                         )
                         retro_results.append({
                             'seq': cb.text(),
@@ -3498,45 +3546,8 @@ class CalibrationLineView(QWidget):
                             'error': str(e),
                         })
 
-            # --- Invalidar SEQs no requantificades ---
-            requantified_paths = set()
-            for r in retro_results:
-                if r.get('success'):
-                    # Recuperar path des del checkbox
-                    for cb in self._retro_seq_checkboxes:
-                        if cb.text() == r.get('seq') and cb.isChecked():
-                            requantified_paths.add(cb.property("json_path"))
-
+            # La vigència es comprova en llegir. No escriure en SEQs no seleccionades.
             n_invalidated = 0
-            from hpsec_config import get_data_folders
-            data_folders = get_data_folders()
-            is_bp_cal = "BP" in method
-            all_items = []
-            for df in data_folders:
-                if Path(df).is_dir():
-                    all_items.extend(Path(df).iterdir())
-            for item in all_items:
-                if not item.is_dir() or '_SEQ' not in item.name.upper():
-                    continue
-                if '_CAL' in item.name.upper():
-                    continue
-                if item.name == self._seq_name:
-                    continue
-                # Filtrar per mode
-                is_bp_seq = '_BP' in item.name.upper()
-                if is_bp_cal != is_bp_seq:
-                    continue
-                jp = item / "CHECK" / "data" / "analysis_result.json"
-                if not jp.exists():
-                    continue
-                if str(jp) in requantified_paths:
-                    continue
-                try:
-                    inv = invalidate_quantification_json(str(jp))
-                    if inv.get('success') and inv.get('samples_invalidated', 0) > 0:
-                        n_invalidated += 1
-                except Exception:
-                    pass
 
             # --- Actualitzar UI ---
             n_ok = sum(1 for r in retro_results if r.get('success'))

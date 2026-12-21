@@ -36,23 +36,24 @@ except ImportError:
 
 def _get_signal_arrays(rep_data, signal_type, state):
     """Extreu (t, y_original) d'una rèplica. Si repaired, retorna el backup."""
-    t = np.asarray(rep_data.get("t_doc", []))
+    t = np.asarray(rep_data["t_doc"] if rep_data.get("t_doc") is not None else [])
+    if signal_type == "direct" and not rep_data.get("_calibration_entry") and rep_data.get("y_doc_net") is not None:
+        from hpsec_native import source
+        return source(rep_data, original=True)
     if signal_type == "direct":
         y_key, y_orig_key = "y_doc_net", "y_doc_net_original"
     else:
         y_key, y_orig_key = "y_doc_uib_net", "y_doc_uib_net_original"
 
-    if state == "repaired":
-        y_original = np.asarray(rep_data.get(y_orig_key, []))
-        if len(y_original) == 0:
-            y_original = np.asarray(rep_data.get(y_key, []))
-    else:
-        y_original = np.asarray(rep_data.get(y_key, []))
+    y = rep_data.get(y_orig_key) if state=="repaired" else None
+    if y is None or not np.size(y):
+        y = rep_data.get(y_key)
+    y_original = np.asarray(y if y is not None else [])
 
     return t, y_original
 
 
-def _compute_preview(t, y, factor, is_bp, anchor_left_t=None, anchor_right_t=None):
+def _compute_preview(t, y, factor, is_bp, anchor_left_t=None, anchor_right_t=None, rep=None):
     """Calcula preview de reparacio amb un factor donat. Retorna dict o {}."""
     from hpsec_core import (
         repair_with_parabola, detect_irregular_top,
@@ -70,27 +71,31 @@ def _compute_preview(t, y, factor, is_bp, anchor_left_t=None, anchor_right_t=Non
     t_seg = t[seg_mask]
     y_seg = y[seg_mask]
 
+    from hpsec_native import areas, fit
+    mode = "BP" if is_bp else "COLUMN"
     irr_orig = detect_irregular_top(t_seg, y_seg)
     smooth_orig = calc_top_smoothness(t_seg, y_seg)
     tangent_info = find_tangents_and_anchors(t_seg, y_seg)
 
     try:
-        areas_orig = calcular_fraccions_temps(t, y)
+        areas_orig = areas(rep or {},t,y,mode)
     except Exception:
         areas_orig = {}
 
-    y_seg_rep, repair_info, was_repaired = repair_with_parabola(
-        t_seg, y_seg, factor=factor, force=True,
-        anchor_left_t=anchor_left_t, anchor_right_t=anchor_right_t
-    )
-
-    y_repaired = y.copy()
-    if was_repaired:
+    if rep is not None:
+        y_repaired,repair_info,was_repaired = fit(rep,t,y,is_bp,factor,anchor_left_t,anchor_right_t)
+        y_seg_rep = y_repaired[seg_mask]
+        tangent_info = repair_info.get("tangent")
+    else:
+        y_seg_rep,repair_info,was_repaired = repair_with_parabola(
+            t_seg,y_seg,factor=factor,force=True,anchor_left_t=anchor_left_t,anchor_right_t=anchor_right_t)
+        y_repaired = y.copy()
         y_repaired[seg_mask] = y_seg_rep
+    if was_repaired:
         irr_rep = detect_irregular_top(t_seg, y_seg_rep)
         smooth_rep = calc_top_smoothness(t_seg, y_seg_rep)
         try:
-            areas_rep = calcular_fraccions_temps(t, y_repaired)
+            areas_rep = areas(rep or {},t,y_repaired,mode)
         except Exception:
             areas_rep = {}
     else:
@@ -122,6 +127,7 @@ def make_calibration_replica_entry(d, y_key, signal, is_bp, override=None):
     t = np.asarray(d.get("t_doc"), dtype=float)
     y = np.asarray(d.get("y_doc"), dtype=float)
     entry = {
+        "_calibration_entry": True,
         "t_doc": t,
         y_key: y,
         "is_bp": bool(is_bp),
@@ -200,7 +206,7 @@ class _RepairCard(QFrame):
     """Card amb gràfic + params per una rèplica × senyal."""
 
     def __init__(self, rep_key, signal_type, state, t, y_original, is_bp, factor,
-                 saved_anchors=None, peak_ctx=None, parent=None):
+                 saved_anchors=None, peak_ctx=None, parent=None, native_rep=None):
         """
         Args:
             saved_anchors: tupla (left_t, right_t) d'un override desat — inicialitza
@@ -210,6 +216,7 @@ class _RepairCard(QFrame):
                 recompute_area_with_repair (idèntic al que es persisteix).
         """
         super().__init__(parent)
+        self.native_rep = native_rep
         self.rep_key = rep_key
         self.signal_type = signal_type
         self.state = state  # needs_repair | repaired | dismissed
@@ -261,6 +268,7 @@ class _RepairCard(QFrame):
 
         signal_label = self.signal_type.upper()
         label = QLabel(f"<b>R{self.rep_key} {signal_label}</b>")
+        self._rep_label = label
         header.addWidget(label)
 
         # State badge
@@ -380,18 +388,19 @@ class _RepairCard(QFrame):
     def _update_state_badge(self):
         """Update the visual state badge (minimal style)."""
         def _ss(border, bg):
-            return (f"QFrame {{ border: 1px solid {border}; border-radius: 4px;"
+            return (f"QFrame#repairCard {{ border: 1px solid {border}; border-radius: 4px;"
                     f" background: {bg}; }}")
         def _badge(c, text):
             return (f"<span style='color:{c}; font-size:10px; font-weight:bold'>"
                     f"{text}</span>")
+        self.setObjectName("repairCard")
         if self.state == "repaired":
             self._state_badge.setText(_badge('#5B9F5B', '\u2713 reparat'))
             self.setStyleSheet(_ss('#B5D8B5', '#FCFEFC'))
         elif self.state == "dismissed":
             self._state_badge.setText(_badge('#999', 'descartat'))
             self.setStyleSheet(_ss('#DDD', '#FAFAFA'))
-        elif self.state == "needs_repair":
+        elif self.state == "needs_repair" and getattr(self,"_detected",True):
             self._state_badge.setText(_badge('#EF4444', 'pendent'))
             self.setStyleSheet(_ss('#E0C4C0', 'white'))
         else:
@@ -404,7 +413,7 @@ class _RepairCard(QFrame):
         self._preview = _compute_preview(
             self.t, self.y_original, factor, self.is_bp,
             anchor_left_t=self._anchor_left_manual,
-            anchor_right_t=self._anchor_right_manual)
+            anchor_right_t=self._anchor_right_manual,rep=self.native_rep)
 
         # Context de pic (calibració): el preview usa recompute_area_with_repair
         # (finestra de pic + baseline) perquè el Δ% mostrat sigui exactament el
@@ -418,6 +427,17 @@ class _RepairCard(QFrame):
 
         ax = self._ax
         preview = self._preview
+        applied = getattr(self,"_applied",None)
+        if applied is not None:
+            from hpsec_analyze import calcular_fraccions_temps
+            from hpsec_core import calc_top_smoothness
+            from hpsec_native import areas
+            values,geometry = applied
+            preview.update(y_repaired=values,was_repaired=True,
+                           areas_rep=areas(self.native_rep or {},self.t,values,"BP" if self.is_bp else "COLUMN"),
+                           smooth_rep=calc_top_smoothness(self.t,values),
+                           repair_info=dict(t_anchor_left=geometry["anchor_left"][0],
+                                            t_anchor_right=geometry["anchor_right"][0]))
 
         # Update anchor spinboxes with current values
         ri = preview.get("repair_info", {})
@@ -450,7 +470,8 @@ class _RepairCard(QFrame):
 
         # Repaired preview
         if preview.get("was_repaired"):
-            ax.plot(t_z, y_rep_z, color="#E67E22", lw=1.5, ls="--", label="Reparat")
+            ax.plot(t_z, y_rep_z, color="#E67E22", lw=1.5, ls="--",
+                    label="Aplicat" if applied is not None else "Proposta")
 
         # Repair zone
         ri = preview.get("repair_info", {})
@@ -483,7 +504,7 @@ class _RepairCard(QFrame):
                 if np.any(m):
                     ax.plot(t_range[m], y_tang[m], color="#27AE60", ls=":", lw=0.8)
 
-        ax.set_xlabel("min", fontsize=8)
+        ax.set_xlabel("Temps local (min)" if self.native_rep is not None else "min", fontsize=8)
         ax.set_ylabel("ppb", fontsize=8)
         ax.tick_params(labelsize=7)
         ax.legend(fontsize=7, loc="upper right", framealpha=0.7)
@@ -511,8 +532,8 @@ class _RepairCard(QFrame):
 
         delta_color = "#27AE60" if abs(delta_pct) <= 5 else "#F39C12" if abs(delta_pct) <= 15 else "#E74C3C"
         self._params_label.setText(
-            f"<span style='color:{delta_color}'>{delta_pct:+.1f}% area</span>"
-            f" | smooth {s_o:.0%}→{s_r:.0%} | {nv} valls"
+            f"<span style='color:{delta_color}'>Àrea {a_o:.3f} → {a_r:.3f} ({delta_pct:+.2f} %)</span>"
+            f" | suavitat {s_o:.0f}→{s_r:.0f} / 100 | {nv} valls"
         )
 
     def update_factor(self, factor):
@@ -582,6 +603,7 @@ class JaggedPeakRepairDialog(QDialog):
         targets = []
         replicas = self.sample_data.get("replicas", {})
         found_auto = set()
+        self._native_errors = []
 
         # First pass: auto-detected anomalies
         for rep_key in sorted(replicas.keys()):
@@ -614,11 +636,22 @@ class JaggedPeakRepairDialog(QDialog):
                 for signal_type in ("direct", "uib"):
                     if (rep_key, signal_type) in found_auto:
                         continue
-                    t, y = _get_signal_arrays(rep_data, signal_type, "needs_repair")
+                    try:
+                        t, y = _get_signal_arrays(rep_data, signal_type, "needs_repair")
+                    except ValueError as exc:
+                        self._native_errors.append(f"R{rep_key} · {exc}")
+                        continue
                     if len(t) > 0 and len(y) > 0:
                         targets.append((rep_key, signal_type, "needs_repair"))
 
-        return targets
+        verified = []
+        for key,channel,state in targets:
+            try:
+                _get_signal_arrays(replicas[key],channel,state)
+                verified.append((key,channel,state))
+            except ValueError as exc:
+                self._native_errors.append(f"R{key} · {exc}")
+        return verified
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
@@ -699,6 +732,22 @@ class JaggedPeakRepairDialog(QDialog):
 
         layout.addLayout(top_row)
 
+        self._sample_editor = any((r.get("provenance") or {}).get("timeline")
+                                  for r in self.sample_data.get("replicas",{}).values())
+        if self._sample_editor:
+            help_text = QLabel(
+                "1. Tria les rèpliques DOC Direct. Veus el DOC net natiu, sense suavitzar, en temps local de cada injecció.\n"
+                "2. Revisa els ancoratges. Aplicar substitueix el cim per una paràbola només a les caselles marcades.\n"
+                "3. Comprova la selecció a Analitzar. Les àrees de la vista prèvia són orientatives. "
+                "Desfer recupera el senyal anterior. UIB és un canal independent.")
+            if self._native_errors:
+                help_text.setText(help_text.text()+" "+ " ".join(self._native_errors))
+            help_text.setWordWrap(True)
+            help_text.setStyleSheet("background:#e5f3f1;color:#124c49;padding:6px;border-radius:4px")
+            layout.addWidget(help_text)
+            apply_btn.setText("Aplicar selecció")
+            dismiss_btn.setText("Fals positiu")
+
         # === CARDS GRID (always 4 if DUAL, 2 if DIRECT) ===
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -728,13 +777,15 @@ class JaggedPeakRepairDialog(QDialog):
                 peak_ctx = rep_data.get("_peak_ctx")
 
             # Pre-check if anomaly detected
-            is_detected = state in ("needs_repair", "repaired")
+            is_detected = self._initial_check(rep_data,signal_type,state)
             card = _RepairCard(
                 rep_key, signal_type, state, t, y_original,
                 self.is_bp, self._factor,
-                saved_anchors=saved_anchors, peak_ctx=peak_ctx, parent=self
+                saved_anchors=saved_anchors, peak_ctx=peak_ctx, parent=self,
+                native_rep=rep_data if self._sample_editor and signal_type=="direct" else None
             )
             card.checkbox.setChecked(is_detected)
+            self._bind_repair(card,rep_data)
 
             # Grid: 2 columns always
             cols = 2
@@ -754,6 +805,33 @@ class JaggedPeakRepairDialog(QDialog):
     # ------------------------------------------------------------------
     # Factor sync
     # ------------------------------------------------------------------
+
+    def _bind_repair(self,card,rep):
+        card._rep_label.setText(f"<b>R{card.rep_key} {card.signal_type.upper()}</b>")
+        card._detected = not self._sample_editor or any(
+            (a.get("code") if isinstance(a,dict) else a)=="IRREGULAR_TOP_"+card.signal_type.upper()
+            for a in rep.get("anomalies") or [])
+        card._update_state_badge()
+        card._applied = None
+        if not self._sample_editor:
+            return
+        key = "y_doc_net" if card.signal_type=="direct" else "y_doc_uib_net"
+        geom = rep.get("irregular_top_"+card.signal_type+"_repair_info") or {}
+        locked = card.state=="repaired" and geom.get("anchor_left") and geom.get("anchor_right")
+        for widget in (card._anchor_left_spin,card._anchor_right_spin,card._anchor_auto_btn):
+            widget.setEnabled(not locked)
+        if locked:
+            card._applied = (np.asarray(rep[key]),geom)
+            card._anchor_left_manual = card._anchor_right_manual = None
+            card.update_factor(self._factor)
+
+    def _initial_check(self,rep,signal,state):
+        if not self._sample_editor:
+            return state in ("needs_repair","repaired")
+        # Obrir l'editor forçat també mostra canals sans. No editar-los per defecte.
+        return signal=="direct" and state!="dismissed" and any(
+            ((a.get("code") if not a.get("false_positive") else None) if isinstance(a,dict) else a)=="IRREGULAR_TOP_DIRECT"
+            for a in rep.get("anomalies") or [])
 
     def _copy_anchors_from(self, source_card):
         """Copia anchors d'una card a totes les altres."""
@@ -819,13 +897,7 @@ class JaggedPeakRepairDialog(QDialog):
                 n_fail += 1
                 continue
 
-            # Si era dismissed, reactivar primer
-            if card.state == "dismissed":
-                from hpsec_warnings import unmark_dismissed
-                anomalies = rep_data.get("anomalies", [])
-                anom_key = f"IRREGULAR_TOP_{card.signal_type.upper()}"
-                unmark_dismissed(anomalies, anom_key)
-
+            # mark_repaired retira dismissed només després d'una reparació correcta.
             # Passar anchors manuals si l'usuari els ha modificat
             repair_kwargs = {
                 "signal": card.signal_type,
@@ -932,8 +1004,13 @@ class JaggedPeakRepairDialog(QDialog):
                 self._any_changed = True
 
         if n_ok > 0:
-            self.sample_data["repaired"] = False
-            self.sample_data["sample_valid"] = False
+            self.sample_data["repaired"] = any(
+                (r.get("repair_backup") or {}).get("flank") or r.get("irregular_top_direct_repaired") or r.get("irregular_top_uib_repaired")
+                for r in replicas.values())
+            self._update_sample_validity()
+            self.sample_data.setdefault("repair_history",[]).extend(
+                dict(action="undo",replica=c.rep_key,signal=c.signal_type)
+                for c in applicable if c.state=="needs_repair")
             self.repair_completed.emit(self.sample_name)
             QMessageBox.information(self, "Desfet", f"{n_ok} reparacions desfetes.")
 
@@ -959,11 +1036,16 @@ class JaggedPeakRepairDialog(QDialog):
                     all_ok = False
                     break
 
+        if self._sample_editor:
+            from hpsec_flank import refresh_comparison
+            refresh_comparison(self.sample_data,"BP" if self.is_bp else "COLUMN")
+        if self._sample_editor:
+            from hpsec_results import _excluded
+            all_ok = any(not _excluded(r) for r in replicas.values())
         self.sample_data["sample_valid"] = all_ok
-        if all_ok:
-            rec = self.sample_data.get("recommendation", {})
-            if rec.get("doc"):
-                rec["doc"]["valid"] = True
+        rec = self.sample_data.get("recommendation") or {}
+        if rec.get("doc"):
+            rec["doc"]["valid"] = all_ok
 
     def _refresh_after_action(self):
         """Reconstrueix els cards després d'una acció (per reflectir nous estats)."""
@@ -972,9 +1054,11 @@ class JaggedPeakRepairDialog(QDialog):
 
         # Actualitzar cards existents (no reconstruir, actualitzar estat + preview)
         replicas = self.sample_data.get("replicas", {})
+        states = {(key,signal):state for key,signal,state in self._targets}
         for i, card in enumerate(self._cards):
             if i < len(self._targets):
-                rep_key, signal_type, state = self._targets[i]
+                rep_key, signal_type = card.rep_key,card.signal_type
+                state = states.get((rep_key,signal_type),card.state)
                 rep_data = replicas.get(rep_key, {})
                 t, y_original = _get_signal_arrays(rep_data, signal_type, state)
                 card.rep_key = rep_key
@@ -987,8 +1071,8 @@ class JaggedPeakRepairDialog(QDialog):
                 card._peak_ctx = (rep_data.get("_peak_ctx")
                                   if isinstance(rep_data, dict) else None)
                 card._session_modified = (rep_key, signal_type) in self._modified_keys
-                card.checkbox.setChecked(state in ("needs_repair", "repaired"))
-                card._update_state_badge()
+                card.checkbox.setChecked(self._initial_check(rep_data,signal_type,state))
+                self._bind_repair(card,rep_data)
                 card.update_factor(self._factor)
 
     def _on_close(self):

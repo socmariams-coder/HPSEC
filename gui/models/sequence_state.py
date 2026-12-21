@@ -11,7 +11,7 @@ Fases del pipeline:
 2. CALIBRATE → calibration_result.json
 3. ANALYZE   → analysis_result.json
 4. REVIEW    → review_result.json (mostres seleccionades)
-5. EXPORT    → (fitxers generats a CHECK/)
+5. EXPORT    → paquet FAIR a RESULTATS/
 """
 
 import os
@@ -167,36 +167,20 @@ class SequenceState:
         if pending is True:
             return PhaseStatus(completed=False)
         if pending is False:
-            # Quantificat explícitament
-            return PhaseStatus(
-                completed=True,
-                timestamp=self.analyze_status.timestamp,
-                data={}
-            )
-        # Legacy: flag absent. Necessitem positive signal — llegir JSON sencer
-        # per veure si almenys una mostra té quantification amb valors.
-        json_path = os.path.join(self._check_data_path, "analysis_result.json")
-        try:
-            with open(json_path, 'r', encoding='utf-8') as f:
-                full_data = json.load(f)
-            samples_grouped = full_data.get("samples_grouped", {})
-            any_quantified = any(
-                isinstance(sg, dict) and sg.get("quantification")
-                and sg["quantification"].get("concentration_ppm_direct") is not None
-                for sg in samples_grouped.values()
-            )
-            if any_quantified:
-                return PhaseStatus(
-                    completed=True,
-                    timestamp=self.analyze_status.timestamp,
-                    data={}
-                )
-        except Exception as e:
-            # Si no podem llegir, ser conservador: pendent
-            pass
+            try:
+                from hpsec_results import curve_context
+                # Previsualització del tauler. Obrir o exportar torna a llegir l'instrument.
+                previous = data.get("curve_context") or {}
+                if not previous or data.get("needs_review", True):
+                    return PhaseStatus(completed=False)
+                current = curve_context(self.seq_path, data.get("method"),
+                                        previous.get("acquired"), previous.get("approval"), recorded=True)
+                if current == previous:
+                    return PhaseStatus(completed=True, timestamp=self.analyze_status.timestamp)
+            except (OSError, ValueError, TypeError) as exc:
+                return PhaseStatus(completed=False, errors=[str(exc)])
         return PhaseStatus(completed=False)
 
-    # JSONs grans que NO cal carregar sencer per al dashboard
     _LARGE_JSONS = {"analysis_result.json"}
 
     def _check_phase(self, filename: str) -> PhaseStatus:
@@ -241,7 +225,7 @@ class SequenceState:
             data = {}
             for key in ('success', 'timestamp', 'date', 'method', 'data_mode',
                         'seq_path', 'seq_name', 'warning_level',
-                        'config_fingerprint', 'quantification_pending',
+                        'config_fingerprint', 'quantification_pending', 'needs_review',
                         'analysis_engine_version', 'suite_version'):
                 pattern = rf'"{key}"\s*:\s*("([^"]*)"|(true|false|null|\d+[\.\d]*))'
                 m = re.search(pattern, head)
@@ -254,6 +238,12 @@ class SequenceState:
                         try: val = float(val) if '.' in str(val) else int(val)
                         except (ValueError, TypeError): pass
                     data[key] = val
+            match = re.search(r'"curve_context"\s*:\s*', head)
+            if match:
+                try:
+                    data["curve_context"] = json.JSONDecoder().raw_decode(head, match.end())[0]
+                except ValueError:
+                    pass  # Context incomplet. No donar la fase per acabada.
             # Detectar si "warnings" és un array no buit (no podem parsejar-lo,
             # però podem veure si conté elements)
             m_warn = re.search(r'"warnings"\s*:\s*\[(\s*\]|\s*[^\]])', head)
@@ -274,24 +264,19 @@ class SequenceState:
             return {}
 
     def _check_export(self) -> PhaseStatus:
-        """Comprova si s'han exportat fitxers."""
-        check_folder = os.path.join(self.seq_path, "CHECK")
-
-        if not os.path.exists(check_folder):
+        """Un PDF auxiliar no acredita un lliurament de la versió actual."""
+        from pathlib import Path
+        folder = Path(self.seq_path) / "RESULTATS"
+        files = [folder / "results_SEC.csv", folder / "datapackage.json"]
+        analysis = Path(self._check_data_path) / "analysis_result.json"
+        if not self.quantify_status.completed or not (self.review_status.data or {}).get("success"):
             return PhaseStatus(completed=False)
-
-        # Buscar PDFs o Excels exportats
-        exported_files = []
-        for f in os.listdir(check_folder):
-            if f.endswith('.pdf') or f.endswith('.xlsx'):
-                exported_files.append(f)
-
-        if exported_files:
-            return PhaseStatus(
-                completed=True,
-                data={'files': exported_files}
-            )
-
+        try:
+            if all(p.is_file() and p.stat().st_size and p.stat().st_mtime_ns >= analysis.stat().st_mtime_ns
+                   for p in files):
+                return PhaseStatus(completed=True, data={"files": [p.name for p in files]})
+        except OSError as exc:
+            return PhaseStatus(completed=False, errors=[str(exc)])
         return PhaseStatus(completed=False)
 
     def _extract_metadata(self):
@@ -636,7 +621,7 @@ class SequenceState:
                     stage = un.get("stage", "?")[:3].upper()
                     notes.append({
                         "stage": stage, "type": "USR",
-                        "content": un.get("note", "")[:60],
+                        "content": ((str(un["sample"])+" · ") if un.get("sample") else "")+un.get("note", "")[:120],
                         "reviewer": un.get("reviewer", ""),
                     })
             except Exception:
@@ -676,7 +661,7 @@ class SequenceState:
             if isinstance(un, dict):
                 notes.append({
                     "stage": stage, "type": "USR",
-                    "content": un.get("note", "")[:60],
+                    "content": ((str(un["sample"])+" · ") if un.get("sample") else "")+un.get("note", "")[:120],
                     "reviewer": un.get("reviewer", ""),
                 })
 
@@ -747,8 +732,16 @@ class SequenceState:
     @property
     def import_incomplete(self) -> bool:
         """True si el MasterFile té més injeccions que les importades."""
-        if self.n_inj_master > 0 and self.n_inj_imported > 0:
-            return self.n_inj_imported < self.n_inj_master
+        manifest = self.import_status.data or {}
+        stats = manifest.get("stats") or {}
+        expected = self.n_inj_master
+        # PARADA ocupa una línia al full però no és una injecció.
+        if manifest.get("parada_files") and stats.get("total_injections") is not None:
+            expected = int(stats["total_injections"])
+        if self.import_status.completed and expected > 0 and "total_replicas_imported" in stats:
+            return self.n_inj_imported < expected
+        if expected > 0 and self.n_inj_imported > 0:
+            return self.n_inj_imported < expected
         return False
 
     @property
@@ -962,8 +955,8 @@ class SequenceState:
             data['notes'] = notes_text
             data['notes_updated'] = datetime.now().isoformat()
 
-            with open(manifest_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(manifest_path, data, indent=2, ensure_ascii=False)
 
             self.notes = notes_text
             return True

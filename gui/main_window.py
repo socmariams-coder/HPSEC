@@ -38,7 +38,7 @@ class HPSECSuiteWindow(QMainWindow):
 
         from hpsec_version import SUITE_FULL
         self.setWindowTitle(SUITE_FULL)
-        self.setMinimumSize(1200, 800)
+        self.setMinimumSize(960, 630)
 
         # Estat de l'aplicació
         self.seq_path = None
@@ -61,7 +61,8 @@ class HPSECSuiteWindow(QMainWindow):
         self._setup_statusbar()
 
         # Aplicar estil
-        self.setStyleSheet(STYLESHEET)
+        from gui.widgets.studio import STYLE
+        self.setStyleSheet(STYLESHEET + STYLE)
 
         # Obrir aprofitant tota la pantalla (aspecte professional; abans s'obria
         # a la mida mínima)
@@ -73,13 +74,17 @@ class HPSECSuiteWindow(QMainWindow):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
-        main_layout = QVBoxLayout(central_widget)
+        central_widget.setObjectName('studio')
+        main_layout = QHBoxLayout(central_widget)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # Header
-        header = self._create_header()
-        main_layout.addWidget(header)
+        from gui.widgets.studio import Rail, scroll
+        from gui.widgets.workdesk import Workdesk
+        self.rail=Rail(self)
+        self.plan_button=self.rail.links["plan"]
+        main_layout.addWidget(self.rail)
+        self._setup_menubar()
 
         # Tabs principals
         self.tab_widget = QTabWidget()
@@ -94,11 +99,13 @@ class HPSECSuiteWindow(QMainWindow):
         # Page 0: Dashboard (eager)
         self.dashboard_panel = DashboardPanel(self)
         self.dashboard_panel.sequence_selected.connect(self._on_sequence_selected)
-        self._process_stack.addWidget(self.dashboard_panel)
+        self.desk = Workdesk(self)
+        self._process_stack.addWidget(self.desk)
 
         # Page 1: Wizard (lazy — placeholder)
         self._wizard_placeholder = QWidget()
-        self._process_stack.addWidget(self._wizard_placeholder)
+        self._process_stack.addWidget(scroll(self._wizard_placeholder))
+        self._process_stack.addWidget(scroll(self.dashboard_panel))
         self._wizard_loaded = False
         self.process_panel = None
 
@@ -125,46 +132,27 @@ class HPSECSuiteWindow(QMainWindow):
 
         main_layout.addWidget(self.tab_widget)
 
-    def _create_header(self):
-        """Crea el header amb títol i info."""
-        header = QFrame()
-        header.setObjectName("header")
-        header.setFixedHeight(60)
+        self.tab_widget.tabBar().hide()
+        self.tab_widget.currentChanged.connect(self.rail.sync)
+        self._process_stack.currentChanged.connect(self.rail.sync)
+        self.rail.sync()
 
-        layout = QHBoxLayout(header)
-        layout.setContentsMargins(20, 10, 20, 10)
+    def resizeEvent(self,event):
+        super().resizeEvent(event)
+        if hasattr(self,"tab_widget") and hasattr(self,"_process_stack"):
+            self.rail.sync()
 
-        # Títol
-        title = QLabel("HPSEC Suite")
-        title.setObjectName("headerTitle")
-        title.setFont(QFont("Segoe UI", 18, QFont.Bold))
-        layout.addWidget(title)
+    def show_inventory(self):
+        self._process_stack.setCurrentIndex(2)
+        self.tab_widget.setCurrentIndex(0)
 
-        # Subtítol
-        subtitle = QLabel("Anàlisi de NOM per HPSEC-DAD-DOC")
-        subtitle.setObjectName("headerSubtitle")
-        subtitle.setFont(QFont("Segoe UI", 10))
-        layout.addWidget(subtitle)
-
-        layout.addStretch()
-
-        # Info institucional
-        inst_layout = QVBoxLayout()
-        inst_layout.setSpacing(0)
-        info = QLabel("Serveis Tècnics de Recerca — Universitat de Girona")
-        info.setObjectName("headerInfo")
-        info.setFont(QFont("Segoe UI", 9))
-        info.setAlignment(Qt.AlignRight)
-        inst_layout.addWidget(info)
-        dev_label = QLabel("desenvolupat per LEQUIA")
-        dev_label.setObjectName("headerDev")
-        dev_label.setFont(QFont("Segoe UI", 8))
-        dev_label.setStyleSheet("color: #999;")
-        dev_label.setAlignment(Qt.AlignRight)
-        inst_layout.addWidget(dev_label)
-        layout.addLayout(inst_layout)
-
-        return header
+    def _plan_sequence(self):
+        from gui.widgets.sequence_planner import SequencePlanner
+        if not hasattr(self, "_planner"):
+            self._planner = SequencePlanner(self)
+        self._planner.show()
+        self._planner.raise_()
+        self._planner.activateWindow()
 
     def _setup_menubar(self):
         """Configura la barra de menú."""
@@ -218,10 +206,13 @@ class HPSECSuiteWindow(QMainWindow):
             placeholder = self.tab_widget.widget(index)
             layout = QVBoxLayout(placeholder)
             layout.setContentsMargins(0, 0, 0, 0)
-            layout.addWidget(panel)
+            from gui.widgets.studio import scroll
+            layout.addWidget(scroll(panel))
 
     def _open_sequence(self):
         """Obre diàleg per seleccionar carpeta SEQ."""
+        if self.busy():
+            return
         from hpsec_config import get_data_folder
         from gui.settings import recall_dir, remember_dir
         start_dir = recall_dir("last_seq_dir", get_data_folder())
@@ -234,9 +225,8 @@ class HPSECSuiteWindow(QMainWindow):
         )
         if path:
             remember_dir("last_seq_dir", os.path.dirname(path))
-            self.load_sequence(path)
-            # Anar al wizard
-            self._show_wizard()
+            if self.load_sequence(path):
+                self._show_wizard()
 
     def _show_about(self):
         """Mostra diàleg Sobre."""
@@ -273,10 +263,16 @@ class HPSECSuiteWindow(QMainWindow):
         self._process_stack.setCurrentIndex(0)
         self.tab_widget.setCurrentIndex(0)
 
+    def show_review(self):
+        self._show_wizard()
+        self.process_panel.enter_review()
+        self.rail.sync()
+
     def _show_wizard(self):
         """Mostra el wizard dins el tab Processar (page 1 del stacked)."""
         self._ensure_wizard()
         self._process_stack.setCurrentIndex(1)
+
         self.tab_widget.setCurrentIndex(0)
 
     def _ensure_wizard(self):
@@ -330,10 +326,11 @@ class HPSECSuiteWindow(QMainWindow):
 
     def load_sequence(self, seq_path, siblings=None):
         """Carrega una seqüència (opcionalment amb siblings)."""
-        if not os.path.isdir(seq_path):
+        if self.busy() or not os.path.isdir(seq_path):
             return False
 
         self.seq_path = seq_path
+        self.rail.sync()
         self.sibling_paths = siblings or []
         seq_name = os.path.basename(seq_path)
 
@@ -383,7 +380,8 @@ class HPSECSuiteWindow(QMainWindow):
             # s'aplica DESPRÉS des de la pestanya de Calibració Global, agafant els
             # punts KHP de la seq JA PROCESSADA
             # (global_calibration_panel._build_result_from_processed).
-            self.load_sequence(seq_path, siblings=siblings)
+            if not self.load_sequence(seq_path, siblings=siblings):
+                return
             self._show_wizard()
 
             self.set_status(f"{seq_name} carregat", 3000)
@@ -402,8 +400,32 @@ class HPSECSuiteWindow(QMainWindow):
         # Habilitar exportació
         self.tab_widget.setTabEnabled(1, True)
 
-    def closeEvent(self, event):
-        """Gestiona el tancament de la finestra."""
+    def busy(self, closing=False):
+        wizard = self.process_panel
+        workers = [getattr(self.dashboard_panel, "batch_worker", None),
+                   getattr(self.dashboard_panel, "single_worker", None)]
+        if wizard:
+            workers.extend(getattr(panel, "worker", None) for panel in
+                           (wizard.import_panel, wizard.calibrate_panel,
+                            wizard.analyze_panel, wizard.export_panel))
+            workers.extend([getattr(getattr(wizard,"review_view",None),"reader",None),
+                            getattr(wizard.export_panel, "_export_worker", None),
+                            getattr(wizard.analyze_panel, "_sibling_worker", None),
+                            getattr(wizard.analyze_panel, "_auto_quantify_worker", None),
+                            getattr(wizard.quantify_panel, "_worker", None)])
+        workers.append(self.desk.worker)
+        if closing:
+            workers.append(self.desk.scan)
+        if any(worker and worker.isRunning() for worker in workers):
+            self.set_status("Hi ha una operació en curs. Espera que acabi o atura el lot.", 6000)
+            return True
+        return False
+
+    def closeEvent(self,event):
+        if self.busy(closing=True):
+            self.set_status("Espera que acabi el càlcul o atura el lot abans de tancar.", 8000)
+            event.ignore()
+            return
         if self.imported_data is None:
             event.accept()
             return

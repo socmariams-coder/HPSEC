@@ -10,7 +10,7 @@ import logging
 
 from PySide6.QtCore import Signal, QThread
 
-from hpsec_analyze import analyze_sequence
+from hpsec_workflow import analyze_stage, persist_analysis
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +48,11 @@ class AnalyzeWorker(QThread):
 
             # v2.2.0: pipeline separat — Analitzar només qualitatiu,
             # Quantificar es fa al pas 4 (panel separat).
-            result = analyze_sequence(
+            result = analyze_stage(
                 self.imported_data,
                 self.calibration_data,
                 config=self.config,
                 progress_callback=progress_cb,
-                do_quantify=False,
             )
             self.finished.emit(result)
 
@@ -114,18 +113,16 @@ class SiblingAnalyzeWorker(QThread):
                     )
 
                 try:
-                    from hpsec_analyze import save_analysis_result
                     # v2.2.0: pipeline separat (do_quantify=False per siblings també)
-                    result = analyze_sequence(
+                    result = analyze_stage(
                         imported,
                         calibrated,
                         config=self.config,
                         progress_callback=progress_cb,
-                        do_quantify=False,
                     )
                     # Guardar JSON individual per cada sibling
                     if result and result.get("success"):
-                        save_analysis_result(result)
+                        persist_analysis(result)
                         # Regla 3: l'índex de mostres s'actualitza en executar l'etapa (botó)
                         try:
                             from hpsec_samples_db import register_samples_from_analysis

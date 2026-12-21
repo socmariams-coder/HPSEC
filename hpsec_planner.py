@@ -27,7 +27,7 @@ from typing import List, Dict, Tuple, Optional
 # =============================================================================
 
 # Paràmetres del sistema TOC — font única: hpsec_config (secció "sequence")
-from hpsec_config import get_sample_duration, get_toc_cycle_min, get_toc_timeout_sec
+from hpsec_config import get_config, get_sample_duration, get_toc_cycle_min, get_toc_timeout_sec
 
 TOC_CYCLE_MIN = get_toc_cycle_min()        # Cicle recàrrega xeringa (minuts)
 TOC_TIMEOUT_SEC = get_toc_timeout_sec()    # Duració del timeout (segons)
@@ -56,15 +56,114 @@ ZONES = {
 }
 
 # Rang crític per mode (zona on NO volem timeouts)
-CRITICAL_ZONE = {
-    "COLUMN": (5, 30),   # 5-30 min és crític (BioP, HS, BB)
-    "BP": (0, 4),        # 0-4 min és crític (pic principal)
-}
+CRITICAL_ZONE = {mode: tuple(get_config().get("planner", mode, "zone_min"))
+                 for mode in ZONES}
 
 
 # =============================================================================
 # FUNCIONS PÚBLIQUES
 # =============================================================================
+
+def injection_names(count, mode, controls=True, duplicates=True):
+    """Plantilles de treball basades en 303 i 307–308. El recompte exclou els controls."""
+    cfg = get_config().get("planner")
+    if mode not in ("COLUMN", "BP") or not isinstance(count, int) or count < 1:
+        raise ValueError("Revisa el mètode i el nombre de mostres")
+    prefix = list(cfg["prefix"]) if controls else []
+    suffix = (["NaOH"] if mode == "COLUMN" else []) + cfg["suffix"] if controls else []
+    reps = cfg["replicates"] if duplicates else 1
+    limit = (cfg["max_lines"] - len(prefix) - len(suffix)) // reps
+    if count > limit:
+        raise ValueError(f"Màxim de {limit} mostres amb aquesta plantilla")
+    samples = [f"Mostra {i} · R{r}" for i in range(1, count + 1)
+               for r in range(1, reps + 1)]
+    return prefix + samples + suffix
+
+
+def plan(lines, first, period, duration, before, after, uncertainty, *, startup=False, protect=None):
+    """Segons enters. first és l'inici de la recàrrega referit al zero DOC de la primera injecció.
+    Cada línia conté nom, interval entre injeccions i finestra sensible en segons.
+    En arrencada no existeix cap recàrrega anterior a la primera.
+    """
+    cfg=get_config().get("planner")
+    values=(first,period,duration,before,after,uncertainty)
+    if (not all(isinstance(v,int) for v in values) or not 0<len(lines)<=cfg["max_lines"]
+            or not cfg["min_period_s"]<=period<=cfg["max_period_s"]
+            or not 0<duration<period or min(before,after,uncertainty)<0):
+        raise ValueError("Revisa el cicle, la durada i el nombre d'injeccions")
+    pre,post=before+uncertainty,duration+after+uncertainty
+    # Fer una volta completa. En cas d'empat, triar la primera hora possible.
+    waits=np.arange(period,dtype=np.int64)
+    risks=np.zeros(period,dtype=int)
+    rows=[]
+    start=0
+    for i,(name,step,left,right) in enumerate(lines,1):
+        if not name or not 0<step<=cfg["max_interval_s"] or not 0<=left<right<=step:
+            raise ValueError(f"Línia {i} · revisa la durada i la zona sensible")
+        # Intervals semioberts. Una recàrrega iniciada abans també pot afectar la finestra.
+        limit=start+left+waits-post
+        k=(limit-first)//period+1
+        if startup:
+            k=np.maximum(k,0)
+        hits=first+k*period < start+right+waits+pre
+        if protect is None or protect(name):
+            risks+=hits
+        j=(start-post-first)//period+1
+        if startup:
+            j=max(0,j)
+        events=list(range(first+j*period,start+step+pre,period))
+        collisions=[t for t in events if t+post>start+left and t-pre<start+right]
+        assert bool(hits[0])==bool(collisions)
+        rows.append(dict(name=name,start=start,step=step,zone=(left,right),
+                         events=events,collisions=collisions))
+        start+=step
+    wait=int(risks.argmin())
+    return dict(rows=rows,risks=int(risks[0]),wait=wait,best_risks=int(risks[wait]),end=start)
+
+
+def sequence_plan(lines, first, period, duration, before, after, uncertainty, *,
+                  startup, insert_blanks):
+    """Protegir les mostres i el KHP. Els controls afectats continuen marcats."""
+    def protected(name):
+        return name.startswith(("Mostra ", "KHP"))
+
+    def evaluate(items):
+        return plan(items, first, period, duration, before, after, uncertainty,
+                    startup=startup, protect=protected)
+
+    base = evaluate(lines)
+    base.update(initial_risks=base["risks"], blanks=[], feasible=True)
+    if not insert_blanks or not base["risks"]:
+        return base
+
+    # Amb una cadència única, ocupar el primer lloc vàlid de cada injecció
+    # minimitza els blancs. Cap solució no pot avançar aquest prefix.
+    step = lines[0][1]
+    if any(line[1] != step for line in lines):
+        raise ValueError("Els blancs requereixen un interval HPLC uniforme")
+    limit = get_config().get("planner")["max_lines"]
+    blanks, scheduled = [], []
+    for name, _, left, right in lines:
+        if protected(name):
+            while True:
+                start = len(scheduled) * step
+                lower = start + left - duration - after - uncertainty
+                k = (lower - first) // period + 1
+                if startup:
+                    k = max(0, k)
+                if first + k * period >= start + right + before + uncertainty:
+                    break
+                if len(lines) + len(blanks) >= limit:
+                    base["feasible"] = False
+                    return base
+                blanks.append((len(scheduled) + 1, name))
+                scheduled.append(("MQ extra", step, left, right))
+        scheduled.append((name, step, left, right))
+    result = evaluate(scheduled)
+    result.update(initial_risks=base["risks"], blanks=blanks, feasible=True,
+                  wait=base["wait"], best_risks=base["best_risks"])
+    return result
+
 
 def get_zones(mode: str = "COLUMN") -> Dict:
     """Retorna les zones per al mode especificat."""
@@ -102,8 +201,8 @@ def predict_timeout_position(sample_num: int, t0: float,
         first_timeout_after_start = t0
     else:
         # Quants cicles complets han passat?
-        cycles_passed = int((sample_start - t0) / TOC_CYCLE_MIN)
-        first_timeout_after_start = t0 + (cycles_passed + 1) * TOC_CYCLE_MIN
+        cycles = np.ceil(round((sample_start - t0) / TOC_CYCLE_MIN, 10))
+        first_timeout_after_start = max(sample_start, t0 + cycles * TOC_CYCLE_MIN)
 
     # Si aquest timeout cau dins la mostra, retornar la posició relativa
     if first_timeout_after_start < sample_end:

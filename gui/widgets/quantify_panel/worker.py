@@ -18,9 +18,16 @@ class QuantifyWorker(QThread):
     def __init__(self, analysis_result: dict, seq_path: str = None,
                  mode: str = None):
         super().__init__()
-        self._analysis_result = analysis_result
+        from copy import deepcopy
+        self.source = analysis_result
+        self._analysis_result = deepcopy(analysis_result)
         self._seq_path = seq_path
         self._mode = mode
+        self.approval = None
+
+    def launch(self, window):
+        window._quant_job = self
+        self.start()
 
     def run(self):
         try:
@@ -28,7 +35,7 @@ class QuantifyWorker(QThread):
             result = quantify_sequence(
                 self._analysis_result,
                 seq_path=self._seq_path,
-                mode=self._mode,
+                mode=self._mode, approval=self.approval,
                 progress_callback=lambda msg, pct: self.progress.emit(msg, pct),
             )
             self.completed.emit(result)

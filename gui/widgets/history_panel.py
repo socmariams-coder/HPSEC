@@ -338,7 +338,8 @@ class HistoryPanel(QWidget):
             self._last_history_mtime = None
             self._load_history()
         else:
-            QMessageBox.warning(self, "Decisió", f"No s'ha trobat el KHP {cal_id}")
+            QMessageBox.warning(self, "Decisió no desada",
+                                f"Comprova el registre de {cal_id} i els permisos de l'històric KHP.")
 
     def _view_calibration_detail(self):
         """Mostra detalls de la calibració seleccionada."""

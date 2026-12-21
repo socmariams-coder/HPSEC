@@ -79,6 +79,13 @@ def reset_stage(seq_path, from_stage, dry_run=False):
     # Normalitza: només etapes definides, de from_stage endavant
     stages = [s for s in sorted(STAGE_FILES) if s >= from_stage]
 
+    if stages and not dry_run:
+        from hpsec_workflow import preserve_results
+        try:
+            preserve_results(seq_path)
+        except OSError as exc:
+            return {"deleted": [], "errors": [str(exc)], "dry_run": False}
+
     for stage in stages:
         stage_info = STAGE_FILES.get(stage, {})
 

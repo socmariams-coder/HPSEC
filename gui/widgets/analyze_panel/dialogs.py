@@ -198,12 +198,23 @@ class SampleDetailDialog(QDialog):
         x_min, x_max = (0, 15) if self.is_bp else (0, 70)
 
         # --- DOC Direct ---
-        t1 = _as_array(r1.get("t_doc"))
-        y1 = _as_array(r1.get("y_doc_net"))
-        t2 = _as_array(r2.get("t_doc")) if r2 else None
-        y2 = _as_array(r2.get("y_doc_net")) if r2 else None
 
         doc_comp = (comparison.get("doc") or {})
+        from hpsec_temporal import describe, view, axis
+        timing = doc_comp.get("timeline") or {}
+        detail = describe(doc_comp)
+        quant = self.sample_data.get("quantification") or {}
+        mean = quant.get("mean_trace") if quant.get("decision") == "mean" else None
+        delta_min = timing.get("delta_s", 0) / 60
+        t1,y1,ti1 = view(r1)
+        t2,y2,ti2 = view(r2 or {},delta_min)
+        if detail:
+            label = QLabel(detail + (" · " + quant.get("reason","Mitjana DOC") if mean else ""))
+            label.setWordWrap(True)
+            label.setToolTip(chr(10).join(
+                f"R{k} · {axis(r).get('injection')} · TOC {axis(r).get('first')}–{axis(r).get('last')} · {axis(r).get('origin_s')} s"
+                for k,r in replicas.items()))
+            layout.addWidget(label)
         pearson_doc = doc_comp.get("pearson", 0)
 
         doc_block = self._build_signal_block(
@@ -216,8 +227,8 @@ class SampleDetailDialog(QDialog):
             r2_val=pearson_doc,
             fracs=fracs, x_range=(x_min, x_max),
             selected_rep=doc_sel,
-            timeout_r1=r1.get("timeout_info"),
-            timeout_r2=r2.get("timeout_info") if r2 else None,
+            timeout_r1=ti1, timeout_r2=ti2,
+            mean=mean,
         )
         if doc_block:
             layout.addWidget(doc_block)
@@ -264,7 +275,7 @@ class SampleDetailDialog(QDialog):
                             r2_val=None, fracs=None,
                             x_range=(0, 70),
                             selected_rep=None,
-                            timeout_r1=None, timeout_r2=None):
+                            timeout_r1=None, timeout_r2=None, mean=None):
         """Construeix un bloc per un senyal: cromatograma + barres.
 
         Args:
@@ -302,10 +313,10 @@ class SampleDetailDialog(QDialog):
             dc = '#C62828' if abs(diff_pct) > 15 else ('#E67E22' if abs(diff_pct) > 5 else '#27AE60')
             title_parts.append(f"<span style='color:{dc}'>\u0394{diff_pct:+.1f}%</span>")
 
-        # Pearson R²
-        if r2_val and r2_val > 0:
+        # Pearson r
+        if r2_val is not None and np.isfinite(r2_val):
             rc = '#C62828' if r2_val < 0.990 else ('#E67E22' if r2_val < 0.998 else '#27AE60')
-            title_parts.append(f"<span style='color:{rc}'>R\u00b2={r2_val:.4f}</span>")
+            title_parts.append(f"<span style='color:{rc}'>r={r2_val:.4f}</span>")
 
         # Rèplica seleccionada
         if selected_rep and len(rep_keys) > 1:
@@ -350,7 +361,12 @@ class SampleDetailDialog(QDialog):
 
             # Difference trace (×5, interpolated to same grid)
             try:
-                y2_interp = np.interp(t1, t2, y2)
+                y2_interp = np.full(len(t1),np.nan)
+                for idx in np.split(np.arange(len(t2)),np.flatnonzero(~np.isfinite(t2))):
+                    idx = idx[np.isfinite(t2[idx])]
+                    if len(idx)>1:
+                        covered = (t1>=t2[idx[0]]) & (t1<=t2[idx[-1]])
+                        y2_interp[covered] = np.interp(t1[covered],t2[idx],y2[idx])
                 diff = (y1 - y2_interp) * 5
                 ax.plot(t1, diff, color=_C_DIFF, lw=0.5, alpha=0.5,
                         label='Diff \u00d75', zorder=1)
@@ -358,6 +374,10 @@ class SampleDetailDialog(QDialog):
             except Exception:
                 pass
 
+        if mean:
+            for i, segment in enumerate(mean["segments"]):
+                ax.plot(segment["t_min"],segment["doc"],color="#007668",ls="--",
+                        label="Mitjana DOC" if i==0 else None, zorder=4)
         ax.set_xlim(*x_range)
         ax.tick_params(labelsize=6, length=2, pad=1)
         ax.grid(True, alpha=0.15, lw=0.3)
@@ -651,7 +671,7 @@ class SampleDetailDialog(QDialog):
         doc_sel = selected.get("doc", "1")
         doc_rep = replicas.get(doc_sel, {})
         comparison = self.sample_data.get("comparison") or {}
-        quant = self.sample_data.get("quantification", {})
+        quant = self.sample_data.get("quantification") or {}
 
         parts = []
 
@@ -674,14 +694,14 @@ class SampleDetailDialog(QDialog):
         r2_doc = (comparison.get("doc") or {}).get("pearson", 0) if comparison else 0
         if r2_doc > 0:
             c = "#27AE60" if r2_doc >= 0.99 else ("#F39C12" if r2_doc >= 0.95 else "#E74C3C")
-            parts.append(f"<span style='color:{c}'>R²_DOC: {r2_doc:.4f}</span>")
+            parts.append(f"<span style='color:{c}'>r DOC: {r2_doc:.4f}</span>")
 
         # R² DAD
         dad_comp = (comparison.get("dad") or {}) if comparison else {}
         r2_dad = dad_comp.get("pearson_min", 0)
         if r2_dad > 0:
             c = "#27AE60" if r2_dad >= 0.99 else ("#F39C12" if r2_dad >= 0.95 else "#E74C3C")
-            parts.append(f"<span style='color:{c}'>R²_DAD: {r2_dad:.4f}</span>")
+            parts.append(f"<span style='color:{c}'>r DAD: {r2_dad:.4f}</span>")
 
         # Bigaussiana DOC (ajust de forma del pic): R², asimetria, qualitat.
         # Es mostra sempre que el backend l'hagi calculada (mostres COLUMN i BP).

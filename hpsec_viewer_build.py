@@ -51,7 +51,7 @@ def _default_folder():
             return fs[0]
     except Exception:
         pass
-    for cand in (r"C:/Users/maria/Proyectos/Dades3",
+    for cand in (os.environ.get("HPSEC_DATA_DIR", ""),
                  os.path.join(os.path.dirname(os.path.abspath(__file__)), "Dades3")):
         if os.path.isdir(cand):
             return cand
@@ -144,7 +144,8 @@ def build_items_for_seq(seq_path):
         sel = (s.get("selected") or {}).get("doc", "1")
         for rk in sorted(reps.keys()):
             r = reps[rk]
-            t_doc = r.get("t_doc")
+            from hpsec_native import doc_axis
+            t_doc = doc_axis(r)
             y_doc = r.get("y_doc_net")
             if t_doc is None or y_doc is None or len(t_doc) < 10:
                 continue
@@ -153,6 +154,9 @@ def build_items_for_seq(seq_path):
             y_uib = r.get("y_doc_uib_net")
             y_uib = np.asarray(y_uib, float) if y_uib is not None and len(y_uib) == len(t_doc) else None
 
+            if y_uib is not None and not np.array_equal(t_doc,r["t_doc"]):
+                # Canal auxiliar per al visor, mai per al càlcul de DOC.
+                y_uib = np.interp(t_doc,r["t_doc"],y_uib,left=np.nan,right=np.nan)
             # DAD 254 interpolat sobre l'eix del DOC (mateix rellotge, ja alineat)
             a254 = None
             df = r.get("df_dad")

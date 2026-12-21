@@ -242,7 +242,7 @@ class CalibratePanel(QWidget):
             mode = cal.get('mode', '')
 
             if volume > 0 and conc > 0:
-                label = f"KHP {conc:.0f}ppm @ {volume:.0f}\u00b5L"
+                label = f"KHP {conc:g} ppm · {volume:g} \u00b5L"
                 if mode:
                     label = f"{mode}: {label}"
             else:
@@ -531,6 +531,26 @@ class CalibratePanel(QWidget):
         # (Notes gestionades pel wizard header — botó 📝)
 
         content_layout.addLayout(header_row)
+        from ..studio import button
+        from ..incidents_dialog import open_incidents
+        def incidents():
+            wizard=getattr(self.main_window,"process_panel",None)
+            open_incidents(self,self.main_window,getattr(wizard,"quantify_panel",None))
+            if self.calibration_data and self.calibration_data.get("success"):
+                self._update_compact_header(self.calibration_data)
+        jumps=QHBoxLayout()
+        for title,attr in [("Pics KHP","graphs_group"),("Rèpliques","metrics_group"),("Històric DOC/254","history_group")]:
+            def jump(checked=False,key=attr):
+                target=getattr(self,key)
+                if target.isHidden():
+                    self.main_window.set_status("Sense dades per a aquesta vista.",4000)
+                    return
+                scroll.verticalScrollBar().setValue(target.y())
+            jumps.addWidget(button(title,jump,"quiet"))
+        jumps.addStretch()
+        jumps.addWidget(button("Incidències…",incidents,"quiet"))
+        jumps.addWidget(button("Règims i calibracions",lambda:self.main_window.tab_widget.setCurrentIndex(4),"quiet"))
+        content_layout.addLayout(jumps)
 
         # === DELAY DIAGNOSTIC ===
         self._build_delay_diagnostic_section(content_layout)
@@ -716,8 +736,8 @@ class CalibratePanel(QWidget):
             " padding: 4px 10px; font-size: 11px; color: #E67E22; }"
             "QPushButton:hover { background: #FEF9E7; }")
         self.metrics_repair_btn.setToolTip(
-            "Reparar el cim irregular (batman) del pic KHP seleccionat — "
-            "mateix diàleg que al pas Analitzar")
+            "Reparar el cim irregular del pic KHP seleccionat — "
+            "mateix diàleg que a l’editor de senyal")
         self.metrics_repair_btn.clicked.connect(self._on_calib_repair_clicked)
         metrics_actions.addWidget(self.metrics_repair_btn)
         self.metrics_detail_btn = QPushButton("Detall")
@@ -1191,6 +1211,14 @@ class CalibratePanel(QWidget):
         if self.worker is not None:
             self.worker.wait()
 
+        if not result or not result.get("success"):
+            failed = result or {"success": False, "errors": ["Sense resultat de verificació"]}
+            self.calibration_data = self.main_window.calibration_data = failed
+            self.main_window.set_status("Verificació incompleta. " +
+                                        " · ".join(map(str, failed.get("errors", []))), 15000)
+            self.calibration_completed.emit(failed)
+            return
+
         # Copiar rf_mass_direct i rf_mass_uib a nivell superior
         for signal_key, data_key in [("direct", "khp_data_direct")]:
             khp_data = result.get(data_key)
@@ -1500,42 +1528,23 @@ class CalibratePanel(QWidget):
             n_valid = sum(1 for r in replicas if not r.get('is_outlier', False))
         rep_text = f"{n_replicas} rep ({n_valid} v\u00e0l)" if n_replicas > 0 else "0 rep"
 
-        # RF_MASS + desviació vs global
-        rf_html = ""
-        try:
-            rf_mass_measured = 0
-            if khp_data_main:
-                replicas_qc = khp_data_main.get('replicas') or [khp_data_main]
-                rf_vals = [r.get('rf_mass_doc', 0) or r.get('rf_mass', 0) for r in replicas_qc]
-                rf_vals = [v for v in rf_vals if v > 0]
-                if rf_vals:
-                    rf_mass_measured = np.mean(rf_vals)
-                elif khp_data_main.get('rf_mass', 0) > 0:
-                    rf_mass_measured = khp_data_main['rf_mass']
-            if rf_mass_measured <= 0:
-                rf_mass_measured = result.get('rf_mass', 0) or result.get('rf_mass_doc', 0) or 0
-
-            if rf_mass_measured > 0:
-                mode_str = mode.lower() if mode else 'column'
-                rf_mass_cal = get_rf_mass_cal(signal='direct', mode=mode_str)
-                if rf_mass_cal and rf_mass_cal > 0:
-                    deviation_pct = (rf_mass_measured - rf_mass_cal) / rf_mass_cal * 100
-                    if abs(deviation_pct) < 5:
-                        dev_color = "#27AE60"
-                    elif abs(deviation_pct) < 10:
-                        dev_color = "#F39C12"
-                    else:
-                        dev_color = "#E74C3C"
-                    rf_html = (
-                        f' \u00b7 RF={rf_mass_measured:.0f} '
-                        f'<span style="color: {dev_color}; font-weight: bold;">'
-                        f'(ref {rf_mass_cal:.0f} \u2192 {deviation_pct:+.1f}%)</span>'
-                    )
-                else:
-                    rf_html = f' \u00b7 RF={rf_mass_measured:.0f}'
-        except Exception:
-            pass
-
+        from html import escape
+        from hpsec_calibrate import validate_khp_qc
+        qc = validate_khp_qc(result.get("khp_data_direct") or {}, mode=result.get("method") or
+                             ("BP" if (khp_data_main or {}).get("is_bp") else "COLUMN"),
+                             seq_path=getattr(self.main_window,"seq_path",None))
+        rf_html = " · " + escape(qc.get("message",""))
+        if khp_data_main:
+            peaks = khp_data_main.get("direct_peaks") or []
+            selected = (khp_data_main.get("selection") or {}).get("selected_replicas", [])
+            if peaks:
+                rep_text = ("Revisar" if khp_data_main.get("peak_blocked") else
+                            "Pic Direct " + " + ".join(f"R{i}" for i in selected))
+                for peak in peaks:
+                    for a,b in peak["gaps"]:
+                        rep_text += f' · R{peak["replica"]} interval invàlid {a:.2f}–{b:.2f} min'
+        if (result.get("calibration") or {}).get("decision") in ("pendent","rebutjada"):
+            rf_html = " · KHP pendent o rebutjat"
         # Shift
         shift_parts = []
         shift_d = result.get("shift_direct", 0)
@@ -1579,7 +1588,22 @@ class CalibratePanel(QWidget):
             f'{rep_text}{rf_html}{shift_html}{source_html}'
         )
 
-        self.compact_header.setText(html)
+        curve=qc.get("curve") or {}
+        regime=escape(str(curve.get("regime_id") or "Sense assignar"))
+        curve_id=escape(str(qc.get("calibration_id") or curve.get("id") or "Sense recta aplicable"))
+        rejected=(result.get("calibration") or {}).get("decision") in ("pendent","rebutjada")
+        status="UNKNOWN" if rejected else qc.get("status")
+        recovery=None if rejected else qc.get("recovery_pct")
+        label={"PASS":"Dins de criteri","FAIL":"Fora de criteri","WARNING":"Avís"}.get(status,"Pendent de validar")
+        color={"PASS":"#09695f","FAIL":"#b5233c"}.get(status,"#915000")
+        value=f"{recovery:.1f} %".replace(".",",") if recovery is not None else "Sense validar"
+        why="" if recovery is not None else rf_html
+        overview=(f'<b style="color:{color}">KHP Direct · {label}</b>　 · 　'
+                  f'<b>Recuperació</b>　{value}　 · 　<b>Règim</b>　{regime}<br>'
+                  f'<b>Recta</b>　{curve_id}{why}<br>')
+        self.compact_header.setStyleSheet("QLabel {background:white;border:1px solid #d5e2e7;"
+            "border-left:4px solid "+color+";border-radius:6px;padding:9px 14px;font-size:13px;color:#23455b;}")
+        self.compact_header.setText(overview+html.replace(rf_html,""))
 
     # =========================================================================
     # GRAPHS
@@ -2275,7 +2299,9 @@ class CalibratePanel(QWidget):
                         break
 
             if updated:
-                save_local_calibrations(seq_path, calibrations)
+                if not save_local_calibrations(seq_path, calibrations):
+                    self.main_window.set_status("No s'ha desat el canvi de rèplica. Torna a carregar.", 10000)
+                    return
                 action = "marcada com a Outlier" if is_outlier else "restaurada com a V\u00e0lida"
                 self.main_window.set_status(f"R\u00e8plica R{replica_num} ({signal_type}) {action}", 3000)
 
@@ -2420,7 +2446,8 @@ class CalibratePanel(QWidget):
             try:
                 config = get_config()
 
-                cal_direct = get_active_global_calibration(signal='direct')
+                from hpsec_calibrate import sequence_reference
+                cal_direct = sequence_reference(self.main_window.seq_path, method)
                 if not cal_direct:
                     self.calibration_line_graph.clear()
                     self.cal_line_group.setVisible(False)
@@ -3412,8 +3439,8 @@ i determina el time shift necessari per a la quantificaci\u00f3.</p>
                     break
 
             if updated:
-                with open(history_file, 'w', encoding='utf-8') as f:
-                    json.dump(history, f, indent=2, ensure_ascii=False)
+                from hpsec_utils import _atomic_write_json
+                _atomic_write_json(history_file, history, indent=2, ensure_ascii=False)
                 logger.info(f"Outlier actualitzat per {seq_name}: {is_outlier}")
 
         except Exception as e:

@@ -212,7 +212,27 @@ def analyze_dad(df_dad, config=None):
 # =============================================================================
 # FUNCIONS CÀLCUL ÀREES
 # =============================================================================
-def calcular_fraccions_temps(t, y, config=None, exclude_from_total=None):
+def calcular_fraccions_temps(t, y, config=None, exclude_from_total=None, *, mode="COLUMN"):
+    """DOC de COLUMN. Els segments temporals explícits es tracten a integrate_mean."""
+    if mode.upper() != "COLUMN":
+        return _legacy_fractions(t, y, config, exclude_from_total)
+    from hpsec_windows import integrate_windows
+    if len(t)<2 or len(y)<2:
+        return {"total": 0.0, "total_all": 0.0}
+    from hpsec_temporal import limits
+    # Diagnòstic previ a la selecció. Respectar també aquí els buits natius.
+    times = np.asarray(t, dtype=float)
+    values = np.asarray(y, dtype=float)
+    if times.shape != values.shape:
+        raise ValueError("Temps i senyal incompatibles")
+    steps = np.diff(times)
+    cuts = np.flatnonzero(steps > limits()["gap_factor"] * np.median(steps)) + 1
+    parts = [dict(t_min=times[i],doc=values[i])
+             for i in np.split(np.arange(len(times)),cuts) if len(i)>1]
+    return integrate_windows(parts,config,exclude_from_total)
+
+
+def _legacy_fractions(t, y, config=None, exclude_from_total=None):
     """
     Calcula àrees per fraccions de temps (integració parcial).
 
@@ -246,7 +266,7 @@ def calcular_fraccions_temps(t, y, config=None, exclude_from_total=None):
     # Obtenir fraccions de la config (centralitzada a hpsec_config.json)
     if config is None:
         config = DEFAULT_PROCESS_CONFIG
-    fractions = config.get("time_fractions", {})
+    fractions = dict(config.get("time_fractions", {}))
     # Carregar fraccions del config si no venen al param
     subzones = {}  # {subzone_name: (parent, start, end)}
     if not fractions:
@@ -394,7 +414,7 @@ def calcular_arees_fraccions_complet(t_doc, y_doc, df_dad, config=None,
     # Fraccions DOC
     if t_doc is not None and y_doc is not None and len(t_doc) > 10:
         result["DOC"] = calcular_fraccions_temps(t_doc, y_doc, config,
-                                                  exclude_from_total=exclude_from_total)
+                                                  exclude_from_total=exclude_from_total, mode=mode)
     else:
         result["DOC"] = {"total": 0.0, "total_all": 0.0}
 
@@ -410,7 +430,7 @@ def calcular_arees_fraccions_complet(t_doc, y_doc, df_dad, config=None,
                     # Baseline unificada: usar get_baseline_value() del core
                     baseline = get_baseline_value(t_dad, y_wl, mode=mode)
                     y_wl_net = np.maximum(y_wl - baseline, 0)
-                    result[f"A{wl}"] = calcular_fraccions_temps(
+                    result[f"A{wl}"] = _legacy_fractions(
                         t_dad, y_wl_net, config,
                         exclude_from_total=exclude_from_total)
                 else:
@@ -732,23 +752,19 @@ def compare_replicas(r1_result, r2_result, mode="COLUMN", config=None):
     t2_valid = t2 is not None and y2 is not None and len(t2) == len(y2) and len(y2) > 10
 
     if t1_valid and t2_valid:
-        # Interpolar si longituds diferents
-        if len(y1) != len(y2):
-            t_common = t1 if len(t1) <= len(t2) else t2
-            y1_interp = np.interp(t_common, t1, y1)
-            y2_interp = np.interp(t_common, t2, y2)
-        else:
-            y1_interp, y2_interp = y1, y2
-
-        # Pearson
-        try:
-            pearson_val, _ = pearsonr(y1_interp, y2_interp)
-            result["doc"]["pearson"] = float(pearson_val)
-            if pearson_val < pearson_threshold:
-                result["doc"]["warnings"].append(create_anomaly("LOW_CORRELATION",
-                    details={"pearson": float(pearson_val), "threshold": pearson_threshold}))
-        except (ValueError, TypeError) as e:
-            logger.debug("DOC Pearson correlation failed: %s", e)
+        from hpsec_temporal import compare
+        timing = compare(r1_result, r2_result)
+        result["doc"]["timeline"] = timing
+        pearson_val = timing["pearson"]
+        if pearson_val is not None:
+            result["doc"]["pearson"] = pearson_val
+        if not timing["usable"]:
+            result["doc"]["warnings"].append(create_anomaly("DOC_CLOCK_REVIEW",
+                details=timing, override_label=timing["reason"]))
+        elif pearson_val < pearson_threshold:
+            result["doc"]["warnings"].append(create_anomaly("LOW_CORRELATION",
+                details={"pearson": pearson_val if pearson_val is not None else np.nan,
+                         "threshold": pearson_threshold, "temporal": timing["reason"]}))
 
         # Diferència àrea total
         areas1 = r1_result.get("areas", {}).get("DOC", {})
@@ -784,6 +800,10 @@ def compare_replicas(r1_result, r2_result, mode="COLUMN", config=None):
     df_dad2 = r2_result.get("df_dad")
     wavelengths = ['220', '252', '254', '272', '290', '362']
 
+    if isinstance(df_dad1, dict):
+        df_dad1 = pd.DataFrame(df_dad1)
+    if isinstance(df_dad2, dict):
+        df_dad2 = pd.DataFrame(df_dad2)
     if df_dad1 is not None and df_dad2 is not None:
         if not df_dad1.empty and not df_dad2.empty:
             try:
@@ -801,11 +821,13 @@ def compare_replicas(r1_result, r2_result, mode="COLUMN", config=None):
                         if len(t_dad1) != len(y1_wl) or len(t_dad2) != len(y2_wl):
                             continue
 
-                        # Interpolar si cal
-                        if len(y1_wl) != len(y2_wl):
-                            t_common = t_dad1 if len(t_dad1) <= len(t_dad2) else t_dad2
-                            y1_wl = np.interp(t_common, t_dad1, y1_wl)
-                            y2_wl = np.interp(t_common, t_dad2, y2_wl)
+                        # Mateixa longitud no implica la mateixa graella.
+                        if not np.array_equal(t_dad1,t_dad2):
+                            from hpsec_temporal import optical_pair
+                            pair = optical_pair(t_dad1,y1_wl,t_dad2,y2_wl)
+                            if pair is None:
+                                continue
+                            y1_wl,y2_wl = pair
 
                         # Pearson per aquesta λ
                         try:
@@ -897,7 +919,7 @@ UIB_ONLY_CODES = {"UIB_SATURATED", "IRREGULAR_TOP_UIB", "UIB_NO_BASELINE"}
 def _score_replica_doc(rep_key, rep_result):
     """Puntua una rèplica per DOC: anomalies + SNR. Retorna (score, reason)."""
     anomalies = rep_result.get("anomalies", [])
-    codes = get_anomaly_codes(anomalies)
+    codes = get_anomaly_codes(classify_anomalies(anomalies)["blocker"])
     # El DOC Direct no s'invalida per problemes només-UIB (senyal independent)
     if not rep_result.get("is_uib_only"):
         codes = codes - UIB_ONLY_CODES
@@ -1047,47 +1069,60 @@ def repair_irregular_top_in_replica(sample_result, signal="direct", factor=None,
         irr_key = "irregular_top_uib"
         areas_key = "areas_uib"
 
+    if sample_result.get("timeout_composition"):
+        return {"repaired":False,"reason":"Torna a les rèpliques abans de reparar"}
+    if sample_result.get(f"{y_key}_original") is not None:
+        return {"repaired":False,"reason":"Desfés la reparació anterior abans de repetir-la"}
     y_original = np.asarray(sample_result.get(y_key, []))
     if len(y_original) == 0:
         return {"repaired": False, "reason": f"No {signal} data"}
 
+    from hpsec_native import source, fit, areas as native_areas
+    direct = signal=="direct" and not sample_result.get("_calibration_entry")
+    stored = y_original.copy()
+    if direct:
+        try:
+            t,y_original = source(sample_result)
+        except ValueError as exc:
+            return {"repaired":False,"reason":str(exc)}
     # Guardar dades originals per traçabilitat
     repair_result["original_y"] = y_original.copy().tolist()
     repair_result["original_areas"] = sample_result.get(areas_key, {}).copy()
 
-    # Extreure segment al voltant del pic (com detect_main_peak)
-    # find_tangents_and_anchors està dissenyat per segments, no cromatogrames complets
     is_bp = sample_result.get("is_bp", False)
-    peak_idx = int(np.argmax(y_original))
-    t_peak = float(t[peak_idx])
-    half_window = 3.0 if is_bp else 5.0
-    seg_mask = (t >= t_peak - half_window) & (t <= t_peak + half_window)
-    t_seg = t[seg_mask]
-    y_seg = y_original[seg_mask]
-
-    # Aplicar reparació sobre segment (force=True: l'anomalia ja ha estat detectada)
-    repair_kwargs = {"force": True}
-    if factor is not None:
-        repair_kwargs["factor"] = factor
-    if anchor_left_t is not None:
-        repair_kwargs["anchor_left_t"] = anchor_left_t
-    if anchor_right_t is not None:
-        repair_kwargs["anchor_right_t"] = anchor_right_t
-    y_seg_repaired, repair_info, was_repaired = repair_with_parabola(
-        t_seg, y_seg, **repair_kwargs
-    )
-
+    if direct:
+        y_repaired,repair_info,was_repaired = fit(
+            sample_result,t,y_original,is_bp,factor,anchor_left_t,anchor_right_t)
+    else:
+        mask = np.abs(t-t[np.argmax(y_original)]) <= (3.0 if is_bp else 5.0)
+        y_repaired = y_original.copy()
+        kwargs = {} if factor is None else {"factor":factor}
+        y_repaired[mask],repair_info,was_repaired = repair_with_parabola(
+            t[mask],y_original[mask],force=True,anchor_left_t=anchor_left_t,
+            anchor_right_t=anchor_right_t,**kwargs)
     if not was_repaired:
-        return {"repaired": False, "reason": "repair_with_parabola failed",
-                "repair_info": repair_info}
+        return {"repaired":False, "repair_info":repair_info,
+                "reason":repair_info.get("error") or "El tram no admet la reparació."}
 
-    # Mapejar reparació del segment al cromatograma complet
-    y_repaired = y_original.copy()
-    y_repaired[seg_mask] = y_seg_repaired
-
-    # Actualitzar senyal reparat
+    from copy import deepcopy
+    try:
+        mode = sample_result.get("mode") or ("BP" if is_bp else "COLUMN")
+        new_areas = native_areas(sample_result,t,y_repaired,mode) if direct else calcular_fraccions_temps(t,y_repaired,mode=mode)
+        if not np.isfinite(y_repaired).all() or not np.isfinite(new_areas["total"]):
+            raise ValueError("Senyal reparat no vàlid")
+    except ValueError as exc:
+        return {"repaired":False,"reason":str(exc)}
+    backup = sample_result.get("repair_backup") or {}
+    backup[signal] = deepcopy(dict(native_doc=direct,
+        flags={k:sample_result[k] for k in (irr_key,irr_key+"_repaired",irr_key+"_repair_info")
+               if k in sample_result},
+        warnings=[(i,a) for i,a in enumerate(sample_result.get("anomalies") or [])
+                  if (a.get("code") if isinstance(a,dict) else a) in (anom_key,"BATMAN_"+signal.upper())],
+        areas=sample_result.get("areas",{}).get("DOC") if signal=="direct" else sample_result.get("areas_uib"),
+        provenance=((sample_result.get("provenance") or {}).get("repair") or {}).get(signal,{})))
+    sample_result["repair_backup"] = backup
     sample_result[y_key] = y_repaired.tolist()
-    sample_result[f"{y_key}_original"] = y_original.tolist()  # Backup
+    sample_result[f"{y_key}_original"] = stored.tolist()  # Backup
 
     # Marcar anomalia cim irregular com a reparada
     anomalies = sample_result.get("anomalies", [])
@@ -1116,6 +1151,7 @@ def repair_irregular_top_in_replica(sample_result, signal="direct", factor=None,
         "method": "parabola_tangent",
         "mode": "manual",
         "factor": factor,
+        "axis": "native_net" if direct else ("uib" if signal=="uib" else "khp"),
         "t_max": repair_info.get("t_max"),
         "y_max_original": repair_info.get("y_max_original"),
         "y_max_theoretical": repair_info.get("y_max_theoretical"),
@@ -1131,9 +1167,8 @@ def repair_irregular_top_in_replica(sample_result, signal="direct", factor=None,
     _prov_rep = _prov.setdefault("repair", {"direct": {}, "uib": {}})
     _prov_rep[signal] = {"applied": True, "geometry": _geom}
 
-    # Recalcular àrees amb senyal reparat
+    # Àrees verificades abans de modificar la rèplica
     try:
-        new_areas = calcular_fraccions_temps(t, y_repaired)
         if signal == "direct":
             if "areas" not in sample_result:
                 sample_result["areas"] = {}
@@ -1179,6 +1214,8 @@ def undo_repair_in_replica(sample_result, signal="direct"):
         irr_key = "irregular_top_uib"
         areas_key = "areas_uib"
 
+    if signal=="direct" and (sample_result.get("repair_backup") or {}).get("flank"):
+        return {"undone":False,"reason":"Desfés el flanc des del seu editor."}
     y_original = sample_result.get(orig_key)
     if y_original is None:
         return {"undone": False, "reason": "No hi ha backup de senyal original"}
@@ -1186,7 +1223,10 @@ def undo_repair_in_replica(sample_result, signal="direct"):
     t = np.asarray(sample_result.get("t_doc", []))
     y_orig = np.asarray(y_original)
 
-    # Restaurar senyal original
+    if sample_result.get("timeout_composition"):
+        return {"undone":False,"reason":"Torna a les rèpliques abans de desfer la reparació"}
+    backup = (sample_result.get("repair_backup") or {}).pop(signal,{})
+    sample_result.setdefault("provenance",{}).setdefault("repair",{})[signal] = backup.get("provenance",{"applied":False})
     sample_result[y_key] = y_orig.tolist()
     sample_result.pop(orig_key, None)
 
@@ -1202,10 +1242,18 @@ def undo_repair_in_replica(sample_result, signal="direct"):
     sample_result[irr_key] = True
     sample_result.pop(f"{irr_key}_repaired", None)
     sample_result.pop(f"{irr_key}_repair_info", None)
+    if "flags" in backup:
+        sample_result.pop(irr_key,None)
+        sample_result.update(backup["flags"])
+        restored = [a for a in anomalies if (a.get("code") if isinstance(a,dict) else a)
+                    not in (anom_key,anom_key+"_REPAIRED","BATMAN_"+signal.upper())]
+        for i,a in backup["warnings"]:
+            restored.insert(i,a)
+        sample_result["anomalies"] = restored
 
     # Recalcular fraccions amb senyal original
     try:
-        new_areas = calcular_fraccions_temps(t, y_orig)
+        new_areas = backup.get("areas") or calcular_fraccions_temps(t, y_orig, mode=sample_result.get("mode","COLUMN"))
         if signal == "direct":
             if "areas" not in sample_result:
                 sample_result["areas"] = {}
@@ -1218,7 +1266,7 @@ def undo_repair_in_replica(sample_result, signal="direct"):
     return {"undone": True, "signal": signal}
 
 
-def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=None):
+def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=None, *, curve=None):
     """
     Aplica calibració GLOBAL per convertir àrees a concentracions.
 
@@ -1238,12 +1286,13 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
         dict amb:
             - concentration_ppm: concentració total DOC Direct (ppm) - compatibilitat
             - concentration_ppm_direct: concentració DOC Direct (ppm)
-            - fractions: dict amb concentració per fracció (COLUMN)
+            - fractions: ppm totals × àrea de la fracció / àrea total (COLUMN)
             - calibration_source: "GLOBAL" o "LOCAL" (fallback)
             - rf_mass_cal_used: rf_mass_cal utilitzat
             - intercept: valor intercept aplicat (0 si origin)
     """
     result = {
+        "diagnostic_only": curve is None or curve.get("status") not in ("applicable", "retrospective"),
         "concentration_ppm": None,
         "concentration_ppm_direct": None,
         "area_total": None,        # v2.2.0+: àrea total Direct (per traçabilitat)
@@ -1290,25 +1339,19 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
     # =========================================================================
     mode_key = mode.lower()  # 'column' o 'bp'
 
-    # Intentar usar calibració global — calibració Direct (UIB retirat, fase 3a)
-    rf_mass_direct = get_rf_mass_cal(signal='direct', mode=mode_key, seq_date=seq_date)
-
-    # Obtenir intercept per signal/mode (0 si origin, ex: BP)
-    intercept_direct = get_calibration_intercept(signal='direct', mode=mode_key, seq_date=seq_date)
-
-    # Traçabilitat: QUINA calibració (id) i QUIN règim s'apliquen a aquesta mostra.
-    # Abans només quedava un fingerprint a nivell de seqüència; ara cada mostra
-    # grava l'id de la recta Direct/UIB i l'id + finestra del règim instrumental.
-    def _resolve_cal_id(signal, sensitivity=None):
-        try:
-            cal = (get_calibration_for_date(seq_date, signal=signal, sensitivity=sensitivity)
-                   if seq_date else
-                   get_active_global_calibration(signal=signal, sensitivity=sensitivity))
-            return cal.get("id") if cal else None
-        except Exception:
-            return None
-
-    result["calibration_id_direct"] = _resolve_cal_id("direct")
+    if curve is None:
+        from hpsec_results import curve_context
+        curve = curve_context((calibration_data or {}).get("seq_path"), mode, seq_date)
+        if curve["status"] == "review":
+            result["reason"] = curve["reason"]
+            return result
+    if (curve.get("status") not in ("applicable", "retrospective", "review")
+            or curve.get("mode") != mode_key or volume_source == "assumed"):
+        result["reason"] = curve.get("reason")
+        return result
+    rf_mass_direct, intercept_direct = curve["rf"], curve["intercept"]
+    result["calibration_id_direct"] = curve["id"]
+    seq_date = curve["acquired"]
     try:
         _reg = get_regime_traceability(seq_date)
     except Exception:
@@ -1348,38 +1391,15 @@ def quantify_sample(sample_result, calibration_data, mode="COLUMN", seq_date=Non
             result["calibration_source"] = "GLOBAL"
             result["rf_mass_cal_used"] = rf_mass_direct
             result["intercept"] = intercept_direct
-        else:
-            # Fallback: usar RF local (àrea/ppm) si disponible — SENSE INTERCEPT
-            logger.warning("quantify_sample: calibració global no disponible per %s, "
-                           "usant RF local (punt únic, sense intercept)",
-                           sample_result.get("sample_name", "?"))
-            rf_local = None
-            if calibration_data:
-                rf_local = calibration_data.get("rf_direct") or calibration_data.get("rf")
-                if rf_local and rf_local > 0:
-                    ppm_direct = area_total_direct / rf_local
-                    result["concentration_ppm_direct"] = float(ppm_direct)
-                    result["concentration_ppm"] = float(ppm_direct)
-                    result["calibration_source"] = "LOCAL"
 
-        # Concentracions per fracció (només COLUMN)
-        if mode.upper() == "COLUMN":
-            if use_global:
-                for frac in ["BioP", "HS", "BB", "SB", "LMW"]:
-                    area_frac = areas_direct.get(frac, 0)
-                    if area_frac > 0:
-                        result["fractions"][frac] = float(apply_formula(area_frac, rf_mass_direct))
-                    else:
-                        result["fractions"][frac] = 0.0
-            elif calibration_data and calibration_data.get("rf_direct"):
-                rf_local = calibration_data.get("rf_direct") or calibration_data.get("rf")
-                if rf_local and rf_local > 0:
-                    for frac in ["BioP", "HS", "BB", "SB", "LMW"]:
-                        area_frac = areas_direct.get(frac, 0)
-                        if area_frac > 0:
-                            result["fractions"][frac] = float(area_frac / rf_local)
-                        else:
-                            result["fractions"][frac] = 0.0
+            if mode.upper() == "COLUMN":
+                from hpsec_core import distribute_doc
+                allocation = distribute_doc(areas_direct, ppm_direct)
+                result["fraction_method"] = ("proportional_windows" if "window_balance" in areas_direct
+                                             else "proportional_total")
+                if allocation is not None:
+                    result["fractions"] = allocation.pop("fractions")
+                    result["fraction_balance"] = allocation
 
     # =========================================================================
     # LOD/LOQ in ppm (from area-based LOD/LOQ in snr_info)
@@ -1695,7 +1715,9 @@ def _asample_detect_peak_and_repairs(sig, sample_data, config, result,
             result["anomalies"].append(create_anomaly("IRREGULAR_TOP_DIRECT", details=irr_info))
             result["irregular_top_direct"] = True
             result["irregular_top_direct_info"] = irr_info
-            result["irregular_top_direct_repaired"] = peak_info.get("irregular_top_repaired", False)
+            # detect_main_peak prova una paràbola sobre la còpia suavitzada
+            # per acotar el pic. El DOC quantificable encara no s'ha editat.
+            result["irregular_top_direct_repaired"] = False
             _log_detection_issue(seq_name, sample_name, "irregular_top", "direct", irr_info)
         else:
             result["irregular_top_direct"] = False
@@ -1742,13 +1764,14 @@ def _asample_detect_peak_and_repairs(sig, sample_data, config, result,
         "method": peak_info.get("boundary_method"),
         "threshold_pct": peak_info.get("boundary_threshold_pct"),
         "on_repaired_signal": peak_info.get("boundary_on_repaired_signal"),
+        "diagnostic_fit": peak_info.get("repair_geometry"),
+        "area_original": peak_info.get("area_original"),
+        "area_fitted": peak_info.get("area_repaired"),
     }
     prov["repair"] = {
         "direct": {
             "applied": bool(result.get("irregular_top_direct_repaired")),
-            "area_original": peak_info.get("area_original"),
-            "area_repaired": peak_info.get("area_repaired"),
-            "geometry": peak_info.get("repair_geometry"),
+            "geometry": None,
         },
         "uib": {
             "applied": bool(result.get("irregular_top_uib_repaired")),
@@ -2165,7 +2188,7 @@ def _asample_estimate_direct_from_uib(sig, sample_data, config, result):
     result["recovered_from_uib"] = True
     result["direct_estimation_factor"] = direct_factor
     # Recalcular àrees Direct sobre l'estimat recuperat
-    areas_direct_est = calcular_fraccions_temps(t_doc, y_direct_est, config)
+    areas_direct_est = calcular_fraccions_temps(t_doc, y_direct_est, config, mode=result.get("mode","COLUMN"))
     result["areas"]["DOC"] = areas_direct_est
     result.setdefault("anomalies", []).append(
         create_anomaly("ANA_RECOVERED_FROM_UIB",
@@ -3064,7 +3087,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     """
     config = config or DEFAULT_PROCESS_CONFIG
 
+    from hpsec_version import ANALYSIS_ENGINE_VERSION
     result = {
+        "analysis_engine_version": ANALYSIS_ENGINE_VERSION,
         "success": False,
         "seq_name": imported_data.get("seq_name", "UNKNOWN"),
         "seq_path": imported_data.get("seq_path", ""),
@@ -3185,6 +3210,11 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
 
     result["samples_grouped"] = {}
 
+    from hpsec_temporal import attach
+    attach(imported_data, samples_by_name, mode)
+    from hpsec_shape import annotate
+    annotate(imported_data, samples_by_name)
+
     for sample_name, replicas in samples_by_name.items():
         first_rep = next(iter(replicas.values()), {})
         sample_type = first_rep.get("sample_type", "SAMPLE")
@@ -3261,77 +3291,6 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             sample_group["repairable_replicas"] = doc_rec.get("repairable_replicas", [])
             sample_group["repaired"] = False  # Es posarà True si l'usuari repara
 
-            # Cross-replica validation per irregular_top:
-            # Si és real, TOTES les rèpliques DOC Direct l'han de presentar.
-            # Si només algunes el tenen → fals positiu → descartar detecció.
-            _irr_codes = {"IRREGULAR_TOP", "IRREGULAR_TOP_DIRECT"}
-            _reps_with_irr = []
-            _reps_without_irr = []
-            for rk in replica_keys:
-                rep = replicas.get(rk, {})
-                rep_codes = get_anomaly_codes(rep.get("anomalies", []))
-                if rep_codes & _irr_codes:
-                    _reps_with_irr.append(rk)
-                else:
-                    _reps_without_irr.append(rk)
-            if _reps_with_irr and _reps_without_irr and len(replica_keys) >= 2:
-                # Fals positiu: no totes les rèpliques el presenten
-                logger.info(
-                    "Cross-replica validation %s: irregular_top en %s però no en %s → fals positiu",
-                    sample_name, _reps_with_irr, _reps_without_irr)
-                for rk in _reps_with_irr:
-                    rep = replicas[rk]
-                    # Reclassificar anomalies: BLOCKER → INFO (fals positiu)
-                    new_anomalies = []
-                    for a in rep.get("anomalies", []):
-                        code = a.get("code", "") if isinstance(a, dict) else str(a)
-                        if code in _irr_codes:
-                            if isinstance(a, dict):
-                                a = dict(a)
-                                a["severity"] = "info"  # minúscula: el gate de
-                                # severitat (hpsec_warnings) només accepta
-                                # minúscules; "INFO" queia al catàleg = blocker.
-                                a["false_positive"] = True
-                                a["label"] = (a.get("label", "") or code) + " (FP)"
-                            new_anomalies.append(a)
-                        else:
-                            new_anomalies.append(a)
-                    rep["anomalies"] = new_anomalies
-                    # El camp real al result de la mostra és irregular_top_direct
-                    # (el posa l'anàlisi, no is_irregular_top). Netejar el correcte.
-                    rep["irregular_top_direct"] = False
-                    rep["irregular_top_false_positive"] = True
-                # Recalcular repairable (ja no cal)
-                sample_group["repairable"] = False
-                sample_group["repairable_replicas"] = []
-                # Recalcular sample_valid (pot tornar a ser True)
-                score, reason, valid, _ = _score_replica_doc(
-                    replica_keys[0], replicas[replica_keys[0]])
-                any_valid = any(
-                    _score_replica_doc(k, replicas[k])[2] for k in replica_keys)
-                sample_group["sample_valid"] = any_valid
-
-            # Quantificació: NO es bloqueja per validesa (Analitzar decideix el
-            # senyal acceptat; invàlida = només avís). Només se salta si no es
-            # quantifica (do_quantify=False) o és patró de referència (skip_quant).
-            if not do_quantify:
-                sample_group["quantification"] = None
-            elif skip_quant:
-                sample_group["quantification"] = {
-                    "concentration_ppm": None,
-                    "concentration_ppm_direct": None,
-                    "valid": False,
-                    "reason": "Patró de referència (sense quantificació)"
-                }
-            else:
-                selected_replica = sample_group["selected"]["doc"]
-                r1 = replicas.get(replica_keys[0])
-                selected_sample = replicas.get(selected_replica, r1)
-                # Usar calibració específica segons volum d'injecció
-                sample_cal = get_sample_calibration(selected_sample)
-                quantification = quantify_sample(selected_sample, sample_cal, mode=mode)
-                sample_group["quantification"] = quantification
-
         elif len(replica_keys) == 1:
             # Només una rèplica
             r1 = replicas.get(replica_keys[0])
@@ -3351,23 +3310,6 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             sample_group["repairable_replicas"] = []
             sample_group["repaired"] = False
 
-            # Quantificació (saltar si exclosa o do_quantify=False)
-            if r1:
-                if not do_quantify:
-                    sample_group["quantification"] = None
-                elif skip_quant:
-                    sample_group["quantification"] = {
-                        "concentration_ppm": None,
-                        "concentration_ppm_direct": None,
-                        "valid": False,
-                        "reason": "Patró de referència (sense quantificació)"
-                    }
-                else:
-                    # Usar calibració específica segons volum d'injecció
-                    sample_cal = get_sample_calibration(r1)
-                    quantification = quantify_sample(r1, sample_cal, mode=mode)
-                    sample_group["quantification"] = quantification
-
         # Detectar composabilitat de timeouts entre rèpliques
         rep_keys_list = sorted(replicas.keys())
         if len(rep_keys_list) >= 2:
@@ -3378,6 +3320,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             if r1_has and r2_has:
                 from hpsec_core import check_timeout_composability
                 run_dur = 12.0 if is_bp else 70.0
+                from hpsec_temporal import display_delta, shifted_timeouts
+                r1, r2 = [replicas[k] for k in rep_keys_list[:2]]
+                r2_ti = shifted_timeouts(r2, display_delta(r1,r2) or 0.)
                 sample_group["timeout_composability"] = check_timeout_composability(
                     r1_ti, r2_ti, run_duration_min=run_dur
                 )
@@ -3395,17 +3340,6 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
             result["samples_grouped"],
             seq_path=result.get("seq_path"),
             mode=result.get("method") or result.get("data_mode")) or []
-        # Re-quantificar la vista Analitzar amb el factor mesurat aplicat (el
-        # lliurament via quantify_sequence ja re-quantifica des de les àrees).
-        for _nm in _rescaled:
-            _sg = result["samples_grouped"].get(_nm) or {}
-            if not _sg.get("quantification"):
-                continue
-            _sel = (_sg.get("selected") or {}).get("doc")
-            _rv = (_sg.get("replicas") or {}).get(_sel)
-            if _rv is not None and _rv.get("recovered_from_uib"):
-                _sg["quantification"] = quantify_sample(
-                    _rv, get_sample_calibration(_rv), mode=mode)
     except Exception as e:
         logger.warning("Aplicació equivalència repesca ha fallat: %s", e)
 
@@ -3646,7 +3580,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
         progress_callback("Processing complete", 100)
 
     # Flag per consumidors: la quantificació està pendent (cal cridar quantify_sequence)
-    result["quantification_pending"] = not do_quantify
+    result["quantification_pending"] = True
+    if do_quantify:
+        quantify_sequence(result, seq_path=seq_path, mode=mode)
 
     # Els fitxers per mostra per a ús extern ara els genera el dataset FAIR
     # (hpsec_fair, traces/ + results_SEC.csv) a l'exportació, no aquí.
@@ -3660,7 +3596,7 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
 
 
 def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
-                      progress_callback=None):
+                      progress_callback=None, approval=None):
     """
     FASE 4 (separada): Aplica calibració (àrea → ppm) a un analysis_result.
 
@@ -3692,31 +3628,24 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
         method = analysis_result.get("method", "COLUMN")
         mode = "BP" if method.upper() == "BP" else "COLUMN"
 
-    # Carregar totes les calibracions actives per aquesta SEQ
-    multi_calibrations = {}
+    from hpsec_results import curve_context, quantify_group
+    prior = analysis_result.get("curve_context") or {}
+    ctx = curve_context(seq_path, mode, seq_date, approval or prior.get("approval"))
+    analysis_result["curve_context"] = ctx
+    from hpsec_khp import controls
+    from hpsec_calibrate import load_local_calibrations
+    khp = controls(load_local_calibrations(seq_path)) if seq_path else {}
+    local = {}
     if seq_path:
-        try:
-            active_cals = get_all_active_calibrations(seq_path, mode)
-            for cal in active_cals:
-                vol = cal.get("volume_uL", 0)
-                if vol > 0:
-                    multi_calibrations[vol] = cal
-        except Exception as e:
-            logger.warning("quantify_sequence: error carregant calibracions: %s", e)
-
-    def _get_sample_cal(sample):
-        if multi_calibrations:
-            inj_vol = sample.get("inj_volume")
-            if inj_vol and inj_vol in multi_calibrations:
-                return multi_calibrations[inj_vol]
-            return next(iter(multi_calibrations.values()))
-        return {}
+        for entry in get_all_active_calibrations(seq_path, mode):
+            if entry.get("valid_for_calibration") is not False and entry.get("decision") not in ("pendent","rebutjada"):
+                local.setdefault(entry.get("volume_uL"), []).append(entry)
 
     # Patrons exclusió quantificació (PR_I, etc.)
     try:
         from hpsec_config import get_config
         cfg = get_config()
-        no_quant_patterns = cfg.get("no_quantification_patterns", []) or []
+        no_quant_patterns = cfg.get("no_quantification_patterns", default=[]) or []
     except Exception:
         no_quant_patterns = []
 
@@ -3737,128 +3666,13 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
         if sample_group.get("skip_quantification") or sample_group.get("exclude_from_quantification"):
             skip_quant = True
 
-        # Model: Analitzar decideix (senyal acceptat o "Cap"); Quantificar NO
-        # bloqueja per validesa. Si s'ha donat un senyal per bo, s'aplica la
-        # recta. La invalidesa és només un AVÍS al resultat, no una barrera.
-        sample_valid = sample_group.get("sample_valid", True)
-        was_invalid = sample_valid is False
-        replicas = sample_group.get("replicas", {})
-        selected_doc = (sample_group.get("selected") or {}).get("doc")
+        if sample_group.get("sample_type") == "KHP":
+            sample_group["khp_control"] = khp.get(sample_name)
+        sample_group["quantification"] = quantify_group(sample_group, ctx, local, skip_quant)
 
-        if skip_quant:
-            sample_group["quantification"] = {
-                "concentration_ppm": None,
-                "concentration_ppm_direct": None,
-                "valid": False,
-                "reason": "Patró de referència (sense quantificació)"
-            }
-            continue
-
-        # Buscar la rèplica seleccionada
-        # v2.2.0: tractar "none"/"Cap"/None com a explicit-no-replica (usuari excloent)
-        selected_sample = None
-        if selected_doc in (None, "", "none", "Cap"):
-            sample_group["quantification"] = {
-                "concentration_ppm": None,
-                "concentration_ppm_direct": None,
-                "valid": False,
-                "reason": "Rèplica explícitament exclosa per l'usuari"
-            }
-            continue
-
-        if selected_doc and selected_doc in replicas:
-            selected_sample = replicas[selected_doc]
-        elif replicas:
-            # Fallback: primera rèplica (només si no s'ha exclós explícitament)
-            selected_sample = next(iter(replicas.values()))
-
-        if not selected_sample:
-            sample_group["quantification"] = {
-                "concentration_ppm": None,
-                "valid": False,
-                "reason": "Sense rèplica disponible"
-            }
-            continue
-
-        # ─── v2.2.0+: quantificació per CADA rèplica vàlida + estadística ───
-        # Es quantifiquen totes les rèpliques (incloent siblings: R1A, R2A,
-        # R1B, R2B…) que NO siguin outlier i NO portin anomalia amb
-        # invalidates=True. Una anomalia 'blocker' però amb invalidates=False
-        # (e.g. IRREGULAR_TOP_DIRECT, que és reparable) NO ha de bloquejar
-        # la quantificació — la dada ja s'ha corregit al pas d'integració.
-        try:
-            from hpsec_warnings import ANOMALY_CATALOG
-        except Exception:
-            ANOMALY_CATALOG = {}
-
-        def _is_invalidating(code):
-            entry = ANOMALY_CATALOG.get(code, {})
-            return bool(entry.get("invalidates", False))
-
-        per_replica = {}
-        for rk, rd in replicas.items():
-            if not isinstance(rd, dict):
-                continue
-            if rd.get("is_outlier", False):
-                continue
-            anoms = rd.get("anomalies") or []
-            has_invalidating = any(
-                isinstance(a, dict) and _is_invalidating(a.get("code"))
-                and not (a.get("repaired") or a.get("dismissed"))
-                for a in anoms
-            )
-            if has_invalidating:
-                continue
-            rep_cal = _get_sample_cal(rd)
-            try:
-                q_rep = quantify_sample(rd, rep_cal, mode=mode, seq_date=seq_date)
-            except Exception as e:
-                logger.warning(
-                    "Error quantificant rèplica %s de %s: %s", rk, sample_name, e)
-                continue
-            per_replica[str(rk)] = {
-                "ppm_direct": q_rep.get("concentration_ppm_direct"),
-                "area_total": q_rep.get("area_total"),
-                "rf_mass_cal_used": q_rep.get("rf_mass_cal_used"),
-                "intercept": q_rep.get("intercept"),
-                "volume_uL": q_rep.get("volume_uL"),
-                "source_label": rd.get("_source_label", ""),
-                "injection_index": rd.get("injection_index"),
-            }
-
-        # Calcular estadística només amb les rèpliques vàlides
-        import statistics as _stats
-        direct_vals = [v["ppm_direct"] for v in per_replica.values()
-                       if v["ppm_direct"] is not None]
-
-        def _stat(values):
-            if not values:
-                return {"n": 0, "mean": None, "sd": None, "rsd_pct": None}
-            n = len(values)
-            mean = sum(values) / n
-            sd = _stats.stdev(values) if n > 1 else 0.0
-            rsd = (100.0 * sd / mean) if mean else None
-            return {"n": n, "mean": mean, "sd": sd, "rsd_pct": rsd}
-
-        statistics_block = {
-            "direct": _stat(direct_vals),
-        }
-
-        # Quantificació "final" de la mostra: la rèplica seleccionada
-        sample_cal = _get_sample_cal(selected_sample)
-        quantification = quantify_sample(selected_sample, sample_cal, mode=mode,
-                                          seq_date=seq_date)
-        # Compatibilitat: 'concentration_ppm_direct' és el de la seleccionada
-        # (com fins ara). Els nous camps per_replica + statistics afegeixen
-        # info per a estadística i UI.
-        quantification["per_replica"] = per_replica
-        quantification["statistics"] = statistics_block
-        quantification["selected_replica"] = str(selected_doc) if selected_doc else None
-        # Avís (no barrera): la mostra estava marcada invàlida però s'ha
-        # quantificat el senyal acceptat. La UI ho pot mostrar amb ⚠.
-        quantification["flagged_invalid"] = was_invalid
-        sample_group["quantification"] = quantification
-
+    analysis_result["needs_review"] = ctx["status"] in ("review", "blocked") or any(
+        g["quantification"]["decision"] == "pending" and g.get("sample_type") != "BLANK"
+        for g in samples_grouped.values())
     analysis_result["quantification_pending"] = False
 
     # Re-estampar calibration fingerprint (nova recta aplicada)
@@ -3890,9 +3704,10 @@ from hpsec_utils import NumpyEncoder, _atomic_write_json
 # 'samples_grouped', que és l'única còpia persistida dels senyals. Qualsevol
 # writer d'analysis_result.json ha de passar per strip_flat_sample_arrays()
 # (el Quantificar reescrivia el dict cru i re-inflava el fitxer a 23 MB).
-ANALYSIS_FLAT_ARRAY_KEYS = ("t_doc", "y_doc_net", "y_doc_uib_net",
+ANALYSIS_FLAT_ARRAY_KEYS = ("y_doc_clock", "t_doc", "y_doc_net", "y_doc_uib_net",
                             "y_doc_direct_net", "df_dad",
-                            "y_doc_net_pre_composition")
+                            "y_doc_net_pre_composition", "y_doc_net_original",
+                            "y_doc_uib_net_original","repair_backup","timeout_composition")
 
 
 def strip_flat_sample_arrays(result):
@@ -3955,6 +3770,8 @@ def save_analysis_result(analysis_data, output_path=None):
         # v2.2.0: flag que indica si la quantificació encara està pendent.
         # Quan True, l'usuari ha d'anar al pas Quantificar per aplicar la recta.
         "quantification_pending": analysis_data.get("quantification_pending", True),
+        "needs_review": analysis_data.get("needs_review", False),
+        "curve_context": analysis_data.get("curve_context"),
         "summary": analysis_data.get("summary", {}),
         # Alineacio de retencio KHP (resum de seq); el detall per mostra viatja a
         # provenance.retention_align.
@@ -3974,6 +3791,7 @@ def save_analysis_result(analysis_data, output_path=None):
             "sample_type": sample.get("sample_type", "BLANK"),
             "processed": sample.get("processed", False),
             "analysis_type": "light",
+            "provenance": sample.get("provenance", {}),
             "area_total": sample.get("area_total", 0),
             "snr": sample.get("snr", 0),
             "area_254": sample.get("area_254", 0),
@@ -4021,10 +3839,17 @@ def save_analysis_result(analysis_data, output_path=None):
             "direct_estimated_from_uib": sample.get("direct_estimated_from_uib", False),
             "recovered_from_uib": sample.get("recovered_from_uib", False),
             "direct_estimation_factor": sample.get("direct_estimation_factor"),
+            "toc_shape": sample.get("toc_shape"),
             "irregular_top_direct": sample.get("irregular_top_direct"),
             "irregular_top_direct_info": sample.get("irregular_top_direct_info"),
             # --- Traçabilitat: bloc únic de procedència + flags abans descartats ---
             "provenance": sample.get("provenance", {}),
+            "y_doc_clock": sample.get("y_doc_clock"),
+            "y_doc_net_original": sample.get("y_doc_net_original"),
+            "y_doc_uib_net_original": sample.get("y_doc_uib_net_original"),
+            "irregular_top_direct_repair_info": sample.get("irregular_top_direct_repair_info"),
+            "repair_backup": sample.get("repair_backup"),
+            "is_outlier": sample.get("is_outlier",False),
             "irregular_top_direct_repaired": sample.get("irregular_top_direct_repaired"),
             "irregular_top_uib_repaired": sample.get("irregular_top_uib_repaired"),
             "irregular_top_uib_repair_info": sample.get("irregular_top_uib_repair_info"),
@@ -4095,6 +3920,7 @@ def save_analysis_result(analysis_data, output_path=None):
                     "quantification": sample_data.get("quantification"),
                     "sample_valid": sample_data.get("sample_valid", True),
                     "skip_quantification": sample_data.get("skip_quantification", False),
+                    "exclude_from_quantification": sample_data.get("exclude_from_quantification", False),
                     "sample_type": sample_data.get("sample_type", "SAMPLE"),
                     "repairable": sample_data.get("repairable", False),
                     "repaired": sample_data.get("repaired", False),
@@ -4125,8 +3951,7 @@ def save_analysis_result(analysis_data, output_path=None):
     # directament al JSON (user_notes / warnings_confirmed / warnings_reviews).
     # En reconstruir el dict es perdien a cada re-anàlisi o reparació. Les
     # arrosseguem des del dict en memòria si hi són, i si no des del fitxer
-    # existent. Best-effort: si el fitxer previ no es pot llegir, no es toca
-    # res (mateix comportament que abans → cap regressió).
+    # existent. Si no es pot llegir, aturar el desat i conservar-lo.
     _ANNOTATION_KEYS = ("user_notes", "warnings_confirmed",
                         "warnings_confirmed_by", "warnings_reviews")
     for _k in _ANNOTATION_KEYS:
@@ -4140,7 +3965,8 @@ def save_analysis_result(analysis_data, output_path=None):
                 if _k not in result and _prev.get(_k) is not None:
                     result[_k] = _prev[_k]
     except Exception as _e:
-        logger.warning("No s'han pogut preservar anotacions prèvies: %s", _e)
+        logger.error("No s'han pogut preservar anotacions prèvies: %s", _e)
+        return None
 
     # Guardar (ATÒMIC; encoder NumpyEncoder únic per a aquest fitxer — abans
     # Quantificar el reescrivia amb un encoder diferent). Sense indentació:
@@ -4156,7 +3982,7 @@ def save_analysis_result(analysis_data, output_path=None):
 
 def _restore_dataframes(data):
     """Converteix df_dad dicts a DataFrames i llistes a numpy arrays en dades carregades de JSON."""
-    _ARRAY_KEYS = ("t_doc", "y_doc_net", "y_doc_uib_net", "y_doc_direct_net",
+    _ARRAY_KEYS = ("y_doc_clock", "t_doc", "y_doc_net", "y_doc_uib_net", "y_doc_direct_net",
                     "y_doc_net_pre_composition")
 
     def _restore_sample(sample):
@@ -4202,6 +4028,8 @@ def load_analysis_result(seq_path):
         with open(filepath, "r", encoding="utf-8") as f:
             data = json.load(f)
         _restore_dataframes(data)
+        from hpsec_results import invalidate_stale
+        invalidate_stale(data, seq_path)
 
         # v2.2.0: resoldre seq_path a absolut (al JSON es desa com a basename)
         if data.get("seq_path") and not os.path.isabs(data["seq_path"]):

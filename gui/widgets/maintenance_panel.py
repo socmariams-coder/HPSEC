@@ -189,6 +189,14 @@ class MaintenancePanel(QWidget):
         self.count_label = QLabel("")
         self.count_label.setStyleSheet("color: #666; font-size: 11px;")
         filter_layout.addWidget(self.count_label)
+        from .incidents_dialog import open_incidents
+        self.incident_button = QPushButton("Incidències…")
+        self.incident_button.clicked.connect(lambda: open_incidents(self, self.main_window))
+        filter_layout.addWidget(self.incident_button)
+        self.regime_button = QPushButton("Marcar canvi de règim…")
+        self.regime_button.setToolTip("Canvi confirmat del règim de resposta analítica")
+        self.regime_button.clicked.connect(self._mark_regime)
+        filter_layout.addWidget(self.regime_button)
 
         equip_layout.addLayout(filter_layout)
 
@@ -325,6 +333,32 @@ class MaintenancePanel(QWidget):
             fm = r.get("flush_min")
             self.flush_table.setItem(
                 i, 3, QTableWidgetItem(f"{float(fm):.3f}" if fm is not None else ""))
+
+    def _mark_regime(self):
+        from PySide6.QtWidgets import QInputDialog
+        from hpsec_calibrate import start_new_regime, get_regimes
+        from datetime import date
+        summary = "\n".join(f"{r['start_date']} · {r.get('reason', '')}" for r in get_regimes())
+        day, ok = QInputDialog.getText(self, "Canvi de règim de resposta analítica",
+            f"{summary}\n\nPrimer dia del règim nou (AAAA-MM-DD)")
+        if not ok:
+            return
+        try:
+            day = date.fromisoformat(day.strip()).isoformat()
+            reason, ok = QInputDialog.getText(self, "Canvi de règim", "Motiu del canvi")
+            if not ok:
+                return
+            if QMessageBox.question(self, "Confirma el canvi de règim",
+                    f"{day} · {reason}\nAfecta COLUMN i BP. Les rectes dels altres règims "
+                    "queden bloquejades. No es recalcularà cap seqüència.",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            key = start_new_regime(day, reason.strip())
+            if not key:
+                raise OSError("No s'ha pogut desar el règim")
+            QMessageBox.information(self, "Règim desat", f"{key}. Reobre les seqüències afectades.")
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Règim no desat", str(exc))
 
     def _flush_regime_dialog(self, existing=None):
         """Diàleg per afegir/editar un règim de flush. Retorna dict o None."""
@@ -799,7 +833,7 @@ class MaintenancePanel(QWidget):
         form.addRow("SEQ referència:", seq_edit)
 
         regime_chk = QCheckBox(
-            "Candidat a règim nou de calibració\n"
+            "Candidat automàtic a règim de resposta analítica\n"
             "(el següent KHP el confirmarà o descartarà — no parteix cap bloc ara)"
         )
         regime_chk.setToolTip(
