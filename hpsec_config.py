@@ -215,6 +215,8 @@ class ConfigManager:
     """Gestiona la configuració de l'aplicació."""
 
     CONFIG_FILENAME = "hpsec_config.json"
+    LOCAL_FILENAME = "hpsec_local.json"
+    LOCAL = frozenset({"paths", "ui"})
 
     def __init__(self, app_folder=None):
         """
@@ -228,21 +230,47 @@ class ConfigManager:
 
         self.app_folder = app_folder
         self.config_path = os.path.join(app_folder, self.CONFIG_FILENAME)
-        self.config = self._load_config()
+        self.local_path = os.path.join(app_folder, self.LOCAL_FILENAME)
+        self.reload()
+
+    def _parts(self):
+        local = {k:self.config[k] for k in self.LOCAL if k in self.config}
+        common = {k:v for k,v in self.config.items() if k not in self.LOCAL}
+        return local, common
+
+    @staticmethod
+    def _read(path):
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8-sig") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError(f"Configuració no vàlida a {path}")
+        return data
+
+    @classmethod
+    def _local_values(cls, raw):
+        local = {k:v for k,v in raw.items() if k in cls.LOCAL}
+        if not all(isinstance(v,dict) for v in local.values()):
+            raise ValueError("Format de configuració local no vàlid")
+        paths = local.get("paths",{})
+        folders = paths.get("data_folders",[])
+        if not isinstance(folders,list) or not all(isinstance(x,str) for x in folders):
+            raise ValueError("Les carpetes de dades han de ser una llista de rutes")
+        if any(not isinstance(v,str) for k,v in paths.items() if k!="data_folders"):
+            raise ValueError("Les rutes locals han de ser text")
+        return local
 
     def _load_config(self):
-        """Carrega la configuració des del fitxer o usa valors per defecte."""
-        if os.path.exists(self.config_path):
-            try:
-                with open(self.config_path, 'r', encoding='utf-8') as f:
-                    saved_config = json.load(f)
-                # Merge amb defaults (per si hi ha nous paràmetres)
-                config = self._merge_configs(DEFAULT_CONFIG, saved_config)
-                return self._migrate_config(config)
-            except Exception as e:
-                logger.error(f"Error carregant configuració: {e}")
-                return copy.deepcopy(DEFAULT_CONFIG)
-        return copy.deepcopy(DEFAULT_CONFIG)
+        saved = self._read(self.config_path)
+        self._legacy = bool(self.LOCAL.intersection(saved))
+        # Un fitxer local és autoritatiu, fins i tot si s'han buidat les rutes.
+        if os.path.isfile(self.local_path):
+            for key in self.LOCAL:
+                saved.pop(key,None)
+            saved.update(self._local_values(self._read(self.local_path)))
+        self._local_values(saved)
+        return self._migrate_config(self._merge_configs(DEFAULT_CONFIG,saved))
 
     def _migrate_config(self, config):
         """Migra claus obsoletes a les noves."""
@@ -300,23 +328,37 @@ class ConfigManager:
         return result
 
     def save(self):
-        """Guarda la configuració actual al fitxer."""
+        """Desar només els documents canviats. En migrar, protegir primer les rutes."""
+        from hpsec_utils import _atomic_write_json
+        local, common = self._parts()
+        self.saved_files = []
         try:
-            with open(self.config_path, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            self._local_values(local)
+            if self._legacy or local != self._last_local:
+                _atomic_write_json(self.local_path,local,indent=2,ensure_ascii=False)
+                self._last_local = copy.deepcopy(local)
+                self.saved_files.append(self.local_path)
+            if self._legacy or common != self._last_common or not os.path.isfile(self.config_path):
+                _atomic_write_json(self.config_path,common,indent=2,ensure_ascii=False)
+                self._last_common = copy.deepcopy(common)
+                self._legacy = False
+                self.saved_files.append(self.config_path)
             return True
-        except Exception as e:
-            logger.error(f"Error guardant configuració: {e}")
+        except (OSError,ValueError,TypeError) as exc:
+            logger.error("Error guardant configuració: %s",exc)
+            self.config = copy.deepcopy({**self._last_common, **self._last_local})
             return False
 
     def reload(self):
-        """Rellegeix la configuració des del fitxer."""
         self.config = self._load_config()
+        self._last_local, self._last_common = copy.deepcopy(self._parts())
 
     def reset_to_defaults(self):
-        """Restaura la configuració per defecte."""
-        self.config = copy.deepcopy(DEFAULT_CONFIG)
-        self.save()
+        local,_ = self._parts()
+        # No eliminar seccions específiques del mètode que no tenen un default en Python.
+        self.config = self._merge_configs(self.config, DEFAULT_CONFIG)
+        self.config.update(local)
+        return self.save()
 
     def get(self, *keys, default=None):
         """
@@ -445,8 +487,8 @@ class ConfigManager:
     def export_config(self, filepath):
         """Exporta la configuració a un fitxer."""
         try:
-            with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(self.config, f, indent=2, ensure_ascii=False)
+            from hpsec_utils import _atomic_write_json
+            _atomic_write_json(filepath,self._parts()[1],indent=2,ensure_ascii=False)
             return True
         except Exception as e:
             logger.error(f"Error exportant: {e}")
@@ -457,9 +499,12 @@ class ConfigManager:
         try:
             with open(filepath, 'r', encoding='utf-8') as f:
                 imported = json.load(f)
-            self.config = self._merge_configs(DEFAULT_CONFIG, imported)
-            self.save()
-            return True
+            local,_ = self._parts()
+            for key in self.LOCAL:
+                imported.pop(key,None)
+            self.config = self._migrate_config(self._merge_configs(DEFAULT_CONFIG, imported))
+            self.config.update(local)
+            return self.save()
         except Exception as e:
             logger.error(f"Error important: {e}")
             return False
@@ -575,7 +620,7 @@ def get_registry_path():
     Obté la carpeta REGISTRY per JSONs globals (KHP_History, QC_History, Samples_Index).
     Si registry_folder configurat explícitament, usar-lo.
     Si no, derivar de la primera carpeta de dades + /REGISTRY.
-    La crea si no existeix.
+    Consultar la ruta no crea cap carpeta.
     """
     cfg = get_config()
     registry = cfg.get("paths", "registry_folder")
@@ -583,10 +628,7 @@ def get_registry_path():
         data_folder = get_data_folder()
         if data_folder:
             registry = os.path.join(data_folder, "REGISTRY")
-    if registry:
-        os.makedirs(registry, exist_ok=True)
-        return registry
-    return None
+    return registry or None
 
 def save_config(cfg=None):
     """
@@ -604,8 +646,22 @@ def save_config(cfg=None):
 
 
 if __name__ == "__main__":
-    # Test
+    import argparse
+    parser = argparse.ArgumentParser(description="Configuració de la instal·lació HPSEC")
+    parser.add_argument("--import-local", type=Path, help="Recupera rutes i preferències d’una còpia anterior")
+    args = parser.parse_args()
     cfg = get_config()
+    if args.import_local:
+        if os.path.exists(cfg.local_path):
+            parser.error("Ja existeix hpsec_local.json. Revisa les rutes a Configuració → Sistema.")
+        source = cfg._local_values(cfg._read(args.import_local))
+        if not source.get("paths"):
+            parser.error("No hi ha rutes locals al fitxer indicat.")
+        cfg.config.update(cfg._migrate_config(source))
+        if not cfg.save():
+            parser.error("No s’ha pogut desar la configuració local.")
+        print("Configuració local desada a",cfg.local_path)
+        raise SystemExit(0)
     print("Configuració carregada:")
     print(f"  R² VALID: {cfg.get('quality', 'r2_valid')}")
     print(f"  Wavelengths: {cfg.get_selected_wavelengths()}")

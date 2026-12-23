@@ -364,6 +364,9 @@ class Workdesk(QWidget):
         self.searches[-1].setVisible(self.searches[-1].count()>2)
         if job.error:
             self.caption.setText("No s’ha pogut llegir l’inventari. "+job.error)
+        elif not job.paths:
+            self.caption.setText("Per començar, afegeix una carpeta de dades a Configuració → Sistema.")
+            self.caption.setToolTip("Les rutes es desen només en aquesta instal·lació.")
         else:
             self.caption.setToolTip("\n".join(map(str,job.paths)))
             self.caption.setText("Inventari de treball    ·    "+ "    ·    ".join([

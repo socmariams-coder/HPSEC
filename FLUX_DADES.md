@@ -378,3 +378,7 @@ Un problema per sessió, amb repro concret:
 > Observat: \<…\>. Log (`~/.hpsec/hpsec_suite.log`): \<enganxar\>.
 > Primer escriu un test que reprodueixi el fallo i falli; després arregla'l;
 > al final executa `test_robustesa_audit.py`.
+
+## RC1.1 · Rutes de treball
+
+ConfigManager carrega hpsec_config.json i després només paths i ui de hpsec_local.json. Sense fitxer local admet la configuració antiga. L’obertura no migra ni escriu. En desar per primer cop la configuració antiga, primer desa la part local i després la compartida. Importar o exportar configuració científica exclou les rutes i preferències. La consulta del registre és de lectura.

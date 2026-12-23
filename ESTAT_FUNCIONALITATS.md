@@ -414,3 +414,7 @@ All exploratory scripts and results live in `research/` — NOT part of the prod
 - **KHP_History.json: blancs (conc=0) marcats valid_for_calibration=True**: FIXED — Guards afegits a
   `register_calibration()` per rebutjar conc=0 i area=0. Funció `clean_khp_history()` disponible
   per netejar entrades antigues invàlides.
+
+## RC1.1
+
+Distribució amb els dos mòduls de calibració. Rutes i preferències independents del mètode. Cua inicial amb orientació per configurar les carpetes. Les proves de distribució i les proves científiques sobre dades de laboratori es fan per separat.

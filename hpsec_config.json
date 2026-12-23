@@ -112,7 +112,6 @@
             "hold": "Quantificació pendent de revisió"
         }
     },
-    "paths": {"data_folders": [], "registry_folder": "", "maintenance_excel": ""},
     "time_fractions": {
         "BioP": {
             "start": 12.0,
@@ -393,15 +392,6 @@
             "end": 999.0,
             "severity": "OK"
         }
-    },
-    "ui": {
-        "theme": "clam",
-        "font_family": "Segoe UI",
-        "font_size": 10,
-        "accent_color": "#2E86AB",
-        "warning_color": "#F6AE2D",
-        "error_color": "#E63946",
-        "success_color": "#2A9D8F"
     },
     "sample_types": {
         "MOSTRA": {

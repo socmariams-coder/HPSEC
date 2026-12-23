@@ -1,3 +1,7 @@
+## RC1.1 · Distribució
+
+Per validar el lliurament cal provar el codi publicat des d’una carpeta sense fitxers ignorats. La configuració de cada instal·lació es desa fora del control de versions. Vegeu RC1.md. No activar ni substituir rectes durant la prova d’instal·lació.
+
 # HPSEC Suite — Working Notes (diari de sessions)
 
 ## Fase 4c · Cinc passos i assignació DOC (versió de treball)

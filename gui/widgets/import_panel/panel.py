@@ -986,14 +986,8 @@ class ImportPanel(QWidget):
                 seq_name = self.imported_data.get('seq_name', '')
             if seq_name:
                 try:
-                    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
-                        config = json.load(f)
-                    paths = config.get("paths", {})
-                    folders = paths.get("data_folders", [])
-                    if not folders:
-                        single = paths.get("data_folder", "")
-                        if single:
-                            folders = [single]
+                    from hpsec_config import get_data_folders
+                    folders = get_data_folders()
                     for data_folder in folders:
                         alt_path = os.path.join(data_folder, seq_name)
                         if os.path.isdir(alt_path):

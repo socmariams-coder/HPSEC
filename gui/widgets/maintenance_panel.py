@@ -496,9 +496,10 @@ class MaintenancePanel(QWidget):
                 from hpsec_config import get_config
                 config = get_config()
                 config.set("paths", "maintenance_excel", file_path.replace("\\", "/"))
-                config.save()
+                if not config.save():
+                    raise OSError("No s’ha pogut desar hpsec_local.json")
                 self.info_label.setText(
-                    f"Carregats {len(self.events)} events. Path guardat a config."
+                    f"Carregats {len(self.events)} events. Ruta desada a hpsec_local.json."
                 )
             except Exception as e:
                 QMessageBox.warning(

@@ -96,7 +96,8 @@ train_humic_model.py
 update_uib_sensitivity.py
 hpsec_dev_notes.py
 hpsec_planner_gui.py
-calibration_review.py
+/hpsec_local.json
+/hpsec_local.json.*
 recalibrate_all_khp.py
 khp_reintegrate_doc.py
 khp_check_bp.py

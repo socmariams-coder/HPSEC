@@ -1470,3 +1470,7 @@ Barra de sis passos amb stage_bar, studio, process_wizard_panel, decision_view, 
 
 Importar → Verificar → Revisar → Quantificar → Exportar. En avançar des de Verificar, l'anàlisi pendent s'executa en segon pla. Obrir una seqüència no la reprocessa. La cua mostra el progrés i les notes es poden associar a la mostra.
 El manifest individual conserva les files i els temps finals de DOC Direct per rèplica, després del reajust BP si escau. L'actualització de 4-TOC_CALC requereix una acció explícita a Importar i crea una còpia de seguretat. Els grups i els manifestos antics sense mapa no admeten aquesta operació. No s'ha aprovat cap recta ni canvi de règim.
+
+## RC1.1 · distribució i configuració
+
+La RC1 (dc106c0 i 89aa6b7) va introduir versions per etapa i precisió de lectura, però una regla de Git excloïa les dues implementacions de calibration_review.py. La RC1.1 les incorpora i prova els imports. ConfigManager, Configuració, Manteniment, Cua i Importar usen la configuració local separada. Canviar una ruta ja no reescriu els valors científics dels editors. El registre no es crea en consultar la ruta. RC1.md descriu com recuperar rutes. Les cinc proves inicials de configuració fallaven abans de la correcció. Després passen les 166 proves del conjunt unitari en un entorn aïllat. No canvien el motor, les fórmules ni els llindars. Queda pendent la migració dels resultats existents.

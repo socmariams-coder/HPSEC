@@ -495,6 +495,14 @@ def main():
     app.setOrganizationName("UdG-STRs")
     app.setStyle("Fusion")
 
+    from hpsec_config import get_config
+    try:
+        get_config()
+    except (OSError,ValueError) as exc:
+        QMessageBox.critical(None, "Configuració no disponible",
+                             f"Revisa hpsec_config.json i hpsec_local.json abans de continuar.\n{exc}")
+        sys.exit(1)
+
     # Crear i mostrar finestra principal
     window = HPSECSuiteWindow()
     window.show()

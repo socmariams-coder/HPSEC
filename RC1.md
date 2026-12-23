@@ -1,3 +1,40 @@
+# RC1.1 · Instal·lació reproduïble
+
+HPSEC Suite 3.0.0-rc.1.1 manté el motor analític 7. La branca de prova és `respaldo/rc1.1`. El codi inclou els dos mòduls de revisió de calibracions.
+
+## Instal·lació en una carpeta nova
+
+Amb Python 3.12 a Windows, des del clon net de la branca, obriu PowerShell i executeu
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover
+.\.venv\Scripts\python.exe hpsec_suite_qt.py
+```
+
+La primera obertura mostra la cua buida. A Configuració → Sistema indiqueu una carpeta de seqüències, el registre i el llibre de manteniment. Deseu i actualitzeu la cua. Si no indiqueu un registre, s’utilitza REGISTRY de la primera carpeta. Consultar-ne la ruta no crea cap carpeta.
+
+## Actualització sense perdre les rutes
+
+Abans de canviar de versió, conserveu la configuració anterior fora del clon. Treballeu amb còpies de les seqüències i del registre. Des del clon nou es pot executar
+
+```powershell
+.\.venv\Scripts\python.exe hpsec_config.py --import-local "C:\copia\hpsec_config.json"
+```
+
+L’ordre recupera només les seccions paths i ui. També accepta un hpsec_local.json anterior. Rebutja sobreescriure un fitxer local existent. Comproveu les carpetes abans de processar cap seqüència. Una ruta d’una altra instal·lació pot apuntar a dades de producció.
+
+- `hpsec_config.json` conté els paràmetres compartits de processament.
+- `hpsec_local.json` conté les rutes i preferències de la instal·lació. Git l’ignora. Manteniu-ne còpia quan canvieu de carpeta.
+- Una instal·lació antiga amb rutes integrades les llegeix fins que es desen explícitament. Llavors se separen els dos documents. Cada fitxer s’actualitza de manera atòmica.
+- La bateria de regressió amb dades reals s’executa a part amb `python -X utf8 test_robustesa_audit.py` i HPSEC_TEST_DATA apuntant a una còpia de proves. No forma part de unittest discover.
+
+La validació de la instal·lació comprova la distribució. La migració de decisions antigues i la validació científica de calibracions continuen pendents.
+
+---
+
 # HPSEC Suite 3.0.0-rc.1
 
 Candidata per a la prova pilot. Motor d’anàlisi 7. La numeració diferencia el flux de cinc passos de les versions 2.x.

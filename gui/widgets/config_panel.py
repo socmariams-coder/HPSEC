@@ -571,8 +571,9 @@ class ConfigPanel(QWidget):
 
         # Info
         info = QLabel(
-            "Nota: Afegir/eliminar carpetes de dades i clicar 'Guardar'.\n"
-            "Després clicar 'Actualitzar' al Dashboard per veure les noves seqüències."
+            "Les rutes només es desen a hpsec_local.json d’aquesta instal·lació. "
+            "Si deixes el registre buit, s’utilitzarà REGISTRY de la primera carpeta. "
+            "Desa els canvis i actualitza la cua de treball."
         )
         info.setStyleSheet("color: #666; font-style: italic;")
         info.setWordWrap(True)
@@ -882,50 +883,24 @@ class ConfigPanel(QWidget):
         """Escriu els valors al ConfigManager i guarda."""
         cfg = get_config()
 
-        # Escriure tots els widgets simples
+        # Evitar que l'arrodoniment dels controls reescrigui paràmetres no editats.
+        current = self._capture_current_values()
         for key, widget in self._widgets.items():
-            if key.startswith("__"):
-                continue  # Skip special widgets
-            keys = key.split(".")
-
-            if isinstance(widget, QDoubleSpinBox):
-                cfg.set(*keys, widget.value())
-            elif isinstance(widget, QSpinBox):
-                cfg.set(*keys, widget.value())
-            elif isinstance(widget, QComboBox):
-                cfg.set(*keys, widget.currentText())
-            elif isinstance(widget, QCheckBox):
-                cfg.set(*keys, widget.isChecked())
-            elif isinstance(widget, QLineEdit):
-                text = widget.text().strip()
-                if text:
-                    cfg.set(*keys, text)
-
-        # Llista de carpetes de dades
-        folders = [self.data_folders_list.item(i).text()
-                   for i in range(self.data_folders_list.count())]
-        cfg.set("paths", "data_folders", folders)
-
-        # Widgets especials
-        cfg.set_section("time_fractions", self.fractions_editor.save())
-        cfg.set_section("timeout_zones", self.timeout_zones_editor.save())
-        cfg.set_section("wavelengths", self.wl_selector.save())
-        cfg.set("blank_injections", "patterns", self.blank_patterns.save())
-        cfg.set("control_injections", "patterns", self.control_patterns.save())
-
-        # Patrons de referència — actualitzar només patterns, mantenir la resta
-        for attr, config_key in [
-            ("pr_c_patterns", "PATRÓ_REF_C"),
-            ("pr_i_patterns", "PATRÓ_REF_I"),
-            ("pr_n_patterns", "PATRÓ_REF_N"),
-        ]:
-            existing = cfg.get("sample_types", config_key, default={})
-            existing["patterns"] = getattr(self, attr).save()
-            cfg.set("sample_types", config_key, existing)
+            if key.startswith("__") or current.get(key) == self._original_values.get(key):
+                continue
+            if key == "paths.data_folders":
+                value = [widget.item(i).text() for i in range(widget.count())]
+            elif isinstance(widget,(TimeFractionsEditor,TimeoutZonesEditor,WavelengthSelector,PatternListEditor)):
+                value = widget.save()
+            elif isinstance(widget,QLineEdit):
+                value = widget.text().strip()
+            else:
+                value = current[key]
+            cfg.set(*key.split("."),value)
 
         if cfg.save():
             self._original_values = self._capture_current_values()
-            self.main_window.set_status("Configuració guardada a hpsec_config.json", 3000)
+            self.main_window.set_status("Configuració desada", 3000)
 
             if mark_stale:
                 QMessageBox.information(
@@ -936,7 +911,7 @@ class ConfigPanel(QWidget):
             else:
                 QMessageBox.information(
                     self, "Configuració Guardada",
-                    f"Configuració guardada a:\n{cfg.config_path}"
+                    "Fitxers actualitzats\n" + "\n".join(cfg.saved_files)
                 )
             self.config_changed.emit()
         else:
@@ -954,12 +929,14 @@ class ConfigPanel(QWidget):
         reply = QMessageBox.question(
             self, "Confirmar",
             "Vols restaurar tots els valors per defecte?\n"
-            "Nota: Les fraccions temporals del fitxer JSON es mantindran.",
+            "Es mantindran les rutes i les preferències locals.",
             QMessageBox.Yes | QMessageBox.No
         )
         if reply == QMessageBox.Yes:
             cfg = get_config()
-            cfg.reset_to_defaults()
+            if not cfg.reset_to_defaults():
+                QMessageBox.warning(self, "Error", "No s’han pogut restaurar els valors.")
+                return
             cfg.reload()
             self._apply_config_to_ui(cfg)
             self._original_values = self._capture_current_values()

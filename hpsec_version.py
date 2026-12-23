@@ -6,7 +6,7 @@ Versió centralitzada de l'HPSEC Suite.
 Tots els mòduls, informes i metadades importen d'aquí.
 """
 
-SUITE_VERSION = "3.0.0-rc.1"
+SUITE_VERSION = "3.0.0-rc.1.1"
 SUITE_NAME = "HPSEC Suite"
 SUITE_FULL = f"{SUITE_NAME} v{SUITE_VERSION}"
 
