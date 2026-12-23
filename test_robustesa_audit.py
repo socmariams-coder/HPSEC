@@ -232,6 +232,14 @@ def test_volum_default_per_mode():
 
 
 # ---------------------------------------------------------------------------
+def test_integracio_local():
+    import unittest
+    import test_khp_local
+    suite = unittest.defaultTestLoader.loadTestsFromModule(test_khp_local)
+    result = unittest.TextTestRunner().run(suite)
+    check(f"Integració local KHP ({result.testsRun} proves)",result.testsRun>0 and result.wasSuccessful())
+
+
 def test_khp_alignment_checks():
     """#15/A: la comprovació d'alineació del KHP avisa si els pics són massa
     amples (degradació) o si el shift DOC↔254 és inconsistent (pic mal detectat)."""
@@ -1542,12 +1550,8 @@ def test_restore_original_delay_308():
 
 
 def test_quantificacio_khp_309_recta_activa():
-    """Quantificació REAL (11/12): KHP2 (2 ppm) de la 309 amb la recta activa de veritat
-    (CAL_20260626_092621_DIRECT, règim inicial: rf 793,9, intercept 28,88, 400 µL)
-    sobre l'àrea total del DOC. Avui dona 11,48 ppm (R1, àrea 3.675): INCORRECTE — la
-    309 és del règim nou (guany ×~5) i no té recta pròpia. FALLADA CONEGUDA fins que
-    hi hagi calibració per règim: el test fixa 11,48 i avisa si canvia. Còpia."""
-    print("\n[quantificació KHP 309] recta activa real (fallada coneguda)")
+    """309 · Àrea local nativa de KHP2, sense recta de règim compatible."""
+    print("[quantificació KHP 309] límits locals, sense publicar ppm")
     if not os.path.isdir(os.path.join(DADES3, "309_SEQ")):
         _sense_dades("quantificació KHP 309")
         return
@@ -1565,7 +1569,7 @@ def test_quantificacio_khp_309_recta_activa():
               and res["curve_context"]["status"]=="blocked")
         control = res["samples_grouped"]["KHP2"]["quantification"]
         check("Pic Direct KHP2 i cap ppm del cromatograma", control["concentration_ppm_direct"] is None
-              and abs(control["khp_control"]["peak_area"] - 3340.19)<0.02)
+              and abs(control["khp_control"]["peak_area"] - 3274.97917)<0.02)
 
 
 def test_salt_linia_base():
@@ -2151,10 +2155,29 @@ def test_regla3_processar_tot_igual_que_etapes():
             with _GuiSession(seq) as g:
                 pp = g.open_seq()
                 if mode == "etapes":
-                    for i in range(4):
+                    for i in (0, 1):
                         pp.tab_widget.setCurrentIndex(i)
                         g.pump(1)
-                        pp._on_action_clicked()
+                        check(f"309: botó {i+1} disponible", pp.action_btn.isEnabled() and not pp.action_btn.isHidden())
+                        pp.action_btn.click()
+                        g.pump(3)
+                        check(f"309: etapa {i+1} executada", pp.tab_states[i] in ("ok","warning"))
+                    # En els cinc passos l'anàlisi arrenca des de Verificar.
+                    # Prémer «Executar» dins la pestanya interna 2 demanaria
+                    # tornar a Verificar, sense arribar a obrir Revisar.
+                    pp.request_review()
+                    g.pump(3)
+                    opened = pp.review_view is not None and not pp.review_view.isHidden()
+                    check("309: Revisar s'obre després de l'anàlisi automàtica", opened)
+                    check("309: senyals resolts abans de quantificar", pp.pending_signals()==0)
+                    if opened:
+                        pp.review_view.forward.click()
+                        g.pump(1)
+                        check("309: Revisar obre Quantificar", pp.tab_widget.currentIndex()==3)
+                        # La prova del controlador reprodueix el pas de Processar tot.
+                        # Sense recta de règim no s'ha de poder aplicar cap recta manualment.
+                        check("309: Quantificar bloquejat sense recta", not pp.quantify_panel._apply_btn.isEnabled())
+                        pp._execute_stage(3)
                         g.pump(3)
                 else:
                     pp.process_all_btn.click()
@@ -2713,12 +2736,11 @@ def test_hplc_seq_desplacat_des_del_manifest():
     import hpsec_import as hi
     from hpsec_calibrate import calibrate_from_import
     print("\n[1-HPLC-SEQ desplaçat] 287_BP i 291 carregades des del manifest (còpies)")
-    # (n injeccions, data instrument, t_254 KHP, t_DOC KHP R1/R2, àrea KHP R1/R2) — codi de 86b4380
-    ref = {"287_SEQ_BP": (42, "2026-01-29", 1.091, (3.95, 4.0), (139.643, 140.059)),
-           "291_SEQ": (19, "2026-02-17", 20.878, (21.8125, 22.6), (606.128, 625.186))}
+    # Referències de la integració local contrastades amb injeccions.csv.
+    ref = {"287_SEQ_BP": (42, "2026-01-29"), "291_SEQ": (19, "2026-02-17")}
     logging.disable(logging.WARNING)
     try:
-        for n, (n_inj, data, t254, tdoc, area) in ref.items():
+        for n, (n_inj, data) in ref.items():
             with _SandboxSeq(n) as seq:
                 m = hi.import_from_manifest(seq, load_data=False)
                 if m.get("data_deferred"):
@@ -2729,12 +2751,20 @@ def test_hplc_seq_desplacat_des_del_manifest():
                       len(pos) == n_inj and all(p is not None for p in pos))
                 check("%s: data d'adquisició de l'instrument %s" % (n, hi.read_master_acquisition_start(seq)),
                       hi.read_master_acquisition_start(seq) == data)
-                k = calibrate_from_import(m).get("khp_data_direct") or {}
-                reps = k.get("replicas") or []
-                got = [(round(r.get("t_dad_max") or -1, 3), r.get("t_doc_max"), round(r.get("area") or 0, 3)) for r in reps]
-                check("%s KHP%s: 254 / DOC / àrea %s = referència" % (n, k.get("conc_ppm"), got),
-                      got == [(t254, tdoc[i], area[i]) for i in range(2)])
+                def evidence(raw):
+                    entry = calibrate_from_import(raw, preview=True)["registered_calibrations"][0]
+                    return [p["local_khp"] for p in entry["direct_peaks"]]
+                peaks = evidence(m)
+                check(n+" dues rèpliques amb traçabilitat", len(peaks)==2)
+                if n=="287_SEQ_BP":
+                    check(n+" R1 exclosa per recàrrega", peaks[0]["blocked"] and "Recàrrega" in peaks[0]["reason"])
+                    check(n+" R2 temps 254, DOC i àrea local", not peaks[1]["blocked"] and
+                          abs(peaks[1]["lag"]-2.90855)<1e-5 and abs(peaks[1]["doc"]["area"]-139.23583333333335)<1e-8)
+                else:
+                    print("Rellotge de la 291", [p["reason"] for p in peaks])
+                    check(n+" cap àrea amb eix temporal invàlid", all(p["blocked"] and p["reason"]=="Rellotge TOC sense resolució suficient" and not (p.get("doc") or {}).get("area") for p in peaks))
                 r = hi.import_sequence(seq)
+                check(n+" mateix resultat KHP en reimportar", evidence(r)==peaks)
                 pos_r = [x.get("t_hplc") for x in (r.get("bp_alignment") or {}).get("per_injection") or []]
                 check("%s: mateixes posicions que la reimportació" % n, pos == pos_r)
     finally:
@@ -2826,8 +2856,8 @@ def test_qc_linia_base_verificar():
           len(res["rows"]) == len(ref) == 6 and n_eq == n_tot)
     check("309: sense ppm publicades, escala local del pic de 2 ppm",
           all(r.get("ppm_regla_avui") is None and r.get("ppm_mediana_previ") is None for r in res["rows"])
-          and abs(res["seq"]["k_area_per_ppm"]-3340.190486/2)<0.01
-          and abs(res["rows"][0]["deriva_qc_ppm_eq"]-1.6464)<0.001)
+          and abs(res["seq"]["k_area_per_ppm"]-3274.97917/2)<0.01
+          and abs(res["rows"][0]["deriva_qc_ppm_eq"]-1.6792)<0.001)
     check("309: avís de deriva a la MQ R1; IC mediana %s ppb (2-TOC)"
           % res["resum"]["ic_mediana_ppb"],
           res["rows"][0]["avis_deriva"] and not res["rows"][0]["avis_incertesa"]
@@ -2878,7 +2908,7 @@ if __name__ == "__main__":
               test_load_manifest_corrupt,
               test_volume_assumed_anomaly,
               test_volum_default_per_mode,
-              test_khp_alignment_checks,
+              test_khp_alignment_checks, test_integracio_local,
               test_khp_measured_delay_recorded,
               test_no_np_trapz_in_production,
               test_303_analyze_ok,

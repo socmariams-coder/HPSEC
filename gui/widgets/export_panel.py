@@ -1,1056 +1,180 @@
-"""
-HPSEC Suite - Export Panel (Pas 6: Exportar)
-=============================================
-
-Panel d'exportació de resultats amb principis FAIR.
-
-Contingut:
-- Resum pre-exportació: comptadors (N mostres, M excloses, K avisos)
-- Lliurament: dataset FAIR (results_SEC.csv + traces/ + datapackage.json +
-  README), sempre; opcionalment informe PDF i empaquetat ZIP. El datapackage
-  substitueix els antics Excels/SUMMARY/metadata.json (per això ja no hi ha
-  checkboxes de contingut: no prometem fitxers que no s'escriuen).
-- Secció FAIR: metadades de traçabilitat (fingerprints, calibració)
-- Destí: carpeta externa (SharePoint/OneDrive/local) o ZIP
-- Escriu review_result.json per al dashboard
-"""
-
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QFrame, QScrollArea, QMessageBox, QProgressBar,
-    QGroupBox, QCheckBox, QGridLayout, QFileDialog, QLineEdit,
-)
-from PySide6.QtCore import Qt, Signal, QThread
-
-import json as _json
-import logging
-import os
-
+"""Pas 5. Informe HTML de la seqüència. Obrir o canviar de pestanya no desa."""
 from pathlib import Path
-
-logger = logging.getLogger(__name__)
-
-from hpsec_export import (
-    create_export_zip,
-    DEFAULT_EXPORT_CONFIG,
-)
-from gui.widgets.styles import (
-    COLOR_SUCCESS, COLOR_WARNING, COLOR_ERROR,
-    apply_panel_layout
-)
-
-
-class GenerateWorker(QThread):
-    """Worker per generar resultats en background."""
-    progress = Signal(int, str)
-    finished = Signal(dict)
-    error = Signal(str)
-
-    def __init__(self, samples_grouped, seq_path, calibration_data, mode, config,
-                 generate_pdf=False,
-                 export_zip=False,
-                 custom_output_dir=None):
-        super().__init__()
-        self.samples_grouped = samples_grouped
-        self.seq_path = seq_path
-        self.calibration_data = calibration_data
-        self.mode = mode
-        self.config = config
-        self.generate_pdf = generate_pdf
-        self.export_zip = export_zip
-        self.custom_output_dir = custom_output_dir
-
-    def run(self):
-        try:
-            config = self.config or DEFAULT_EXPORT_CONFIG
-            results = {"excel_files": None, "summary": None, "errors": []}
-
-            # Identitat de seqüència per al SUMMARY (permet concatenar seqs a fora)
-            seq_name = Path(self.seq_path).name if self.seq_path else ""
-            seq_date = ""
-            try:
-                from hpsec_import import load_manifest
-                _m = load_manifest(self.seq_path) or {}
-                seq_date = (_m.get("sequence", {}) or {}).get("date", "") or _m.get("date", "")
-            except Exception:
-                pass
-
-            def progress_cb(pct, msg):
-                self.progress.emit(pct, msg)
-
-            # Carpeta de lliurament. El lliurament és el dataset FAIR + el PDF;
-            # cap Excel (redundants amb el dataset). El datapackage.json és el
-            # manifest/diccionari (substitueix SUMMARY.* i metadata.json).
-            if self.custom_output_dir:
-                resultats_path = self.custom_output_dir
-            else:
-                resultats_path = str(Path(self.seq_path) / "RESULTATS")
-            Path(resultats_path).mkdir(parents=True, exist_ok=True)
-
-            # Dataset FAIR (Frictionless Data Package) → RESULTATS/
-            # CSV nets + datapackage.json (esquema+provenança+metadata) + README,
-            # tot en anglès. És el lliurament per a anàlisi externa (open data).
-            self.progress.emit(92, "Generant dataset FAIR (open data)...")
-            try:
-                from hpsec_fair import generate_data_package
-                net_delay = None
-                try:
-                    from hpsec_import import load_manifest
-                    from hpsec_delay import read_current_delay
-                    _m = load_manifest(self.seq_path) or {}
-                    _mfp = (_m.get("master_file", {}) or {}).get("path")
-                    if _mfp:
-                        if not os.path.isabs(_mfp):
-                            _mfp = os.path.join(self.seq_path, os.path.basename(_mfp))
-                        net_delay = read_current_delay(_mfp)
-                except Exception:
-                    pass
-                results["fair"] = generate_data_package(
-                    self.samples_grouped, resultats_path, mode=self.mode,
-                    calibration_data=self.calibration_data, config=config,
-                    seq_name=seq_name, seq_date=seq_date, net_delay_min=net_delay,
-                    seq_path=self.seq_path)
-            except Exception as e:
-                results["errors"].append(f"FAIR dataset: {e}")
-
-            # PDF analysis report
-            if self.generate_pdf:
-                self.progress.emit(90, "Generant PDF anàlisi...")
-                try:
-                    from hpsec_reports import generate_analysis_report
-                    report_data = {
-                        "samples_grouped": self.samples_grouped,
-                        "method": self.mode,
-                        "seq_path": self.seq_path,
-                        "seq_name": Path(self.seq_path).name,
-                        "success": True,
-                    }
-                    # output_path = destí d'exportació (RESULTATS/ o carpeta triada),
-                    # perquè el PDF NO caigui sempre a CHECK/ i segueixi el lliurament
-                    pdf_path = generate_analysis_report(
-                        self.seq_path, output_path=resultats_path,
-                        analysis_data=report_data
-                    )
-                    results["pdf_report"] = pdf_path
-                except Exception as e:
-                    results["errors"].append(f"PDF report: {e}")
-
-            # ZIP packaging
-            if self.export_zip:
-                self.progress.emit(95, "Creant ZIP...")
-                try:
-                    seq_name = Path(self.seq_path).name
-                    zip_path = str(Path(resultats_path) / f"{seq_name}_HPSEC_EXPORT.zip")
-                    create_export_zip(resultats_path, zip_path)
-                    results["zip_path"] = zip_path
-                except Exception as e:
-                    results["errors"].append(f"ZIP: {e}")
-
-            self.progress.emit(100, "Completat")
-            self.finished.emit(results)
-
-        except Exception as e:
-            self.error.emit(str(e))
+from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,
+                                QFileDialog,QMessageBox)
+from PySide6.QtCore import QUrl,Signal,Qt
+from PySide6.QtGui import QDesktopServices
+from hpsec_sequence_report import current_report,destination,regenerate,level_on_disk,STEPS
+from hpsec_workflow import same_sequence
 
 
 class ExportPanel(QWidget):
-    """Panel d'exportació de resultats (Pas 6: Exportar)."""
+    export_completed=Signal(dict)
 
-    export_completed = Signal(dict)
-
-    def __init__(self, main_window):
+    def __init__(self,main_window):
         super().__init__()
-        self.main_window = main_window
-        self.worker = None
-        self._current_method = "COLUMN"
-        self._current_seq_path = ""
-        self._current_sample_names = []
-        self._auto_generated = False
-        self._populated_seq = ""
-        self._export_worker = None
-        self._export_temp_dir = None
-        self._export_zip_path = None
+        self.main_window=main_window
+        self.worker=self._export_worker=None
+        self._current_seq_path=""
+        box=QVBoxLayout(self)
+        box.setContentsMargins(30,26,30,30)
+        box.setSpacing(16)
+        title=QLabel("Informe de seqüència")
+        title.setStyleSheet("font-size:23px;font-weight:600;color:#163750")
+        box.addWidget(title)
+        self.summary=QLabel()
+        self.summary.setStyleSheet("background:#163b51;color:white;padding:16px;border-radius:6px;font-size:15px")
+        self.balance=QLabel()
+        self.balance.setWordWrap(True)
+        self.balance.setStyleSheet("background:#e2f2ef;color:#07594e;padding:16px;font-size:15px")
+        self.summary.setWordWrap(True)
+        box.addWidget(self.summary)
+        box.addWidget(self.balance)
+        self.location=QLabel()
+        self.location.setWordWrap(True)
+        box.addWidget(self.location)
+        actions=QHBoxLayout()
+        self.open_btn=QPushButton("Obrir informe")
+        self.open_btn.setObjectName("primary")
+        self.open_btn.clicked.connect(self.open_report)
+        self.copy_btn=QPushButton("Desar una còpia…")
+        self.copy_btn.clicked.connect(self.save_copy)
+        self.generate_btn=QPushButton("Actualitzar informe")
+        self.generate_btn.clicked.connect(lambda:self._run_generate())
+        for btn in (self.open_btn,self.copy_btn,self.generate_btn):
+            actions.addWidget(btn)
+        actions.addStretch()
+        box.addLayout(actions)
+        self.status=QLabel()
+        self.status.setWordWrap(True)
+        box.addWidget(self.status)
+        for label in (self.summary,self.balance,self.location,self.status):
+            label.setTextFormat(Qt.PlainText)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.fair_btn=QPushButton("Desar dades i traces…")
+        self.fair_btn.clicked.connect(self.save_data)
+        box.addStretch()
+        box.addWidget(QLabel("Dades per a anàlisi externa · Opcional"))
+        box.addWidget(self.fair_btn,0,Qt.AlignLeft)
 
-        self._setup_ui()
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.populate()
 
-    def _setup_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(8, 8, 8, 8)
-        main_layout.setSpacing(0)
-
-        # Scrollable content
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        content = QWidget()
-        self.content_layout = QVBoxLayout(content)
-        self.content_layout.setContentsMargins(0, 0, 0, 0)
-        self.content_layout.setSpacing(12)
-        scroll.setWidget(content)
-
-        _GRP_STYLE = """
-            QGroupBox {
-                font-weight: bold; font-size: 11px; color: #2c3e50;
-                border: 1px solid #d5dbdb; border-radius: 6px;
-                margin-top: 8px; padding-top: 18px;
-                background-color: #fafafa;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin; left: 12px; padding: 0 4px;
-            }
-        """
-
-        # === HEADER / SUMMARY ===
-        self.header_label = QLabel()
-        self.header_label.setTextFormat(Qt.RichText)
-        self.header_label.setWordWrap(True)
-        self.header_label.setStyleSheet(
-            "font-size: 12px; color: #2c3e50; padding: 6px 10px;"
-            "background: #fff; border: 1px solid #e0e0e0; border-radius: 6px;"
-        )
-        self.content_layout.addWidget(self.header_label)
-        from .studio import text,button,card
-        self.preflight,pre=card(14)
-        pre.addWidget(text("REVISIÓ ABANS D’EXPORTAR","section"))
-        self.doc_totals=text("","title",True)
-        self.doc_state=text("","sub",True)
-        pre.addWidget(self.doc_totals)
-        pre.addWidget(self.doc_state)
-        pre.addWidget(button("Tornar a Revisar",lambda:self.main_window.show_review(),"quiet","queue"),0,Qt.AlignLeft)
-        self.content_layout.addWidget(self.preflight)
-
-        # =================================================================
-        # PART 1: RESULTATS GENERATS (auto-generació)
-        # =================================================================
-        self.results_frame = QFrame()
-        self.results_frame.setStyleSheet("""
-            QFrame {
-                background-color: #f0f9f0;
-                border: 1px solid #b8e0b8;
-                border-radius: 8px;
-            }
-        """)
-        results_layout = QVBoxLayout(self.results_frame)
-        results_layout.setContentsMargins(16, 12, 16, 12)
-        results_layout.setSpacing(4)
-
-        self.results_status_label = QLabel()
-        self.results_status_label.setTextFormat(Qt.RichText)
-        self.results_status_label.setWordWrap(True)
-        self.results_status_label.setStyleSheet(
-            "font-size: 12px; color: #2c3e50; border: none; background: transparent;"
-        )
-        results_layout.addWidget(self.results_status_label)
-
-        self.results_path_label = QLabel()
-        self.results_path_label.setTextFormat(Qt.RichText)
-        self.results_path_label.setWordWrap(True)
-        self.results_path_label.setStyleSheet(
-            "font-size: 10px; color: #7f8c8d; border: none; background: transparent;"
-        )
-        results_layout.addWidget(self.results_path_label)
-
-        self.results_frame.setVisible(False)
-        self.content_layout.addWidget(self.results_frame)
-
-        # =================================================================
-        # PART 2: EXPORT ADDICIONAL
-        # =================================================================
-        export_group = QGroupBox("Export addicional")
-        export_group.setStyleSheet(_GRP_STYLE)
-        export_layout = QVBoxLayout(export_group)
-        export_layout.setContentsMargins(12, 8, 12, 8)
-        export_layout.setSpacing(6)
-
-        export_hint = QLabel("Selecciona contingut i destí per exportar a una altra carpeta o ZIP.")
-        export_hint.setStyleSheet("color: #7f8c8d; font-size: 10px; font-style: italic;")
-        export_hint.setWordWrap(True)
-        export_layout.addWidget(export_hint)
-
-        # --- Contingut ---
-        content_label = QLabel("Contingut")
-        content_label.setStyleSheet("font-weight: bold; font-size: 10px; color: #5D6D7E; margin-top: 2px;")
-        export_layout.addWidget(content_label)
-
-        # El lliurament és SEMPRE el dataset FAIR (open data). Els Excels/SUMMARY/
-        # metadata.json separats es van substituir pel datapackage.json (manifest
-        # + diccionari + provenança), per tant aquí no hi ha opcions de contingut:
-        # només si s'hi afegeix l'informe PDF. (Abans hi havia checkboxes
-        # —Excels, SUMMARY, RAW, PROCESSED, CSV, metadata— que NO generaven res;
-        # eliminades perquè la UI no prometi fitxers que no s'escriuen.)
-        fair_desc = QLabel(
-            "Sempre: <b>dataset FAIR</b> — results_SEC.csv + traces/ + "
-            "datapackage.json + README."
-        )
-        fair_desc.setTextFormat(Qt.RichText)
-        fair_desc.setWordWrap(True)
-        fair_desc.setStyleSheet("color: #5D6D7E; font-size: 11px;")
-        export_layout.addWidget(fair_desc)
-
-        pdf_row = QHBoxLayout()
-        self.exp_pdf_check = QCheckBox("Afegir informe PDF")
-        self.exp_pdf_check.setChecked(False)
-        self.exp_pdf_check.setToolTip("REPORT_Analysis amb cromatogrames i estadístiques")
-        pdf_row.addWidget(self.exp_pdf_check)
-        pdf_row.addStretch()
-        export_layout.addLayout(pdf_row)
-
-        # --- Separador visual ---
-        exp_sep = QFrame()
-        exp_sep.setFixedHeight(1)
-        exp_sep.setStyleSheet("background-color: #d5dbdb;")
-        export_layout.addWidget(exp_sep)
-
-        # --- Destí ---
-        dest_label = QLabel("Destí")
-        dest_label.setStyleSheet("font-weight: bold; font-size: 10px; color: #5D6D7E; margin-top: 2px;")
-        export_layout.addWidget(dest_label)
-
-        # Carpeta
-        dest_folder_row = QHBoxLayout()
-        self.dest_folder_radio = QCheckBox("Carpeta:")
-        self.dest_folder_radio.setChecked(False)
-        dest_folder_row.addWidget(self.dest_folder_radio)
-        self.dest_path_edit = QLineEdit()
-        self.dest_path_edit.setPlaceholderText("Selecciona carpeta (SharePoint, OneDrive, local...)")
-        self.dest_path_edit.setReadOnly(True)
-        self.dest_path_edit.setEnabled(False)
-        self.dest_path_edit.setStyleSheet(
-            "font-size: 11px; padding: 4px 8px; border: 1px solid #d5dbdb; border-radius: 4px;"
-        )
-        dest_folder_row.addWidget(self.dest_path_edit, 1)
-        self.dest_browse_btn = QPushButton("Seleccionar...")
-        self.dest_browse_btn.setStyleSheet(
-            "font-size: 11px; padding: 4px 12px; border: 1px solid #2980B9;"
-            "border-radius: 4px; color: #2980B9;"
-        )
-        self.dest_browse_btn.setEnabled(False)
-        self.dest_browse_btn.clicked.connect(self._browse_dest_folder)
-        dest_folder_row.addWidget(self.dest_browse_btn)
-        export_layout.addLayout(dest_folder_row)
-
-        # ZIP
-        zip_row = QHBoxLayout()
-        self.dest_zip_radio = QCheckBox("ZIP:")
-        self.dest_zip_radio.setChecked(False)
-        zip_row.addWidget(self.dest_zip_radio)
-        self.zip_path_edit = QLineEdit()
-        self.zip_path_edit.setPlaceholderText("Nom del fitxer ZIP...")
-        self.zip_path_edit.setReadOnly(True)
-        self.zip_path_edit.setEnabled(False)
-        self.zip_path_edit.setStyleSheet(
-            "font-size: 11px; padding: 4px 8px; border: 1px solid #d5dbdb; border-radius: 4px;"
-        )
-        zip_row.addWidget(self.zip_path_edit, 1)
-        self.zip_browse_btn = QPushButton("Seleccionar...")
-        self.zip_browse_btn.setStyleSheet(
-            "font-size: 11px; padding: 4px 12px; border: 1px solid #2980B9;"
-            "border-radius: 4px; color: #2980B9;"
-        )
-        self.zip_browse_btn.setEnabled(False)
-        self.zip_browse_btn.clicked.connect(self._browse_zip_dest)
-        zip_row.addWidget(self.zip_browse_btn)
-        export_layout.addLayout(zip_row)
-
-        # Toggle destí
-        def _toggle_folder(checked):
-            self.dest_path_edit.setEnabled(checked)
-            self.dest_browse_btn.setEnabled(checked)
-        def _toggle_zip(checked):
-            self.zip_path_edit.setEnabled(checked)
-            self.zip_browse_btn.setEnabled(checked)
-        self.dest_folder_radio.toggled.connect(_toggle_folder)
-        self.dest_zip_radio.toggled.connect(_toggle_zip)
-
-        # Botó exportar
-        exp_btn_row = QHBoxLayout()
-        exp_btn_row.addStretch()
-        self.export_btn = QPushButton("Exportar")
-        self.export_btn.setObjectName("primary")
-        self.export_btn.clicked.connect(self._run_export)
-        exp_btn_row.addWidget(self.export_btn)
-        exp_btn_row.addStretch()
-        export_layout.addLayout(exp_btn_row)
-
-        self.export_progress = QProgressBar()
-        self.export_progress.setVisible(False)
-        self.export_progress.setMaximum(100)
-        export_layout.addWidget(self.export_progress)
-
-        self.export_status_label = QLabel("")
-        self.export_status_label.setAlignment(Qt.AlignCenter)
-        self.export_status_label.setStyleSheet("color: #2c3e50; font-size: 11px;")
-        self.export_status_label.setVisible(False)
-        export_layout.addWidget(self.export_status_label)
-
-        self.content_layout.addWidget(export_group)
-
-        # =================================================================
-        # TRAÇABILITAT FAIR (read-only info)
-        # =================================================================
-        fair_group = QGroupBox("Traçabilitat (FAIR)")
-        fair_group.setStyleSheet(_GRP_STYLE.replace("#fafafa", "#f8f9fa"))
-        fair_layout = QVBoxLayout(fair_group)
-        fair_layout.setContentsMargins(12, 8, 12, 8)
-
-        self.fair_info = QLabel()
-        self.fair_info.setWordWrap(True)
-        self.fair_info.setStyleSheet("color: #5D6D7E; font-size: 11px;")
-        fair_layout.addWidget(self.fair_info)
-
-        self.content_layout.addWidget(fair_group)
-
-        # --- Progrés auto-generació (ocult, reutilitzat internament) ---
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setVisible(False)
-        self.progress_bar.setMaximum(100)
-        self.content_layout.addWidget(self.progress_bar)
-
-        self.status_label = QLabel("")
-        self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setStyleSheet("color: #2c3e50; font-size: 11px;")
-        self.status_label.setVisible(False)
-        self.content_layout.addWidget(self.status_label)
-
-        # Placeholder per compatibilitat (generate_btn i paths_label usats internament)
-        self.generate_btn = QPushButton()
-        self.generate_btn.setVisible(False)
-        self.paths_label = QLabel()
-        self.paths_label.setVisible(False)
-
-        self.content_layout.addStretch()
-
-        main_layout.addWidget(scroll)
-
-    # ------------------------------------------------------------------
-    # Populate from data
-    # ------------------------------------------------------------------
-
-    def populate(self, processed_data):
-        """Omple el panel amb les dades processades."""
-        if not processed_data:
-            return
-
-        samples_grouped = processed_data.get("samples_grouped", {})
-        summary = processed_data.get("summary", {})
-        method = processed_data.get("method", "COLUMN")
-        seq_name = processed_data.get("seq_name", "")
-        seq_path = processed_data.get("seq_path", "")
-        is_bp = method.upper() == "BP"
-
-        self._populated_seq = seq_path or seq_name
-        self._auto_generated = False
-
-        # Separate categories
-        regular = {}
-        light = {}
-        khp = {}
-        for name, data in samples_grouped.items():
-            if data.get("analysis_type") == "khp" or data.get("sample_type")=="KHP":
-                khp[name] = data
-            elif (data.get("analysis_type") == "light"
-                  or data.get("sample_type") in ("BLANK", "CONTROL")):
-                light[name] = data
+    def populate(self,processed_data=None):
+        seq=self.main_window.seq_path
+        self._current_seq_path=seq or ""
+        ready=bool(seq and current_report(seq))
+        self.fair_btn.setEnabled(False)
+        self.balance.setVisible(ready)
+        self.open_btn.setEnabled(ready)
+        self.copy_btn.setEnabled(ready)
+        self.generate_btn.setEnabled(bool(seq))
+        self.location.setText(str(destination(seq)) if seq else "")
+        if ready:
+            level=level_on_disk(seq)
+            from hpsec_decisions import read,folder
+            doc=read(folder(seq)/"review_result.json",{}) if level==5 else {}
+            from hpsec_version import processing_label
+            versions=doc.get("versions")
+            label="   ·   "+processing_label(versions) if versions else ""
+            self.summary.setText(f"{Path(seq).name}   ·   {STEPS[level-1]}   ·   {level}/5{label}")
+            n=doc.get("n_exported",0)
+            if n:
+                ok,prov=doc["n_confirmed"],doc["n_provisional"]
+                self.balance.setText(f"{n} mostres   ·   {ok} amb DOC final   ·   {prov} provisionals   ·   {n-ok-prov} sense ppm")
+            elif level==5:
+                self.balance.setText("Seqüència sense mostres ordinàries. Consulta els patrons i els controls a l’informe.")
             else:
-                regular[name] = data
-
-        n_injections = sum(
-            len(d.get("replicas", {})) for d in samples_grouped.values()
-        )
-
-        # --- HEADER ---
-        self._populate_header(
-            seq_name, method, summary, regular, light, khp, n_injections, is_bp,
-            processed_data,
-        )
-
-        self._preflight(processed_data)
-        # --- FAIR INFO ---
-        self._update_fair_info(processed_data)
-
-        self._current_method = method
-        self._current_seq_path = seq_path
-        self._current_sample_names = [
-            name for name, d in regular.items()
-            if d.get("analysis_type") != "khp"
-        ]
-
-        # Regla 3: mostrar el panell no genera res. El lliurament es genera amb
-        # el botó (o automàticament després de Quantificar, que és una etapa executada).
-
-        # --- PATHS ---
-        self._update_paths_label(seq_path)
-
-    def _populate_header(self, seq_name, method, summary, regular,
-                         light, khp, n_injections, is_bp, processed_data):
-        """Header compacte de 2 línies."""
-        n_blancs = sum(1 for d in light.values() if d.get("sample_type") == "BLANK")
-        n_controls = sum(1 for d in light.values() if d.get("sample_type") == "CONTROL")
-        n_invalid = sum(1 for d in regular.values() if d.get("sample_valid") is False)
-        n_errors = summary.get("with_anomalies", 0)
-
-        zone_totals = {}
-        for sample in processed_data.get("samples", []):
-            ti = sample.get("timeout_info") or {}
-            for zone, count in (ti.get("zone_summary") or {}).items():
-                zone_totals[zone] = zone_totals.get(zone, 0) + count
-        critical_zone = "BP_PEAK" if is_bp else "HS"
-        critical_count = zone_totals.get(critical_zone, 0)
-        if critical_count == 0:
-            to_verdict = f"<span style='color:{COLOR_SUCCESS}'>TO {critical_zone} lliure</span>"
+                self.balance.setText("Informe parcial. Les concentracions pendents de confirmació són provisionals.")
+            self.fair_btn.setEnabled(level==5 and n>0)
+            self.status.setText("L'informe conté les etapes desades. La còpia es pot consultar sense connexió.")
         else:
-            to_verdict = (f"<span style='color:{COLOR_ERROR}'>"
-                          f"TO {critical_zone} afectat ({critical_count})</span>")
+            self.summary.setText("Informe pendent d'actualització")
+            self.status.setText("Actualitza l'informe per incloure les darreres decisions desades.")
 
-        line1 = (
-            f"<b>{seq_name}</b> &nbsp;&middot;&nbsp; {method}"
-            f" &nbsp;&middot;&nbsp; {n_injections} inj"
-        )
-        parts2 = [f"<b>{len(regular)}</b> mostres"]
-        if n_blancs:
-            parts2.append(f"{n_blancs} blancs")
-        if n_controls:
-            parts2.append(f"{n_controls} controls")
-        if khp:
-            parts2.append(f"{len(khp)} KHP")
-        if n_invalid:
-            parts2.append(f"<span style='color:{COLOR_ERROR}'>{n_invalid} no vàlides</span>")
-        if n_errors:
-            parts2.append(f"<span style='color:{COLOR_WARNING}'>{n_errors} anomalies</span>")
-        parts2.append(to_verdict)
-        line2 = " &middot; ".join(parts2)
-
-        self.header_label.setText(f"{line1}<br>{line2}")
-
-    def _preflight(self,data):
-        from gui.models.decisions import snapshot
+    def save_data(self):
+        from hpsec_report_audit import export_data
+        seq=self.main_window.seq_path
+        if not seq or not current_report(seq):
+            self.populate()
+            return
+        dest=QFileDialog.getExistingDirectory(self,"Carpeta on crear el paquet de dades")
+        if not dest:
+            return
         try:
-            view=snapshot(data,self.main_window.seq_path)
-        except ValueError as exc:
-            self.doc_totals.setText("Cal revisar la seqüència")
-            self.doc_state.setText(str(exc))
-            return
-        from collections import Counter
-        counts=Counter()
-        for g in view["samples_grouped"].values():
-            if g.get("sample_type")!="SAMPLE":
-                continue
-            q=g.get("quantification") or {}
-            if q.get("valid") and q.get("concentration_ppm_direct") is not None:
-                counts["final"]+=1
-            elif q.get("provisional_ppm") is not None:
-                counts["preview"]+=1
-            elif q.get("decision")=="excluded" or g.get("skip_quantification") or g.get("exclude_from_quantification"):
-                counts["excluded"]+=1
-            else:
-                counts["pending"]+=1
-        self.doc_totals.setText(f"{counts['final']} amb ppm finals    ·    {counts['preview']} provisionals    ·    "
-                                f"{counts['pending']} pendents    ·    {counts['excluded']} excloses")
-        ctx=view.get("curve_context") or {}
-        self.doc_state.setText("  ·  ".join(filter(None,[ctx.get("regime_id"),ctx.get("id"),ctx.get("reason")
-            or ("Quantificació pendent" if view.get("quantification_pending") else ""),
-            "Les ppm provisionals no es publiquen com a finals."])))
-
-    def _update_fair_info(self, processed_data):
-        """Actualitza la secció FAIR amb metadades de traçabilitat."""
-        parts = []
-        try:
-            from hpsec_export import __version__ as export_version
-            parts.append(f"Format: <b>HPSEC Export v{export_version}</b> "
-                         "&nbsp;&middot;&nbsp; Encoding: UTF-8")
-        except Exception:
-            parts.append("Format: <b>HPSEC Export</b> &nbsp;&middot;&nbsp; Encoding: UTF-8")
-
-        method = processed_data.get("method", "?")
-        seq_name = processed_data.get("seq_name", "?")
-        parts.append(f"Seqüència: <b>{seq_name}</b> ({method})")
-
-        # Calibration info
-        cal_data = self.main_window.calibration_data
-        if cal_data and cal_data.get("success"):
-            khp_source = cal_data.get("khp_source", "?")
-            parts.append(f"Calibració: {khp_source}")
-
-        # Fingerprints
-        try:
-            from hpsec_config import get_config
-            fp = get_config().compute_config_fingerprint()
-            parts.append(f"Config fingerprint: <code>{fp}</code>")
-        except Exception:
-            pass
-        try:
-            from hpsec_calibrate import compute_calibration_fingerprint
-            cal_fp = compute_calibration_fingerprint()
-            parts.append(f"Calibració fingerprint: <code>{cal_fp}</code>")
-        except Exception:
-            pass
-
-        # Format dels CSV del dataset FAIR (sempre; no depèn de cap opció)
-        parts.append("Decimals: <code>.</code> (punt) &nbsp;&middot;&nbsp; "
-                     "Dates: <code>ISO 8601</code> &nbsp;&middot;&nbsp; "
-                     "Encoding CSV: <code>UTF-8</code>")
-
-        # Lliurament: dataset FAIR sempre; PDF i ZIP segons opcions
-        outputs = ["dataset FAIR"]
-        if self.exp_pdf_check.isChecked():
-            outputs.append("PDF")
-        if self.dest_zip_radio.isChecked():
-            outputs.append("ZIP")
-        parts.append("Lliurament: " + " + ".join(outputs))
-
-        self.fair_info.setText("<br>".join(parts))
-
-    # ------------------------------------------------------------------
-    # Generate results
-    # ------------------------------------------------------------------
-
-    def _update_paths_label(self, seq_path=None):
-        """Actualitza el label de paths amb la carpeta destí."""
-        if not seq_path:
-            seq_path = self._current_seq_path
-        if not seq_path:
-            return
-        dest = f"{seq_path}/RESULTATS"
-        self.paths_label.setText(
-            f"Dataset FAIR + PDF \u2192 {dest}/"
-        )
-
-    def _browse_dest_folder(self):
-        """Obre diàleg per seleccionar carpeta de destí."""
-        from gui.settings import recall_dir, remember_dir
-        # Última carpeta usada; si no, OneDrive/SharePoint; si no, la SEQ
-        start_dir = recall_dir("last_export_dir")
-        if not start_dir:
-            for candidate in [
-                os.path.expanduser("~/OneDrive - Universitat de Girona"),
-                os.path.expanduser("~/OneDrive"),
-                self._current_seq_path,
-            ]:
-                if candidate and os.path.isdir(candidate):
-                    start_dir = candidate
-                    break
-
-        folder = QFileDialog.getExistingDirectory(
-            self, "Selecciona carpeta de destí", start_dir
-        )
-        if folder:
-            remember_dir("last_export_dir", folder)
-            self.dest_path_edit.setText(folder)
-            self._update_paths_label()
-
-    def _auto_generate(self):
-        """Auto-genera resultats si encara no s'ha fet per aquesta seqüència."""
-        if self._auto_generated:
-            return
-        self._auto_generated = True
-        self._run_generate(silent=True)
-
-    def _run_generate(self, silent=False, seq_path=None, processed_data=None):
-        """Auto-genera el dataset FAIR + PDF a SEQ/RESULTATS/ (lliurament)."""
-        processed_data = processed_data or self.main_window.processed_data
-        if not processed_data:
-            if not silent:
-                QMessageBox.warning(self, "Avís", "No hi ha dades processades.")
-            return
-
-        samples_grouped = processed_data.get("samples_grouped", {})
-        if not samples_grouped:
-            if not silent:
-                QMessageBox.warning(self, "Avís", "No hi ha mostres per exportar.")
-            return
-
-        # Carpeta de la SEQ amb què es va llançar l'etapa (no la que estigui oberta ara)
-        seq_path = seq_path or processed_data.get("seq_path", "") or self.main_window.seq_path
-        if not seq_path:
-            if not silent:
-                QMessageBox.warning(self, "Avís", "No s'ha trobat el path de la seqüència.")
-            return
-
-        # v2.2.0: avisar si la quantificació encara està pendent
-        if processed_data.get("quantification_pending"):
-            if silent:
-                # En mode silent (auto-trigger), no procedim sense quantificar
-                logger.warning("_run_generate: quantification pending, skip silent export")
-                return
-            reply = QMessageBox.question(
-                self, "Quantificació pendent",
-                "L'anàlisi no ha aplicat encara la recta de calibració.\n\n"
-                "Els resultats exportats tindran ppm = '—' (valors buits).\n\n"
-                "Vols continuar igualment, o anar primer al pas Quantificar?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel)
-            if reply != QMessageBox.StandardButton.Yes:
-                # Saltar a Quantificar si està disponible
-                wizard = getattr(self.main_window, 'process_panel', None)
-                if wizard and hasattr(wizard, 'tab_widget'):
-                    try:
-                        wizard.tab_widget.setCurrentIndex(3)  # Quantificar
-                    except Exception:
-                        pass
-                return
-
-        method = processed_data.get("method", "COLUMN")
-        calibration_data = self.main_window.calibration_data
-
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
-        self.status_label.setVisible(True)
-        self.status_label.setText("Generant resultats...")
-
-        if self.worker is not None:
-            self.worker.wait()
-
-        # Auto-generació: dataset FAIR + PDF (gràfics + informe, per veure-ho
-        # sense obrir la Suite). El dataset FAIR es genera sempre.
-        from hpsec_workflow import export_groups
-        self.worker = GenerateWorker(
-            export_groups(processed_data), seq_path, calibration_data, method, None,
-            generate_pdf=True,
-            export_zip=False,
-            custom_output_dir=None,
-        )
-        self.worker.progress.connect(self._on_progress)
-        # La carpeta i les dades viatgen amb el worker: en acabar s'escriu a la SEQ
-        # amb què es va llançar, encara que el panell s'hagi poblat amb una altra.
-        self.worker.finished.connect(
-            lambda r, sp=seq_path, pd=processed_data: self._on_finished(r, sp, pd))
-        self.worker.error.connect(self._on_error)
-        self.worker.start()
-
-    def _on_progress(self, pct, msg):
-        self.progress_bar.setValue(pct)
-        self.status_label.setText(msg)
-
-    def _on_finished(self, results, seq_path=None, processed_data=None):
-        if self.worker is not None:
-            self.worker.wait()
-        self.progress_bar.setVisible(False)
-        self.status_label.setVisible(False)
-
-        errors = results.get("errors", [])
-        fair = results.get("fair", {}) or {}
-        n_s = fair.get("n_samples", 0)
-        seq_path = seq_path or self._current_seq_path
-
-        from hpsec_workflow import same_sequence
-        if not self._write_review_result(results, seq_path, processed_data):
-            errors = list(errors) + ["No s'ha pogut desar la revisió"]
-            results["errors"] = errors
-        if not same_sequence(seq_path, self.main_window.seq_path):
-            return
-        if errors:
-            self.results_status_label.setText(
-                f"<b>\u26a0 Lliurament incomplet ({n_s} mostres)</b> "
-                f"amb {len(errors)} error{'s' if len(errors) > 1 else ''}"
-            )
-            self.results_frame.setStyleSheet("""
-                QFrame {
-                    background-color: #fef9e7;
-                    border: 1px solid #f0d58c;
-                    border-radius: 8px;
-                }
-            """)
-        else:
-            self.results_status_label.setText(
-                f"<b>\u2714 Dataset FAIR + PDF generats ({n_s} mostres)</b>"
-            )
-            self.results_frame.setStyleSheet("""
-                QFrame {
-                    background-color: #f0f9f0;
-                    border: 1px solid #b8e0b8;
-                    border-radius: 8px;
-                }
-            """)
-
-        self.results_path_label.setText(
-            f"Dataset FAIR (results_SEC.csv + traces/ + datapackage.json) + PDF "
-            f"\u2192 <code>{seq_path}/RESULTATS/</code>"
-        )
-        self.results_frame.setVisible(True)
-
-        # Save charts from analyze panel — només si el panell d'Analitzar mostra la
-        # mateixa SEQ (si no, serien els gràfics d'una altra seqüència).
-        try:
-            analyze_panel = getattr(self.main_window, '_wizard_analyze_panel', None)
-            same_seq = os.path.normcase(os.path.abspath(str(seq_path or ""))) == \
-                os.path.normcase(os.path.abspath(str(self.main_window.seq_path or "")))
-            if not same_seq:
-                logger.info("Export: gràfics d'Analitzar no desats (el panell mostra una altra SEQ)")
-            elif analyze_panel and hasattr(analyze_panel, 'save_charts'):
-                analyze_panel.save_charts(seq_path)
-        except Exception as e:
-            logger.error(f"Error saving charts: {e}")
-
-        self.export_completed.emit(results)
-
-    def _on_error(self, error_msg):
-        self.progress_bar.setVisible(False)
-        self.status_label.setVisible(False)
-        self.results_status_label.setText(
-            f"<b>\u2718 Error generant resultats</b>"
-        )
-        self.results_frame.setStyleSheet("""
-            QFrame {
-                background-color: #fde8e8;
-                border: 1px solid #e0b8b8;
-                border-radius: 8px;
-            }
-        """)
-        self.results_frame.setVisible(True)
-        QMessageBox.critical(self, "Error", f"Error durant la generació:\n{error_msg}")
-
-    # ------------------------------------------------------------------
-    # Additional export
-    # ------------------------------------------------------------------
-
-    def _browse_zip_dest(self):
-        """Obre diàleg per seleccionar destí del fitxer ZIP."""
-        from gui.settings import recall_dir, remember_dir
-        seq_name = Path(self._current_seq_path).name if self._current_seq_path else "export"
-        default_name = f"{seq_name}_HPSEC_EXPORT.zip"
-
-        # Última carpeta usada; si no, OneDrive/SharePoint; si no, la SEQ
-        start_dir = recall_dir("last_zip_dir")
-        if not start_dir:
-            for candidate in [
-                os.path.expanduser("~/OneDrive - Universitat de Girona"),
-                os.path.expanduser("~/OneDrive"),
-                self._current_seq_path,
-            ]:
-                if candidate and os.path.isdir(candidate):
-                    start_dir = candidate
-                    break
-
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Desa fitxer ZIP", os.path.join(start_dir, default_name),
-            "ZIP (*.zip)"
-        )
-        if path:
-            remember_dir("last_zip_dir", os.path.dirname(path))
-            self.zip_path_edit.setText(path)
-
-    def _run_export(self):
-        """Exporta contingut seleccionat al destí triat (carpeta o ZIP)."""
-        processed_data = self.main_window.processed_data
-        if not processed_data:
-            QMessageBox.warning(self, "Avís", "No hi ha dades processades.")
-            return
-
-        samples_grouped = processed_data.get("samples_grouped", {})
-        if not samples_grouped:
-            QMessageBox.warning(self, "Avís", "No hi ha mostres per exportar.")
-            return
-
-        # Validar destí
-        use_folder = self.dest_folder_radio.isChecked()
-        use_zip = self.dest_zip_radio.isChecked()
-        if not use_folder and not use_zip:
-            QMessageBox.warning(self, "Avís",
-                                "Selecciona un destí: carpeta o ZIP.")
-            return
-
-        custom_dir = None
-        zip_dest = None
-
-        if use_folder:
-            custom_dir = self.dest_path_edit.text().strip()
-            if not custom_dir:
-                QMessageBox.warning(self, "Avís", "Selecciona una carpeta de destí.")
-                return
-
-        if use_zip:
-            zip_dest = self.zip_path_edit.text().strip()
-            if not zip_dest:
-                QMessageBox.warning(self, "Avís", "Selecciona un destí pel fitxer ZIP.")
-                return
-            # ZIP: export to temp dir first, then create ZIP at zip_dest
-            if not custom_dir:
-                import tempfile
-                custom_dir = tempfile.mkdtemp(prefix="hpsec_export_")
-                self._export_temp_dir = custom_dir
-            self._export_zip_path = zip_dest
-
-        if not use_zip:
-            self._export_temp_dir = None
-            self._export_zip_path = None
-
-        # Carpeta de la SEQ amb què es va llançar l'etapa (no la que estigui oberta ara)
-        seq_path = seq_path or processed_data.get("seq_path", "") or self.main_window.seq_path
-        method = processed_data.get("method", "COLUMN")
-        calibration_data = self.main_window.calibration_data
-
-        self.export_btn.setEnabled(False)
-        self.export_progress.setVisible(True)
-        self.export_progress.setValue(0)
-        self.export_status_label.setVisible(True)
-        self.export_status_label.setText("Exportant...")
-
-        if self._export_worker is not None:
-            self._export_worker.wait()
-
-        from hpsec_workflow import export_groups
-        self._export_worker = GenerateWorker(
-            export_groups(processed_data), seq_path, calibration_data, method, None,
-            generate_pdf=self.exp_pdf_check.isChecked(),
-            export_zip=False,  # handled manually below
-            custom_output_dir=custom_dir,
-        )
-        self._export_worker.progress.connect(self._on_export_progress)
-        self._export_worker.finished.connect(self._on_export_finished)
-        self._export_worker.error.connect(self._on_export_error)
-        self._export_worker.start()
-
-    def _on_export_progress(self, pct, msg):
-        self.export_progress.setValue(pct)
-        self.export_status_label.setText(msg)
-
-    def _on_export_finished(self, results):
-        if self._export_worker is not None:
-            self._export_worker.wait()
-
-        errors = results.get("errors", [])
-        fair = results.get("fair", {}) or {}
-        n_samples = fair.get("n_samples", 0)
-
-        # ZIP packaging (if requested)
-        if self._export_zip_path and self._export_temp_dir:
-            try:
-                create_export_zip(self._export_temp_dir, self._export_zip_path)
-                # Clean up temp dir
-                import shutil
-                shutil.rmtree(self._export_temp_dir, ignore_errors=True)
-            except Exception as e:
-                errors.append(f"ZIP: {e}")
-
-        self.export_btn.setEnabled(True)
-        self.export_progress.setVisible(False)
-
-        # Status summary — el lliurament real és el dataset FAIR + PDF/ZIP opcional
-        extras = []
-        if results.get("pdf_report"):
-            extras.append("PDF")
-        if self._export_zip_path:
-            extras.append("ZIP")
-        extras_str = (" + " + " + ".join(extras)) if extras else ""
-
-        if errors:
-            self.export_status_label.setText(
-                f"\u26a0 Dataset FAIR ({n_samples} mostres){extras_str} — {len(errors)} error(s)")
-            self.export_status_label.setStyleSheet(
-                f"color: {COLOR_WARNING}; font-size: 11px;")
-            QMessageBox.warning(self, "Avisos",
-                                "Errors durant l'export:\n" + "\n".join(errors[:5]))
-        else:
-            dest_name = self._export_zip_path or self.dest_path_edit.text()
-            self.export_status_label.setText(
-                f"\u2714 Dataset FAIR ({n_samples} mostres){extras_str} exportat a {Path(dest_name).name}")
-            self.export_status_label.setStyleSheet(
-                f"color: {COLOR_SUCCESS}; font-size: 11px;")
-
-        self.export_status_label.setVisible(True)
-        self._export_temp_dir = None
-        self._export_zip_path = None
-
-    def _on_export_error(self, error_msg):
-        self.export_btn.setEnabled(True)
-        self.export_progress.setVisible(False)
-        self.export_status_label.setText("\u2718 Error")
-        self.export_status_label.setStyleSheet(f"color: {COLOR_ERROR}; font-size: 11px;")
-        self.export_status_label.setVisible(True)
-        QMessageBox.critical(self, "Error", f"Error durant l'export:\n{error_msg}")
-        # Clean up temp dir if exists
-        if self._export_temp_dir:
-            import shutil
-            shutil.rmtree(self._export_temp_dir, ignore_errors=True)
-            self._export_temp_dir = None
-
-    # ------------------------------------------------------------------
-    # review_result.json
-    # ------------------------------------------------------------------
-
-    def _write_review_result(self, results, seq_path=None, processed_data=None):
-        """Persisteix l'estat de la revisió a review_result.json (a la SEQ del worker)."""
-        try:
-            from datetime import datetime
-
-            seq_path = seq_path or self._current_seq_path
-            if not seq_path:
-                return
-
-            data_dir = Path(seq_path) / "CHECK" / "data"
-            data_dir.mkdir(parents=True, exist_ok=True)
-
-            fair = results.get("fair", {}) or {}
-            n_exported = fair.get("n_samples", 0)
-
-            # Discarded samples
-            processed_data = processed_data or self.main_window.processed_data or {}
-            samples_grouped = processed_data.get("samples_grouped", {})
-            discarded = [
-                name for name, d in samples_grouped.items()
-                if d.get("sample_valid") is False
-            ]
-
-            from hpsec_version import SUITE_VERSION
-            review_data = {
-                "success": not results.get("errors"),
-                "timestamp": datetime.now().isoformat(),
-                "suite_version": SUITE_VERSION,
-                "seq_name": Path(seq_path).name,
-                "method": processed_data.get("method") or self._current_method,
-                "n_exported": n_exported,
-                "n_skipped": 0,
-                "discarded_samples": discarded,
-                "dataset_path": str(Path(seq_path) / "RESULTATS" / "datapackage.json"),
-            }
-
-            review_path = data_dir / "review_result.json"
-            from hpsec_utils import _atomic_write_json
-            _atomic_write_json(str(review_path), review_data, indent=2, ensure_ascii=False)
-            logger.info(f"review_result.json escrit: {review_path}")
-            return True
-        except Exception as e:
-            logger.error(f"Error escrivint review_result.json: {e}")
-            return False
-
-    # ------------------------------------------------------------------
-    # Reset / showEvent
-    # ------------------------------------------------------------------
+            if not same_sequence(seq,self.main_window.seq_path):
+                raise ValueError("Ha canviat la seqüència.")
+            result=export_data(seq,Path(dest))
+            self.status.setText("Dades desades · "+str(result))
+        except Exception as exc:
+            QMessageBox.warning(self,"Dades",str(exc))
 
     def reset(self):
-        """Reseteja el panel."""
-        self.doc_totals.clear()
-        self.doc_state.clear()
-        self.header_label.setText("")
-        self.fair_info.setText("")
-        self.progress_bar.setVisible(False)
-        self.status_label.setVisible(False)
-        self.status_label.setText("")
-        self.paths_label.setText("")
-        self.results_frame.setVisible(False)
-        self.results_status_label.setText("")
-        self.results_path_label.setText("")
-        self._auto_generated = False
-        self._populated_seq = ""
-        self._current_seq_path = ""
-        # Export addicional
-        self.exp_pdf_check.setChecked(False)
-        self.dest_folder_radio.setChecked(False)
-        self.dest_zip_radio.setChecked(False)
-        self.dest_path_edit.clear()
-        self.zip_path_edit.clear()
-        self.export_progress.setVisible(False)
-        self.export_status_label.setVisible(False)
-        self.export_status_label.setText("")
+        self._current_seq_path=""
+        self.status.clear()
 
-    def showEvent(self, event):
-        """Quan es mostra el panel, omplir amb dades actuals."""
-        super().showEvent(event)
-        processed_data = self.main_window.processed_data
-        if not processed_data or not processed_data.get("success"):
+    def _run_generate(self,silent=False,seq_path=None,processed_data=None):
+        seq=seq_path or self.main_window.seq_path
+        if not seq or not same_sequence(seq,self.main_window.seq_path):
             return
-        seq_id = processed_data.get("seq_path", "") or processed_data.get("seq_name", "")
-        if seq_id and seq_id == self._populated_seq:
-            self._preflight(processed_data)
+        data=processed_data or self.main_window.processed_data or {}
+        if data.get("seq_path") and not same_sequence(seq,data["seq_path"]):
+            self.status.setText("La seqüència activa ha canviat.")
             return
-        self.populate(processed_data)
+        try:
+            path,level=regenerate(seq,data.get("analysis_revision"),final=True)
+        except Exception as exc:
+            self.status.setText(str(exc))
+            if same_sequence(seq,self.main_window.seq_path):
+                self.export_completed.emit(dict(errors=[str(exc)]))
+            return
+        if same_sequence(seq,self.main_window.seq_path):
+            self.populate()
+            if not current_report(seq):
+                self.status.setText("L’informe requereix una nova revisió.")
+                return
+            if level==5:
+                self.export_completed.emit(dict(success=True,report=str(path),errors=[]))
+
+    def open_report(self):
+        seq=self.main_window.seq_path
+        if not seq:
+            return
+        if not current_report(seq):
+            if QMessageBox.question(self,"Informe","Vols actualitzar l'informe amb les dades desades?")!=QMessageBox.Yes:
+                return
+            try:
+                regenerate(seq)
+                self.populate()
+            except Exception as exc:
+                QMessageBox.warning(self,"Informe",str(exc))
+                return
+        if not same_sequence(seq,self.main_window.seq_path) or not current_report(seq):
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(destination(seq).absolute()))):
+            QMessageBox.warning(self,"Informe","No s'ha pogut obrir el navegador.")
+
+    def save_copy(self):
+        seq=self.main_window.seq_path
+        if not seq or not current_report(seq):
+            self.populate()
+            return
+        filename,_=QFileDialog.getSaveFileName(self,"Desar una còpia",Path(seq).name+".html","HTML (*.html)")
+        if not filename:
+            return
+        from PySide6.QtCore import QSaveFile,QIODevice
+        try:
+            if not current_report(seq):
+                raise ValueError("Ha canviat l'informe. Torna a obrir-lo.")
+            if Path(filename).suffix.lower()!=".html" or Path(filename).resolve()==destination(seq).resolve():
+                raise ValueError("Tria un altre fitxer amb extensió .html.")
+            if not same_sequence(seq,self.main_window.seq_path):
+                raise ValueError("Ha canviat la seqüència.")
+            content=destination(seq).read_bytes()
+            out=QSaveFile(filename)
+            if not out.open(QIODevice.WriteOnly) or out.write(content)!=len(content) or not out.commit():
+                raise OSError(out.errorString())
+            self.status.setText("Còpia desada · "+filename)
+        except Exception as exc:
+            QMessageBox.warning(self,"Informe",str(exc))

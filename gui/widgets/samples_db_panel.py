@@ -44,7 +44,13 @@ def _load_analysis_json(seq_path):
         return None
     try:
         with open(json_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+        from hpsec_results import invalidate_stale
+        invalidate_stale(data,seq_path)
+        if data.get("quantification_pending", True):
+            for group in data.get("samples_grouped", {}).values():
+                group["quantification"] = None
+        return data
     except Exception as e:
         logger.warning("Failed to load %s: %s", json_path, e)
         return None
@@ -53,13 +59,15 @@ def _load_analysis_json(seq_path):
 def _format_ppm(val):
     if val is None:
         return "\u2014"
-    return f"{val:.2f}"
+    from hpsec_display import ppm
+    return ppm(val)
 
 
 def _format_area(val):
-    if val is None or val == 0:
+    if val is None:
         return "\u2014"
-    return f"{val:.1f}"
+    from hpsec_display import reading
+    return reading(val,2)
 
 
 def _get_selected_replica(sample_data, signal="doc"):
@@ -67,7 +75,7 @@ def _get_selected_replica(sample_data, signal="doc"):
     selected = sample_data.get("selected", {}) or {}
     sel_key = selected.get(signal, selected.get("doc", "1"))
     replicas = sample_data.get("replicas", {}) or {}
-    return replicas.get(sel_key, {})
+    return replicas.get(str(sel_key), replicas.get(sel_key, {}))
 
 
 def _extract_sample_metrics(sample_data):
@@ -78,10 +86,11 @@ def _extract_sample_metrics(sample_data):
 
     areas = (doc_rep.get("areas") or {}).get("DOC") or {}
     dad_info = dad_rep.get("dad_info") or {}
+    a254 = (dad_rep.get("areas") or {}).get("A254") or {}
 
     return {
         "ppm": quant.get("concentration_ppm_direct"),
-        "a254": dad_info.get("area_254"),
+        "a254": a254.get("total", dad_info.get("area_254")),
         "area_total": areas.get("total", 0),
         "sample_type": sample_data.get("sample_type", "SAMPLE"),
     }
@@ -209,7 +218,7 @@ class SamplesDBPanel(QWidget):
             "Mostra",
             "SEQ COL", "SEQ BP",
             "ppm COL", "ppm BP", "Ratio",
-            "A254 COL", "A254 BP", "Ratio A254",
+            "Àrea A254 COL", "Àrea A254 BP", "A254 BP/COL",
         ])
         self._configure_table(self._inv_table)
         layout.addWidget(self._inv_table, 1)
@@ -277,6 +286,7 @@ class SamplesDBPanel(QWidget):
         self._scan_worker.start()
 
     def _on_scan_finished(self, seqs):
+        self._seq_cache.clear()
         self._all_seqs = seqs
         self._refresh_btn.setEnabled(True)
 

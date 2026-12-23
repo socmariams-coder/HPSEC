@@ -274,11 +274,6 @@ def build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, cal, mode, seq
                         "dif_area_ppm_eq": (None if (at1 is None or at2 is None or not k_val) else
                                             round((at2 - at1) / k_val, 4)),
                         "recta_rf": _rd(q1.get("rf_mass_cal_used"), 3)})
-            if tipus == "KHP":
-                pi = (a1.get("peak_info") or {})
-                pi2 = (a2.get("peak_info") or {})
-                row["khp_area_pic_regla_avui"] = _rd(pi.get("area"), 2) if pi.get("valid") else None
-                row["khp_area_pic_mediana_previ"] = _rd(pi2.get("area"), 2) if pi2.get("valid") else None
         row["motiu_sense_indicador"] = motiu
         rows.append(row)
     return rows
@@ -377,20 +372,27 @@ def ic_per_injection(rows, extra, al, bc_params):
                 r["ic_max_tall_ppb"] = round(float(np.max(ic[m2])), 3)
 
 
+def coverage(rows):
+    """Una comprovació parcial no és equivalent a tenir tots dos indicadors."""
+    counts = [sum(_f(r.get(k)) is not None for k in ('deriva_qc_ppm_eq','incertesa_ppm_eq'))
+              for r in rows if r.get('tipus')!='PARADA']
+    return dict(n_sense_indicador=counts.count(0), n_parcial=counts.count(1),
+                n_complet=counts.count(2), n_amb_indicador=len(counts)-counts.count(0))
+
+
 def summarize(meta, rows, ic_seq, qcp):
     """Resum per SEQ (línia del recuadre i entrada de l'històric)."""
     valid = [r for r in rows if r.get("tipus") != "PARADA"]
     s = {"seq": meta.get("seq"), "mode": meta.get("mode"), "data": meta.get("data"),
          "regim": meta.get("regim"), "k_area_per_ppm": meta.get("k_area_per_ppm"),
          "k_font": meta.get("k_font"), "n_injeccions": len(valid),
-         "n_sense_indicador": sum(1 for r in valid if r.get("motiu_sense_indicador"))}
+         **coverage(valid)}
     for k in ("bc_base", "incertesa_ppm_eq", "deriva_qc_ppm_eq", "bc_noise", "bc_ripple_p95_p5"):
         vals = [abs(r[k]) if r.get(k) is not None else None for r in valid]
         s[k + "_mediana"], s[k + "_max"] = _stats(vals)
     s["n_avis"] = sum(1 for r in valid if r.get("avis_linia_base"))
     s["n_avis_incertesa"] = sum(1 for r in valid if r.get("avis_incertesa"))
     s["n_avis_deriva"] = sum(1 for r in valid if r.get("avis_deriva"))
-    s["n_amb_indicador"] = sum(1 for r in valid if r.get("incertesa_ppm_eq") is not None)
     salts = level_jumps(rows, qcp["salt_nivell_ratio"])
     s["n_salts_nivell"] = len(salts)
     s["salts_nivell"] = ["%s R%s (inj. %d): %+.1f (×%.2f)" % (r["mostra"], r["replica"], r["ordre"],
@@ -540,6 +542,15 @@ def compute_sequence(imported, calibration, seq_path=None, config=None, progress
     meta["cami_nou_error"] = err
     delay_meta(meta, bc_rows, al)
     rows = build_rows(meta, al, bc_rows, cont, cont_alt, res_n, res_alt, calibration, mode, seq_date, config, curve)
+    # La base local elimina una constant. No reintegrar amb el detector de mostres.
+    for row in rows:
+        if row.get('tipus')=='KHP':
+            ctrl = peaks.get(row['mostra'],{})
+            peak = next((p for p in ctrl.get('peaks',[]) if p['replica']==str(row['replica'])),{})
+            area = _rd(peak.get('area'),2)
+            row['khp_area_pic_regla_avui'] = area
+            row['khp_area_pic_mediana_previ'] = area if peak.get('local_khp') else None
+            row['khp_control_pendent'] = ctrl.get('review',True)
     fill_k(meta, rows)
     flag_rows(rows, qcp)
     _p(90, "Carboni inorgànic…")

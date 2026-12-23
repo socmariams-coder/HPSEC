@@ -54,7 +54,7 @@ def clock_targets(imported):
 
 def evidence(rep):
     peak = rep["peak_info"]
-    return dict(name=rep["name"], replica=str(rep["replica_num"]),
+    return dict(name=rep["name"], local_khp=rep.get("local_khp"), replica=str(rep["replica_num"]),
                 start=peak["t_start"], end=peak["t_end"], maximum=peak.get("t_max"),
                 anchor=rep.get("anchor"), shift_sec=rep.get("shift_sec"),
                 gaps=rep.get("peak_gaps", []), repaired=bool(
@@ -74,7 +74,7 @@ def controls(entries):
         name = names.pop()
         selected = [str(n) for n in entry["selection"]["selected_replicas"]]
         chosen = [p for p in peaks if p["replica"] in selected]
-        valid = (selected and len(chosen)==len(selected) and all(p["area"] for p in chosen)
+        valid = (entry.get("decision") not in ("pendent","rebutjada") and selected and len(chosen)==len(selected) and all(p["area"] for p in chosen)
                  and entry.get("valid_for_calibration") and entry.get("is_active")
                  and not entry.get("is_outlier") and not entry.get("peak_blocked"))
         area = entry.get("area") if valid else None
@@ -97,6 +97,10 @@ def control_result(group, ctx, skip):
              contributors=item.get("contributors",[]), khp_control=item, per_replica={},
              doc_areas={}, fractions={}, selected_replica=None, excluded_replicas={},
              statistics={"direct":dict(n=0,mean=None,sd=None,rsd_pct=None)})
+    from hpsec_results import source_control
+    if not pending and not skip and source_control(ctx):
+        q["reason"]=q["signal_reason"]="Origen de la recta. Sense recuperació independent."
+        return q
     if not pending and not skip and ctx["status"] in ("applicable","retrospective"):
         from hpsec_core import area_to_ppm
         if item["nominal_ppm"] and item["volume_uL"]:

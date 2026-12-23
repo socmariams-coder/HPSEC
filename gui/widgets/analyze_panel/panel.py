@@ -2003,7 +2003,7 @@ class AnalyzePanel(QWidget):
             if shape.get("review"):
                 label = "Cim" if shape["state"] == "top" else "Flancs"
                 suffix = "repetit" if shape.get("repeated") else "sense confirmació entre rèpliques"
-                summary.append(f"R{rk} · {label} TOC inicial {shape['level']:.1f} ppb · {suffix}")
+                summary.append(f"R{rk} · {label} TOC inicial {shape['level']:.0f} ppb · {suffix}")
             evidence = [] if shape else valley_evidence(rep)
             if evidence:
                 minute,depth,local = max(evidence,key=lambda v:v[1])

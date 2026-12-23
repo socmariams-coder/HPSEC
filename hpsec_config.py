@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Seccions que afecten resultats ja processats (requereixen reprocessament)
 REPROCESS_SECTIONS = frozenset([
+    "khp_local",
     "detection", "quality", "baseline", "chromatogram",
     "time_fractions", "timeout_zones", "wavelengths", "warnings", "dad",
 ])

@@ -48,19 +48,9 @@ def persist_quantification(result, active_path):
     dest = Path(path) / "CHECK" / "data" / "analysis_result.json"
     # L'editor pot haver desat notes o revisions mentre es calculaven les ppm.
     # Incorporar només el canvi de Quantificar a la versió compacta de disc.
-    with dest.open(encoding="utf-8") as f:
-        saved = json.load(f)
-    groups = saved.get("samples_grouped")
-    if not groups or groups.keys() != result["samples_grouped"].keys():
-        raise ValueError("L'anàlisi desada ha canviat. Torna a carregar la seqüència.")
-    for name, group in result["samples_grouped"].items():
-        groups[name]["quantification"] = group.get("quantification")
-    saved["quantification_pending"] = False
-    for field in ("curve_context", "needs_review", "calibration_fingerprint"):
-        if field in result:
-            saved[field] = result[field]
-    _atomic_write_json(str(dest), strip_flat_sample_arrays(saved), indent=None,
-                       ensure_ascii=False, cls=NumpyEncoder)
+    from hpsec_decisions import publish_analysis
+    publish_analysis(dest, result, None, lambda saved: _atomic_write_json(
+        str(dest),strip_flat_sample_arrays(saved),indent=None,ensure_ascii=False,cls=NumpyEncoder),quant=True)
 
 
 def export_groups(data):
@@ -199,8 +189,11 @@ def commit_job(window, worker, result):
     persist_quantification(result, window.seq_path)
     for name, group in result["samples_grouped"].items():
         target["samples_grouped"][name]["quantification"] = group.get("quantification")
+        if group.get("sample_type")=="KHP":
+            target["samples_grouped"][name]["khp_control"]=group.get("khp_control")
+    target["analysis_revision"] = result.get("analysis_revision")
     target["quantification_pending"] = False
-    for field in ("curve_context", "needs_review", "calibration_fingerprint"):
+    for field in ("quantification_version", "curve_context", "needs_review", "calibration_fingerprint"):
         if field in result:
             target[field] = result[field]
     window._quant_job = None
@@ -248,3 +241,8 @@ def retire_after(snapshot, stage):
             retiring.append(current)
     for current in retiring:
         current.unlink()
+    # L'informe generat en desar l'etapa encara incloïa les empremtes
+    # de la calibració o l'anàlisi que s'acaben de retirar.
+    if stage in (0,1) and any(f.name in _STAGE_FILES[1:3] for f in retiring):
+        from hpsec_sequence_report import refresh
+        refresh(data,stage+1)

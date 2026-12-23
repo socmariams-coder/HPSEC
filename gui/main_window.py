@@ -350,7 +350,8 @@ class HPSECSuiteWindow(QMainWindow):
 
         # Actualitzar títol
         suffix = f" [+{len(self.sibling_paths)}]" if self.sibling_paths else ""
-        self.setWindowTitle(f"HPSEC Suite — {seq_name}{suffix}")
+        from hpsec_version import SUITE_FULL
+        self.setWindowTitle(f"{SUITE_FULL} — {seq_name}{suffix}")
 
         # Carregar al wizard (assegurar que existeix)
         self._ensure_wizard()
@@ -392,7 +393,8 @@ class HPSECSuiteWindow(QMainWindow):
     def _on_wizard_sequence_loaded(self, seq_path):
         """Callback quan el wizard carrega una seqüència."""
         seq_name = os.path.basename(seq_path)
-        self.setWindowTitle(f"HPSEC Suite - {seq_name}")
+        from hpsec_version import SUITE_FULL
+        self.setWindowTitle(f"{SUITE_FULL} - {seq_name}")
 
     def _on_process_completed(self, data):
         """Callback quan el wizard completa el procés."""

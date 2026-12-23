@@ -110,6 +110,11 @@ def comprovar(check):
         delivery.mkdir(exist_ok=True)
         for f in ("datapackage.json", "results_SEC.csv"):
             (delivery / f).write_bytes(b"{}")
+        check("el paquet de dades sol no acredita l’informe", not SequenceState._check_export(state).completed)
+        from hpsec_sequence_report import write_report
+        (data/"import_manifest.json").write_text(json.dumps(dict(sequence=dict(name=path.name,method="COLUMN"),samples=[])))
+        file.write_text(json.dumps(dict(samples_grouped={"A":dict(sample_type="SAMPLE",replicas={})},quantification_pending=False,user_notes=json.loads(file.read_text(encoding="utf8"))["user_notes"])))
+        write_report(path,5,final=True)
         check("lliurament vigent reconegut", SequenceState._check_export(state).completed)
         state.review_status.data["success"] = False
         check("lliurament fallit no consta com a acabat", not SequenceState._check_export(state).completed)

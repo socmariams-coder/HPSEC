@@ -257,8 +257,8 @@ class ProcessWizardPanel(QWidget):
         self.status_indicator=button("Pendent",self._on_status_indicator_clicked,"status")
         self._set_status_indicator_style("pending")
         self.note_btn=button("Notes",self._on_add_note)
-        self.pdf_btn=button("PDF",self._on_wizard_pdf)
-        self.pdf_btn.setToolTip("Generar l’informe auxiliar de l’anàlisi")
+        self.pdf_btn=button("Informe HTML",self._on_wizard_pdf)
+        self.pdf_btn.setToolTip("Obrir l’informe de la seqüència")
         self.pdf_btn.hide()
         self.action_btn=button("Executar",self._on_action_clicked,"primary")
         self.process_all_btn=button("Processar tot",self._on_process_all_clicked)
@@ -488,7 +488,7 @@ class ProcessWizardPanel(QWidget):
             self.main_window.calibration_data = None
             # Reset UI del panel calibrar
             if hasattr(self.calibrate_panel, 'compact_header'):
-                self.calibrate_panel.compact_header.setVisible(False)
+                self.calibrate_panel._hide_all_sections()
             if hasattr(self.calibrate_panel, 'next_btn'):
                 self.calibrate_panel.next_btn.setEnabled(False)
 
@@ -555,9 +555,14 @@ class ProcessWizardPanel(QWidget):
         try:
             with open(ana, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            data["quantification_pending"] = True
             from hpsec_utils import _atomic_write_json
-            _atomic_write_json(ana, data, ensure_ascii=False, indent=None)
+            from hpsec_decisions import edit,read
+            with edit(ana.parent,stage=3):
+                data=read(ana)
+                data.update(quantification_pending=True,curve_context=None)
+                for g in data.get("samples_grouped",{}).values():
+                    g["quantification"]=None
+                _atomic_write_json(ana,data,ensure_ascii=False,indent=None)
         except Exception as e:
             logger.exception("No s'ha pogut desfer la quantificació")
             raise
@@ -640,7 +645,7 @@ class ProcessWizardPanel(QWidget):
         current_idx = self.tab_widget.currentIndex()
         if self.main_window.busy() or self._opening_review or self._process_all:
             return
-        if current_idx==1 and self.pending_signals() is not None:
+        if current_idx==1 and not self._is_hard_blocked(1) and self.pending_signals() is not None:
             self.enter_review()
             return
         if current_idx==2:
@@ -775,7 +780,7 @@ class ProcessWizardPanel(QWidget):
                 "marked_as_ok": True,
             }
 
-            from hpsec_utils import _atomic_write_json
+            from hpsec_decisions import save_review as _atomic_write_json
             _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
             self.main_window.set_status(f"Avisos reconeguts per {reviewer}", 2000)
@@ -1036,7 +1041,7 @@ class ProcessWizardPanel(QWidget):
         """Notes independents dels resultats que es regeneren en reprocessar."""
         from datetime import datetime
         import json
-        from hpsec_utils import _atomic_write_json
+        from hpsec_decisions import save_review as _atomic_write_json
         seq=self.main_window.seq_path
         if not seq or not reviewer.strip() or not note.strip():
             return False
@@ -1047,10 +1052,8 @@ class ProcessWizardPanel(QWidget):
         if sample:
             entry["sample"]=sample
         try:
-            dest.parent.mkdir(parents=True,exist_ok=True)
-            data=json.loads(dest.read_text(encoding="utf-8-sig")) if dest.exists() else {"notes":[]}
-            data["notes"].append(entry)
-            _atomic_write_json(dest,data,indent=2,ensure_ascii=False,default=str)
+            from hpsec_decisions import change_note
+            change_note(dest.parent,reviewer,entry=entry)
         except Exception as exc:
             QMessageBox.warning(self,"Nota no desada",str(exc))
             return False
@@ -1080,25 +1083,18 @@ class ProcessWizardPanel(QWidget):
                              if not (n.get("timestamp") == timestamp and n.get("reviewer") == reviewer)]
                     if len(notes) < original_len:
                         data["user_notes"] = notes
-                        from hpsec_utils import _atomic_write_json
+                        from hpsec_decisions import save_review as _atomic_write_json
                         _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
                 except Exception as exc:
                     QMessageBox.warning(self, "Nota no desada", str(exc))
                     return
 
-        # Esborrar del fitxer general
-        notes_file = data_path / "user_notes.json"
-        if notes_file.exists():
-            try:
-                with open(notes_file, 'r', encoding='utf-8') as f:
-                    notes_data = json.load(f)
-                notes = notes_data.get("notes", [])
-                notes_data["notes"] = [n for n in notes
-                                       if not (n.get("timestamp") == timestamp and n.get("reviewer") == reviewer)]
-                from hpsec_utils import _atomic_write_json
-                _atomic_write_json(notes_file, notes_data, indent=2, ensure_ascii=False, default=str)
-            except Exception:
-                pass
+        from hpsec_decisions import change_note
+        try:
+            change_note(data_path,reviewer,remove=timestamp)
+        except Exception as exc:
+            QMessageBox.warning(self,"No s'ha suprimit la nota",str(exc))
+            return
 
         self._update_note_btn()
         # Reobrir diàleg per refrescar
@@ -1159,7 +1155,7 @@ class ProcessWizardPanel(QWidget):
                 data["warnings_reviews"].append(review_entry)
 
             # Guardar
-            from hpsec_utils import _atomic_write_json
+            from hpsec_decisions import save_review as _atomic_write_json
             _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
             action = "confirmat" if mark_as_ok else "revisat (nota afegida)"
@@ -1230,7 +1226,7 @@ class ProcessWizardPanel(QWidget):
             if "warnings_confirmed" in data:
                 del data["warnings_confirmed"]
 
-                from hpsec_utils import _atomic_write_json
+                from hpsec_decisions import save_review as _atomic_write_json
                 _atomic_write_json(json_file, data, indent=2, ensure_ascii=False, default=str)
 
                 return True
@@ -1324,7 +1320,7 @@ class ProcessWizardPanel(QWidget):
         elif state in ("pending", "current") and index == 0:
             self.action_btn.setText(base_name)
             self.action_btn.setToolTip(f"Executar {base_name.lower()}")
-            self.action_btn.setEnabled(False)
+            self.action_btn.setEnabled(bool(self.main_window.seq_path) and not self.main_window.busy())
         else:
             self.action_btn.setText("Executar")
             self.action_btn.setEnabled(False)
@@ -1598,10 +1594,7 @@ class ProcessWizardPanel(QWidget):
         self._update_warning_bar()
         self._update_header_for_tab(self.tab_widget.currentIndex())
 
-        # Auto-generar els resultats a SEQ/RESULTATS/ un cop quantificat (per
-        # defecte). Aquest pipeline és la "maduració de dades": deixa els
-        # resultats al costat de les dades crues sense prémer Exportar. L'anàlisi
-        # fi es fa a banda, llegint aquesta carpeta.
+        # L’informe progressiu ja s’ha actualitzat en desar Quantificar.
         if data.get("needs_review"):
             self._set_tab_state(3, "warning")
         else:
@@ -1615,7 +1608,13 @@ class ProcessWizardPanel(QWidget):
         if self._opening_review or self.main_window.busy() or self._process_all:
             return
         start = next((i for i in range(4) if self.tab_states[i] not in ("ok", "warning")), None)
-        if start in (3,None) and self.pending_signals():
+        from gui.models.calibration_review import is_calibration
+        if start in (2,3,None) and self._is_hard_blocked(1):
+            self.leave_review(1)
+            self.main_window.set_status("Resol els bloquejos de Verificar.",6000)
+            return
+        if ((start in (2,3,None) and self.verified_calibration())
+                or (start in (3,None) and (self.pending_signals() or is_calibration(self.main_window.processed_data)))):
             self.enter_review()
             return
         if start is None:
@@ -1668,7 +1667,12 @@ class ProcessWizardPanel(QWidget):
         names = {0: "Importar", 1: "Verificar", 2: "Revisar", 3: "Quantificar"}
         logger.info("Processar tot: etapa %s acabada (estat=%s, bloqueig=%s)",
                     stage_idx, state, blocked)
-        if stage_idx==2 and self.pending_signals():
+        from gui.models.calibration_review import is_calibration
+        # Les decisions per mostra es resolen a Revisar. Els bloquejos de seqüència aturen el flux.
+        reviewable = (state != "error" and isinstance(data,dict) and data.get("success") is not False
+                      and not self._is_hard_blocked(stage_idx))
+        if reviewable and ((stage_idx==1 and state in ("ok","warning") and self.verified_calibration())
+                or (stage_idx==2 and (self.pending_signals() or is_calibration(self.main_window.processed_data)))):
             self._process_all=False
             from PySide6.QtCore import QTimer
             launch=self.main_window.seq_path
@@ -1704,12 +1708,7 @@ class ProcessWizardPanel(QWidget):
         QTimer.singleShot(100, _run_next)
 
     def _auto_generate_results(self, data=None):
-        """Genera automàticament el paquet FAIR i el PDF a SEQ/RESULTATS/ (mode silent).
-
-        Reutilitza l'auto-generació de l'ExportPanel (que ja escriu a RESULTATS/ +
-        CHECK/). En mode silent no obre diàlegs i s'atura sol si la quantificació
-        encara està pendent.
-        """
+        """Completa l'informe de la seqüència que acaba de quantificar-se."""
         try:
             if hasattr(self, 'export_panel') and hasattr(self.export_panel, '_run_generate'):
                 logger.info("Auto-generant resultats a RESULTATS/ després de quantificar")
@@ -1721,14 +1720,27 @@ class ProcessWizardPanel(QWidget):
             self._set_tab_state(4, "error")
             self.main_window.set_status(f"No s'ha pogut generar el lliurament. {e}", 15000)
 
+    def verified_calibration(self):
+        if self.tab_states[1] in ("ok","warning"):
+            from gui.models.calibration_review import verified_run
+            return verified_run(self.main_window.imported_data,self.main_window.seq_path)
+
     def pending_signals(self):
         from gui.models.decisions import check
         from hpsec_review import queue
+        run=self.verified_calibration()
+        if run:
+            from gui.models.calibration_review import with_controls
+            rows=with_controls(run,self.main_window.seq_path)["samples_grouped"].values()
+            return sum(g["sample_type"]=="KHP" and (g.get("khp_control") or {}).get("review",True)
+                       and (g.get("khp_control") or {}).get("decision")!="rebutjada" for g in rows)
         data=self.main_window.processed_data
         try:
             check(data,self.main_window.seq_path)
         except ValueError:
             return None
+        from gui.models.calibration_review import with_controls
+        data=with_controls(data,self.main_window.seq_path)
         return sum(not task.advisory and task.stage in ("verify","analyze")
                    for task in queue(data))
 
@@ -1736,10 +1748,14 @@ class ProcessWizardPanel(QWidget):
         """Entrada explícita des de la barra. Obrir una SEQ mai inicia el càlcul."""
         if self._opening_review or self.main_window.busy() or self._process_all:
             return
+        if self._is_hard_blocked(1):
+            self.main_window.set_status("Resol els bloquejos de Verificar.",6000)
+            self.leave_review(1)
+            return
         if self.pending_signals() is not None:
             self.enter_review()
             return
-        if self.tab_states[1] not in ("ok","warning") or self._is_hard_blocked(1):
+        if self.tab_states[1] not in ("ok","warning"):
             self.leave_review(1)
             self.main_window.set_status("Cal completar Verificar abans de revisar les mostres.",7000)
             return
@@ -1806,7 +1822,7 @@ class ProcessWizardPanel(QWidget):
             self.review_view.hide()
             for b in (self.status_indicator,self.note_btn,self.process_all_btn,self.next_step_btn):
                 b.show()
-            self.pdf_btn.setVisible(self.tab_states[2] in ("ok","warning"))
+            self.pdf_btn.setVisible(self.tab_states[0] in ("ok","warning"))
         if slot is not None:
             self.tab_widget.setCurrentIndex(slot)
         if active:
@@ -1875,8 +1891,8 @@ class ProcessWizardPanel(QWidget):
         else:
             self._preload_completed_stages(seq_path)
 
-        # Mostrar PDF btn si anàlisi ja completada
-        if self.tab_states[2] in ("ok", "warning"):
+        # L’informe es pot consultar des de la primera etapa.
+        if self.tab_states[0] in ("ok", "warning"):
             self.pdf_btn.setVisible(True)
 
         # Anar a primera etapa que necessita atenció (warning o pending)
@@ -2029,6 +2045,10 @@ class ProcessWizardPanel(QWidget):
                         with open(json_path, 'r', encoding='utf-8') as f:
                             data = json.load(f)
 
+                        if idx==4:
+                            from hpsec_sequence_report import current_report,level_on_disk
+                            if not data.get("success") or not current_report(seq_path) or level_on_disk(seq_path)!=5:
+                                continue
                         # Comprovar si hi ha ERRORS (prefixats amb "ERROR")
                         has_errors = False
                         for field in ["warnings", "errors"]:
@@ -2088,7 +2108,8 @@ class ProcessWizardPanel(QWidget):
                     pending = ana_data.get("quantification_pending")
                     states[3] = ("pending" if pending is not False else
                                  "warning" if ana_data.get("needs_review") else "ok")
-                    if states[3] != "ok":
+                    # Un informe vigent pot contenir ppm provisionals.
+                    if states[3] == "pending":
                         states[4] = "pending"
             except Exception as e:
                 logger.warning(f"Error detectant quantify state: {e}")
@@ -2398,7 +2419,8 @@ class ProcessWizardPanel(QWidget):
                 method = seq_info.get("method", "")
                 mode = seq_info.get("data_mode", "")
                 if method or mode:
-                    self.seq_info.setText(f"({method} / {mode})")
+                    version=manifest.get("suite_version") or "—"
+                    self.seq_info.setText(f"{method} / {mode} · Importació {version}")
                     return
         except Exception:
             pass
@@ -2460,6 +2482,7 @@ class ProcessWizardPanel(QWidget):
 
         if data and data.get('success'):
             self._set_tab_state(0, self._state_from_data(data))
+            self.pdf_btn.setVisible(True)
             if self.tab_states[1] not in ("ok", "warning"):
                 self._set_tab_state(1, "pending")
             self._update_header_for_tab(self.tab_widget.currentIndex())
@@ -2534,9 +2557,7 @@ class ProcessWizardPanel(QWidget):
             self._review_after_worker(launch,self.main_window.processed_data)
 
     def _on_wizard_pdf(self):
-        """Delega generació PDF al panell d'anàlisi."""
-        if hasattr(self.analyze_panel, '_generate_report'):
-            self.analyze_panel._generate_report()
+        self.export_panel.open_report()
 
     def _on_export_completed(self, data):
         """Callback quan l'exportació completa."""

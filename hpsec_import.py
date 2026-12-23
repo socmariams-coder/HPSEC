@@ -6286,7 +6286,11 @@ def save_import_manifest(imported_data, output_path=None):
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
     # Escriptura atòmica: un manifest a mitges no pot substituir el bo
-    _atomic_write_json(output_path, manifest, indent=2, ensure_ascii=False)
+    from hpsec_decisions import edit,carry_reviews
+    from pathlib import Path
+    with edit(Path(output_path).parent,stage=1) as (doc,publish):
+        carry_reviews(doc, Path(output_path), manifest)
+        publish(lambda: _atomic_write_json(output_path, manifest, indent=2, ensure_ascii=False))
 
     return output_path
 

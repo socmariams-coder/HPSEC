@@ -6,7 +6,7 @@ Versió centralitzada de l'HPSEC Suite.
 Tots els mòduls, informes i metadades importen d'aquí.
 """
 
-SUITE_VERSION = "2.1.0"
+SUITE_VERSION = "3.0.0-rc.1"
 SUITE_NAME = "HPSEC Suite"
 SUITE_FULL = f"{SUITE_NAME} v{SUITE_VERSION}"
 
@@ -59,3 +59,24 @@ def is_analysis_stale(saved_engine_version):
         return int(saved_engine_version) < ANALYSIS_ENGINE_VERSION
     except (TypeError, ValueError):
         return True
+
+
+def stage_versions(manifest, calibration, analysis):
+    """Només les etapes que tenen evidència de versió pròpia."""
+    return {
+        "import": manifest.get("suite_version"),
+        "verify": calibration.get("suite_version"),
+        "analysis": analysis.get("suite_version"),
+        "engine": analysis.get("analysis_engine_version"),
+        "quantification": (analysis.get("quantification_version")
+                           if analysis.get("quantification_pending") is False else None),
+        "report": SUITE_VERSION,
+    }
+
+
+def processing_label(versions):
+    version = versions["analysis"] or versions["verify"] or versions["import"]
+    label = "HPSEC " + (version or "· versió desconeguda")
+    if versions["engine"] is not None:
+        label += f" · motor {versions['engine']}"
+    return label

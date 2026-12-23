@@ -3087,8 +3087,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     """
     config = config or DEFAULT_PROCESS_CONFIG
 
-    from hpsec_version import ANALYSIS_ENGINE_VERSION
+    from hpsec_version import SUITE_VERSION, ANALYSIS_ENGINE_VERSION
     result = {
+        "suite_version": SUITE_VERSION,
         "analysis_engine_version": ANALYSIS_ENGINE_VERSION,
         "success": False,
         "seq_name": imported_data.get("seq_name", "UNKNOWN"),
@@ -3119,6 +3120,8 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
     # Si una SEQ té múltiples KHP amb diferents condicions (ex: KHP2@100µL i KHP2@50µL),
     # cada mostra usarà la calibració que coincideixi amb el seu volum d'injecció.
     seq_path = imported_data.get("seq_path", "")
+    import hpsec_decisions as ledger
+    revision = ledger.version(seq_path)
     method = imported_data.get("method", "COLUMN")
     mode = "BP" if method.upper() == "BP" else "COLUMN"
 
@@ -3581,6 +3584,9 @@ def analyze_sequence(imported_data, calibration_data=None, config=None,
 
     # Flag per consumidors: la quantificació està pendent (cal cridar quantify_sequence)
     result["quantification_pending"] = True
+    result["analysis_revision"] = revision
+    if seq_path:
+        ledger.prepare(result,seq_path,fresh=True)
     if do_quantify:
         quantify_sequence(result, seq_path=seq_path, mode=mode)
 
@@ -3630,7 +3636,9 @@ def quantify_sequence(analysis_result, seq_path=None, mode=None, seq_date=None,
 
     from hpsec_results import curve_context, quantify_group
     prior = analysis_result.get("curve_context") or {}
-    ctx = curve_context(seq_path, mode, seq_date, approval or prior.get("approval"))
+    ctx = curve_context(seq_path, mode, seq_date, approval or prior.get("approval") or analysis_result.get("_user_approval"))
+    from hpsec_version import SUITE_VERSION
+    analysis_result["quantification_version"] = SUITE_VERSION
     analysis_result["curve_context"] = ctx
     from hpsec_khp import controls
     from hpsec_calibrate import load_local_calibrations
@@ -3752,10 +3760,10 @@ def save_analysis_result(analysis_data, output_path=None):
         output_path = os.path.join(data_folder, "analysis_result.json")
 
     # Preparar dades per serialitzar (eliminar arrays grans)
-    from hpsec_version import SUITE_VERSION, ANALYSIS_ENGINE_VERSION
     result = {
-        "suite_version": SUITE_VERSION,
-        "analysis_engine_version": ANALYSIS_ENGINE_VERSION,
+        "suite_version": analysis_data.get("suite_version"),
+        "analysis_engine_version": analysis_data.get("analysis_engine_version"),
+        "quantification_version": analysis_data.get("quantification_version") if not analysis_data.get("quantification_pending", True) else None,
         "timestamp": datetime.now().isoformat(),
         "seq_name": analysis_data.get("seq_name", ""),
         "seq_path": os.path.basename(seq_path),  # Relatiu: només nom SEQ
@@ -3972,9 +3980,12 @@ def save_analysis_result(analysis_data, output_path=None):
     # Quantificar el reescrivia amb un encoder diferent). Sense indentació:
     # el fitxer és intern (cap humà l'edita) i la indentació l'inflava un 40%.
     try:
-        _atomic_write_json(output_path, result, indent=None, ensure_ascii=False,
-                           cls=NumpyEncoder)
+        from hpsec_decisions import publish_analysis
+        publish_analysis(output_path, analysis_data, result,
+            lambda value: _atomic_write_json(output_path,value,indent=None,ensure_ascii=False,cls=NumpyEncoder))
         return output_path
+    except ValueError:
+        raise
     except Exception as e:
         print(f"Error guardant analysis_result.json: {e}")
         return None
@@ -4027,6 +4038,8 @@ def load_analysis_result(seq_path):
     try:
         with open(filepath, "r", encoding="utf-8") as f:
             data = json.load(f)
+        from hpsec_decisions import prepare
+        prepare(data,seq_path)
         _restore_dataframes(data)
         from hpsec_results import invalidate_stale
         invalidate_stale(data, seq_path)

@@ -98,8 +98,16 @@ def focus_task(wizard,task):
         panel._samples_table.selectRow(row)
         panel._show_review(task.sample)
     elif task.stage=="verify" and task.sample:
-        group=(window.processed_data.get("samples_grouped") or {}).get(task.sample,{})
-        ctrl=group.get("khp_control") or (group.get("quantification") or {}).get("khp_control") or {}
+        data=wizard.verified_calibration() or window.processed_data
+        if not data:
+            window.set_status("Torna a obrir la seqüència activa.",4000)
+            return
+        from gui.models.calibration_review import local_controls
+        ctrl=local_controls(data,window.seq_path).get(task.sample) or {}
+        for i,entry in enumerate(panel.overview.entries):
+            if ctrl.get("cal_id") and entry.get("cal_id")==ctrl["cal_id"]:
+                panel.overview.table.setCurrentCell(i,0)
+                return panel
         for cal in panel._all_calibrations or []:
             if ctrl.get("cal_id") and cal.get("cal_id")==ctrl["cal_id"]:
                 idx=panel.condition_combo.findData(cal.get("condition_key"))

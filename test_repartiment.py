@@ -66,9 +66,9 @@ class Repartiment(unittest.TestCase):
         table = panel._frac_table
         rows = {table.item(i,0).text():table.item(i,table.columnCount()-1).text()
                 for i in range(table.rowCount())}
-        self.assertEqual(rows["BioP"],"0.0476")
-        self.assertEqual(rows["Sense assignar"],"0.0476")
-        self.assertEqual(rows["Total"],"2.0000")
+        self.assertEqual(rows["BioP"],"0,05")
+        self.assertEqual(rows["Sense assignar"],"0,05")
+        self.assertEqual(rows["Total"],"2,00")
         bars = {c.get_label():c for c in panel._rep_figure.axes[0].containers}
         self.assertAlmostEqual(bars["BioP"][1].get_height(),q["fractions"]["BioP"])
         self.assertAlmostEqual(sum(c[1].get_height() for c in bars.values()),2.)

@@ -46,6 +46,8 @@ def queue(data):
         q = {} if pending else group.get("quantification") or {}
         if kind == "KHP":
             control = group.get("khp_control") or {}
+            if control.get("decision") == "rebutjada":
+                continue
             has_control |= q.get("decision") == "control"
             if q.get("decision") == "pending" or (control.get("review") and q.get("decision") != "excluded"):
                 tasks.append(Task("verify", name, q.get("reason") or "Revisar el patró KHP"))

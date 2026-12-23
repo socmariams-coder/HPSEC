@@ -77,6 +77,7 @@ class CalibratePanel(QWidget):
         self._sibling_worker = None
         self._sibling_results = {}      # {path: cal_result}
         self._sibling_cards = []        # llista de QFrames creats dinàmicament
+        self._last_checked_seq_path = None
         self._active_sibling_path = None  # path del sibling mostrat al detall
 
         self._setup_ui()
@@ -84,6 +85,12 @@ class CalibratePanel(QWidget):
     def reset(self):
         """Reinicia el panel al seu estat inicial."""
         self.calibration_data = None
+        self._base_result = None
+        self.overview.hide()
+        self.replicas_btn.setEnabled(False)
+        self._show_replicas(False)
+        self.overview.entries = []
+        self.overview.table.setRowCount(0)
         self._last_checked_seq_path = "__INIT__"  # força re-check al proper showEvent
         self.worker = None
         self._existing_calibration = None
@@ -134,6 +141,7 @@ class CalibratePanel(QWidget):
         if hasattr(self, '_toc_khp_table'):
             self._toc_khp_table.setRowCount(0)
             self._toc_delay_summary.setText("")
+            self.local_btn.hide()
         if hasattr(self, '_toc_align_info'):
             self._toc_align_info.setText("")
 
@@ -145,6 +153,9 @@ class CalibratePanel(QWidget):
         cada cop que es torna a mostrar el tab."""
         super().showEvent(event)
         seq_path = getattr(self.main_window, "seq_path", None)
+        if (self.calibration_data and self.calibration_data.get("success") and
+                getattr(self,"_last_checked_seq_path",None) == seq_path and getattr(self.overview,"path",None) == seq_path):
+            self._update_compact_header(self.calibration_data)
         # Procedència: sempre (barat; els fitxers poden haver canviat entre visites)
         if hasattr(self, "provenance_table"):
             self.provenance_table.load(seq_path)
@@ -172,8 +183,7 @@ class CalibratePanel(QWidget):
                 all_cals = load_khp_history(seq_path)
                 from_local = False
 
-            for cal in all_cals:
-                cal['_from_local'] = from_local
+            all_cals = [dict(c, _from_local=from_local) for c in all_cals]
 
             if not all_cals:
                 self.condition_selector_frame.setVisible(False)
@@ -185,7 +195,7 @@ class CalibratePanel(QWidget):
 
             for cal in all_cals:
                 cal_seq = cal.get('seq_name', '')
-                if cal_seq != seq_name and seq_name not in cal_seq:
+                if cal_seq != seq_name:
                     continue
                 condition_key = cal.get('condition_key', 'default')
                 if condition_key not in calibrations_by_condition:
@@ -430,6 +440,9 @@ class CalibratePanel(QWidget):
             "calibration": cal,
             "errors": [],
             "loaded_from_history": True,
+            "calibrations_direct": [dict(c, replicas=c.get("replicas_info",[]))
+                for c in load_local_calibrations(self.main_window.seq_path)
+                if any(p.get("local_khp") for p in c.get("direct_peaks",[]))] if cal.get("_from_local") else [],
         }
 
         self.calibration_data = result
@@ -531,15 +544,23 @@ class CalibratePanel(QWidget):
         # (Notes gestionades pel wizard header — botó 📝)
 
         content_layout.addLayout(header_row)
+        from .overview import Overview
+        self.overview = Overview(self)
+        self.overview.entries = []
+        self._base_result = None
+        content_layout.addWidget(self.overview)
         from ..studio import button
         from ..incidents_dialog import open_incidents
         def incidents():
+            if self.overview.isVisible() and self.overview.path != self.main_window.seq_path:
+                self.main_window.set_status("Obre la seqüència individual per gestionar-ne les incidències.",5000)
+                return
             wizard=getattr(self.main_window,"process_panel",None)
             open_incidents(self,self.main_window,getattr(wizard,"quantify_panel",None))
             if self.calibration_data and self.calibration_data.get("success"):
                 self._update_compact_header(self.calibration_data)
         jumps=QHBoxLayout()
-        for title,attr in [("Pics KHP","graphs_group"),("Rèpliques","metrics_group"),("Històric DOC/254","history_group")]:
+        for title,attr in [("Base i IC","qc_lb_box"),("Pics KHP","graphs_group"),("Gràfics QA/QC","history_group")]:
             def jump(checked=False,key=attr):
                 target=getattr(self,key)
                 if target.isHidden():
@@ -547,6 +568,12 @@ class CalibratePanel(QWidget):
                     return
                 scroll.verticalScrollBar().setValue(target.y())
             jumps.addWidget(button(title,jump,"quiet"))
+        self.replicas_btn = button("Rèpliques i reparació",self._toggle_replicas,"quiet")
+        self.replicas_btn.setEnabled(False)
+        jumps.insertWidget(0,self.replicas_btn)
+        self.local_btn = button("Integració KHP",self._local_view,"quiet")
+        self.local_btn.hide()
+        jumps.insertWidget(0,self.local_btn)
         jumps.addStretch()
         jumps.addWidget(button("Incidències…",incidents,"quiet"))
         jumps.addWidget(button("Règims i calibracions",lambda:self.main_window.tab_widget.setCurrentIndex(4),"quiet"))
@@ -784,7 +811,7 @@ class CalibratePanel(QWidget):
 
         metrics_layout.addWidget(self.metrics_table)
 
-        content_layout.addWidget(self.metrics_group)
+        content_layout.insertWidget(content_layout.indexOf(self.overview)+2,self.metrics_group)
 
         # Alias per backward compat
         self.calibration_line_graph = self.prominent_cal_line_graph
@@ -792,7 +819,7 @@ class CalibratePanel(QWidget):
         # === LÍNIA BASE I CARBONI INORGÀNIC (només lectura; encàrrec 15/12/2026) ===
         self.qc_lb_box = BaselineQCBox()
         self.qc_lb_box.setVisible(False)
-        content_layout.addWidget(self.qc_lb_box)
+        content_layout.insertWidget(content_layout.indexOf(self.metrics_group)+1,self.qc_lb_box)
         self._qc_lb_worker = None
         self._qc_lb_gen = 0
         self._qc_lb_history_override = None   # tests: històric d'una còpia
@@ -941,6 +968,12 @@ class CalibratePanel(QWidget):
     def _hide_all_sections(self):
         """Amaga totes les seccions de resultat."""
         self.compact_header.setVisible(False)
+        self.overview.hide()
+        self.local_btn.hide()
+        self.replicas_btn.setEnabled(False)
+        self._base_result = None
+        self._qc_lb_gen += 1
+        self.qc_lb_box.hide()
         self.delay_group.setVisible(False)
         self.cal_line_group.setVisible(False)
         self.graphs_group.setVisible(False)
@@ -1216,6 +1249,9 @@ class CalibratePanel(QWidget):
             self.calibration_data = self.main_window.calibration_data = failed
             self.main_window.set_status("Verificació incompleta. " +
                                         " · ".join(map(str, failed.get("errors", []))), 15000)
+            from html import escape
+            self.compact_header.setText("Verificació incompleta · " + escape(" · ".join(map(str,failed.get("errors",[])))))
+            self.compact_header.show()
             self.calibration_completed.emit(failed)
             return
 
@@ -1258,7 +1294,7 @@ class CalibratePanel(QWidget):
         self._start_baseline_qc(register=True)
 
         self.main_window.enable_tab(2)
-        self.main_window.set_status("QA/QC KHP completat", 5000)
+        self.main_window.set_status("KHP calculat. Comprova les decisions i els indicadors de base i IC.", 5000)
 
         self.calibration_completed.emit(result)
 
@@ -1279,6 +1315,8 @@ class CalibratePanel(QWidget):
         self._qc_lb_gen += 1
         gen = self._qc_lb_gen
         self.qc_lb_box.setVisible(True)
+        self._base_result = None
+        self.overview.base(None,"Calculant…")
         self.qc_lb_box.set_running()
         w = BaselineQCWorker(imp, seq_path, calibration=(self.calibration_data or {}).get("calibration"),
                              register=register)
@@ -1294,6 +1332,7 @@ class CalibratePanel(QWidget):
     def _on_baseline_qc_failed(self, msg, gen):
         if gen != self._qc_lb_gen:
             return
+        self.overview.base(None,"Càlcul fallit")
         self.qc_lb_box.set_error(msg)
 
     def _baseline_history_path(self):
@@ -1305,6 +1344,8 @@ class CalibratePanel(QWidget):
     def _on_baseline_qc(self, res, gen):
         if gen != self._qc_lb_gen:
             return
+        self._base_result = res
+        self.overview.base(res)
         self.qc_lb_box.set_result(res)
         try:
             import hpsec_qc_linia_base as ql
@@ -1315,6 +1356,8 @@ class CalibratePanel(QWidget):
             self.history_group.setVisible(True)
         except Exception as e:
             logger.warning("Històric de línia base: %s", e)
+        if res.get("registration_failed"):
+            self.overview.tip.setText("No s’ha desat l’històric de base i IC. " + self.overview.tip.text())
         if res.get("registrat"):
             self.main_window.set_status("Línia base i IC registrats a l'històric", 4000)
 
@@ -1339,7 +1382,7 @@ class CalibratePanel(QWidget):
                     continue
                 condition_key = cal.get('condition_key', 'default')
                 if condition_key not in calibrations_by_condition:
-                    calibrations_by_condition[condition_key] = cal
+                    calibrations_by_condition[condition_key] = dict(cal, _from_local=True)
 
             if not calibrations_by_condition:
                 self.condition_selector_frame.setVisible(False)
@@ -1393,11 +1436,9 @@ class CalibratePanel(QWidget):
         self.placeholder.setVisible(False)
         self.compact_header.setVisible(True)
         # (Notes gestionades pel wizard header)
-        self.compact_header.setText(
-            '<span style="color: #922B21; font-weight: bold;">'
-            'Sense KHP v\u00e0lid \u2014 Mode: Defaults'
-            '</span>'
-        )
+        from html import escape
+        self.compact_header.setText(("Sense KHP vàlid" if is_no_khp else "Verificació fallida")+
+                                    " · "+escape(str(error_msg)))
 
         try:
             self._update_delay_diagnostic(self.calibration_data)
@@ -1491,123 +1532,40 @@ class CalibratePanel(QWidget):
     # COMPACT HEADER (substitueix _update_summary)
     # =========================================================================
 
+    def _local_view(self):
+        row = self.overview.table.currentRow()
+        entry = self.overview.entries[row] if row >= 0 else None
+        self.open_pattern(entry)
+
+    def open_pattern(self, entry):
+        from .local_view import LocalView
+        dlg = LocalView(self, self.calibration_data, self.overview.path)
+        if entry:
+            for i,(group,peak,rep) in enumerate(dlg.rows):
+                if group.get('cal_id') == entry.get('cal_id'):
+                    dlg.table.setCurrentCell(i,0)
+                    break
+            else:
+                self.main_window.set_status("Torna a verificar per recuperar les traces del patró.",5000)
+                return
+        if dlg.exec():
+            self._run_calibrate()
+
     def _update_compact_header(self, result):
-        """Actualitza el header compacte d'1 línia amb tota la info rellevant."""
-        import os
-
-        self.placeholder.setVisible(False)
-        self.compact_header.setVisible(True)
-        # (Notes gestionades pel wizard header)
-
-        seq_path = self.main_window.seq_path or ""
-        seq_name = os.path.basename(seq_path) if seq_path else "-"
-
-        mode = result.get("mode", "-") or "-"
-
-        # Concentració
-        khp_conc = result.get("khp_conc", 0)
-        conc_text = f"KHP {khp_conc:g}ppm" if khp_conc > 0 else "KHP ?"
-
-        # Volum
-        khp_data_main = result.get("khp_data_direct") or result.get("khp_data_uib")
-        volume = None
-        if khp_data_main:
-            volume = khp_data_main.get('volume_uL')
-            if not volume:
-                replicas = khp_data_main.get('replicas') or []
-                if replicas:
-                    volume = replicas[0].get('volume_uL')
-        vol_text = f"{int(volume)}\u00b5L" if volume else "?\u00b5L"
-
-        # Rèpliques
-        n_replicas = 0
-        n_valid = 0
-        if khp_data_main:
-            replicas = khp_data_main.get('replicas') or []
-            n_replicas = len(replicas) if replicas else khp_data_main.get("n_replicas", 0)
-            n_valid = sum(1 for r in replicas if not r.get('is_outlier', False))
-        rep_text = f"{n_replicas} rep ({n_valid} v\u00e0l)" if n_replicas > 0 else "0 rep"
-
-        from html import escape
-        from hpsec_calibrate import validate_khp_qc
-        qc = validate_khp_qc(result.get("khp_data_direct") or {}, mode=result.get("method") or
-                             ("BP" if (khp_data_main or {}).get("is_bp") else "COLUMN"),
-                             seq_path=getattr(self.main_window,"seq_path",None))
-        rf_html = " · " + escape(qc.get("message",""))
-        if khp_data_main:
-            peaks = khp_data_main.get("direct_peaks") or []
-            selected = (khp_data_main.get("selection") or {}).get("selected_replicas", [])
-            if peaks:
-                rep_text = ("Revisar" if khp_data_main.get("peak_blocked") else
-                            "Pic Direct " + " + ".join(f"R{i}" for i in selected))
-                for peak in peaks:
-                    for a,b in peak["gaps"]:
-                        rep_text += f' · R{peak["replica"]} interval invàlid {a:.2f}–{b:.2f} min'
-        if (result.get("calibration") or {}).get("decision") in ("pendent","rebutjada"):
-            rf_html = " · KHP pendent o rebutjat"
-        # Shift
-        shift_parts = []
-        shift_d = result.get("shift_direct", 0)
-        shift_u = result.get("shift_uib", 0)
-        if shift_d != 0 or shift_u != 0:
-            shift_d_sec = shift_d * 60
-            shift_u_sec = shift_u * 60
-            mode_upper = str(mode).upper()
-            if "DIRECT" in mode_upper or "DUAL" in mode_upper or "COLUMN" in mode_upper:
-                shift_parts.append(f"D:{shift_d_sec:+.1f}s")
-            if "UIB" in mode_upper or "DUAL" in mode_upper or "BP" in mode_upper:
-                shift_parts.append(f"U:{shift_u_sec:+.1f}s")
-            if not shift_parts:
-                shift_parts.append(f"D:{shift_d_sec:+.1f}s")
-
-        shift_html = ""
-        if shift_parts:
-            shift_html = f' \u00b7 Shift: {" ".join(shift_parts)}'
-
-        # Badge [CAL]
-        cal_badge = ""
-        if "_CAL" in seq_name.upper():
-            cal_badge = '<span style="color:#1A56DB;font-weight:bold;">[CAL]</span> '
-
-        # UIB sensitivity
-
-        # KHP source
-        khp_source = result.get("khp_source", "")
-        source_html = ""
-        if khp_source:
-            if "LOCAL" in str(khp_source).upper() or "HIST" not in str(khp_source).upper():
-                source_html = " \u00b7 local"
-            elif "SIBLING" in str(khp_source).upper():
-                source_html = " \u00b7 sibling"
-            elif "HIST" in str(khp_source).upper():
-                source_html = " \u00b7 hist\u00f2ric"
-
-        # Assemble
-        html = (
-            f'{cal_badge}<b>{seq_name}</b> \u00b7 {mode} \u00b7 {conc_text} \u00b7 {vol_text} \u00b7 '
-            f'{rep_text}{rf_html}{shift_html}{source_html}'
-        )
-
-        curve=qc.get("curve") or {}
-        regime=escape(str(curve.get("regime_id") or "Sense assignar"))
-        curve_id=escape(str(qc.get("calibration_id") or curve.get("id") or "Sense recta aplicable"))
-        rejected=(result.get("calibration") or {}).get("decision") in ("pendent","rebutjada")
-        status="UNKNOWN" if rejected else qc.get("status")
-        recovery=None if rejected else qc.get("recovery_pct")
-        label={"PASS":"Dins de criteri","FAIL":"Fora de criteri","WARNING":"Avís"}.get(status,"Pendent de validar")
-        color={"PASS":"#09695f","FAIL":"#b5233c"}.get(status,"#915000")
-        value=f"{recovery:.1f} %".replace(".",",") if recovery is not None else "Sense validar"
-        why="" if recovery is not None else rf_html
-        overview=(f'<b style="color:{color}">KHP Direct · {label}</b>　 · 　'
-                  f'<b>Recuperació</b>　{value}　 · 　<b>Règim</b>　{regime}<br>'
-                  f'<b>Recta</b>　{curve_id}{why}<br>')
-        self.compact_header.setStyleSheet("QLabel {background:white;border:1px solid #d5e2e7;"
-            "border-left:4px solid "+color+";border-radius:6px;padding:9px 14px;font-size:13px;color:#23455b;}")
-        self.compact_header.setText(overview+html.replace(rf_html,""))
-
-    # =========================================================================
-    # GRAPHS
-    # =========================================================================
+        from pathlib import Path
+        self.placeholder.hide()
+        self.compact_header.show()
+        self.overview.hide()
+        self.local_btn.hide()
+        self.compact_header.setText("Resum de verificació no disponible")
+        analysis = getattr(self.main_window,'processed_data',None) or {}
+        approval = (analysis.get('curve_context') or {}).get('approval')
+        self._show_replicas(False)
+        self.overview.populate(result, self.main_window.seq_path,
+                               getattr(self.main_window,'imported_data',None) or {},self.compact_header,approval)
+        self.local_btn.setVisible(bool(self.overview.entries))
+        if self._base_result is not None and self.overview.path and self._base_result.get('resum',{}).get('seq') == Path(self.overview.path).name:
+            self.overview.base(self._base_result)
 
     def _all_cal_replicas(self, cals):
         """Aplana TOTES les rèpliques de totes les calibracions (una per concentració).
@@ -1777,11 +1735,10 @@ class CalibratePanel(QWidget):
             all_data.append(d_copy)
 
 
+        self.replicas_btn.setEnabled(bool(all_data))
+        self._show_replicas(bool(all_data) and not self.overview.entries)
         if not all_data:
-            self.metrics_group.setVisible(False)
             return
-
-        self.metrics_group.setVisible(True)
 
         # Thresholds
         FWHM_THRESHOLD = 1.5
@@ -1923,6 +1880,11 @@ class CalibratePanel(QWidget):
                         tooltip_lines.append(line)
                 if tooltip_lines:
                     item_status.setToolTip("\n".join(tooltip_lines))
+            local = khp.get("local_khp") or {}
+            if local.get("blocked") or local.get("reason"):
+                item_status.setText("✘" if local.get("blocked") else "⚠")
+                item_status.setBackground(QColor(COLOR_ERROR_LIGHT if local.get("blocked") else COLOR_WARNING_LIGHT))
+                item_status.setToolTip(local.get("reason") or "Pic bloquejat")
             self.metrics_table.setItem(row, 9, item_status)
 
             # Marcar la fila com "amb avisos" per al filtre (Estat ⚠ o ✘)
@@ -1933,8 +1895,12 @@ class CalibratePanel(QWidget):
             is_outlier = khp.get('is_outlier', False)
             cb = QCheckBox()
             cb.setChecked(is_outlier)
+            if khp.get('local_khp'):
+                cb.setEnabled(False)
             cb.setToolTip("Marcar com a outlier (no s'usa per calibrar)")
 
+            if khp.get("local_khp"):
+                cb.setToolTip("Tria la rèplica a Integració KHP")
             cb_widget = QWidget()
             cb_layout = QHBoxLayout(cb_widget)
             cb_layout.addWidget(cb)
@@ -1999,6 +1965,15 @@ class CalibratePanel(QWidget):
         self._apply_issue_filter()
 
     # --- Filtre "només rèpliques amb avisos" -----------------------------
+    def _show_replicas(self, visible):
+        self.metrics_group.setVisible(visible)
+        self.overview.replicas(visible)
+        self.replicas_btn.setText("Tornar als patrons" if visible else "Rèpliques i reparació")
+        self.local_btn.setVisible(not visible and bool(self.overview.entries))
+
+    def _toggle_replicas(self):
+        self._show_replicas(self.metrics_group.isHidden())
+
     def _apply_issue_filter(self):
         """Amaga/mostra files segons el marcatge d'avisos (Qt.UserRole+7 a col 0)."""
         table = getattr(self, "metrics_table", None)
@@ -2020,6 +1995,8 @@ class CalibratePanel(QWidget):
     def toggle_issue_filter(self):
         """API pel wizard: activa/desactiva el filtre des del header."""
         if getattr(self, "_only_issues_cb", None) is not None:
+            if self.replicas_btn.isEnabled():
+                self._show_replicas(True)
             self._only_issues_cb.setChecked(not self._only_issues_cb.isChecked())
 
     def _on_metrics_row_double_clicked(self, row: int, _col: int):
@@ -2377,8 +2354,18 @@ class CalibratePanel(QWidget):
 
             include_outliers = self.show_outliers_cb.isChecked()
 
+            from hpsec_khp_history import day, regime
+            from hpsec_calibrate import get_seq_acquisition_date, load_calibration_reference
+            ref = load_calibration_reference() or {}
+            acquired = day(get_seq_acquisition_date(seq_path) if seq_path else None)
+            rid = regime(acquired, ref)
             filtered_history = []
             for cal in history:
+                dt = day(cal.get("seq_date"))
+                if not rid or not dt or dt > acquired or regime(dt, ref) != rid:
+                    continue
+                if dt == acquired and cal.get("seq_name") != os.path.basename(seq_path):
+                    continue
                 if cal.get('area', 0) <= 0:
                     continue
                 if not include_outliers and cal.get('is_outlier', False):
@@ -2415,7 +2402,7 @@ class CalibratePanel(QWidget):
 
             outlier_text = " (amb outliers)" if include_outliers else ""
             self.history_filters_label.setText(
-                f"{method} \u00b7 KHP{khp_conc:g}ppm \u00b7 {int(current_volume)}\u00b5L{outlier_text} ({len(filtered_history)})"
+                f"Registre de pics · {rid} · {method} \u00b7 KHP{khp_conc:g}ppm \u00b7 {int(current_volume)}\u00b5L{outlier_text} ({len(filtered_history)})"
             )
 
             self._history_data = filtered_history
@@ -2488,20 +2475,10 @@ class CalibratePanel(QWidget):
                 self.calibration_line_graph.clear()
                 self.cal_line_group.setVisible(False)
 
-            # Resum
-            n_valid = len(valid_indices)
-            n_excluded = len(filtered_history) - n_valid
-
-            summary_parts = [f"{n_valid} v\u00e0lides \u00b7 {n_excluded} excloses"]
-
-            if n_valid > 0:
-                valid_areas = [filtered_history[i].get('area', 0) for i in valid_indices]
-                mean_area = np.mean(valid_areas)
-                std_area = np.std(valid_areas) if len(valid_areas) > 1 else 0
-                cv_area = (std_area / mean_area * 100) if mean_area > 0 else 0
-                summary_parts.append(f"Direct: {mean_area:.0f} \u00b1 {std_area:.0f} ({cv_area:.1f}%)")
-
-            self.history_summary.setText(" | ".join(summary_parts))
+            self.history_summary.setText(
+                "Registre de pics desats. Pot incloure integracions anteriors. "
+                "Consulta els patrons comparables a «Compara amb l’històric»."
+            )
 
         except Exception as e:
             import traceback

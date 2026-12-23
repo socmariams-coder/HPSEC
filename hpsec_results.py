@@ -137,6 +137,11 @@ def curve_context(path, mode, seq_date=None, approval=None, *, recorded=False, r
                 and (not r.get("end_date") or d <= r["end_date"])] != [rid] for d in days):
             rejected.append("Patró fora del règim de la mostra")
             continue
+        if src.get("type")=="khp_selection":
+            from hpsec_curve_mix import valid_sources
+            if not valid_sources(src,ref,rid):
+                rejected.append("Ha canviat un patró de la recta. Cal revisar la calibració.")
+                continue
         if not isinstance(c.get("rf_mass_cal"), dict) and str(c.get("mode") or "").lower() != method:
             continue
         params = _parameters(c, method)
@@ -386,6 +391,11 @@ def resolve_signal(group, mode, skip=False):
                 selected_replica=key if len(use)==1 else None,repaired_replicas=repaired)
 
 
+def source_control(ctx):
+    return bool(ctx.get("sequence") and ctx["sequence"].casefold() in
+                {s.casefold() for s in ctx.get("sources") or []})
+
+
 def quantify_group(group, ctx, locals_by_volume, skip=False):
     from hpsec_analyze import quantify_sample
     mode = ctx["mode"].upper()
@@ -492,6 +502,10 @@ def stale(data, path):
     if any(_old_mean(g) or _old_fractions(g, data.get("method")) for g in (data.get("samples_grouped") or {}).values()):
         return True
     previous = data.get("curve_context")
+    if previous and source_control(previous) and any(
+            (g.get("quantification") or {}).get("recovery_pct") is not None
+            for g in data.get("samples_grouped",{}).values() if g.get("sample_type")=="KHP"):
+        return True
     if not previous:
         return any((sg.get("quantification") or {}).get(field) is not None
                    for sg in (data.get("samples_grouped") or {}).values()

@@ -54,6 +54,8 @@ def candidate(data,name,choice):
 def commit(data,path,name,choice,reason):
     """No publicar cap canvi en memòria fins a confirmar l'escriptura atòmica."""
     check(data,path)
+    if data.get("is_sibling_merge"):
+        raise ValueError("Desa la decisió a la seqüència d’origen.")
     if not reason.strip():
         raise ValueError("Indica el motiu de la decisió.")
     group,plan=candidate(data,name,choice)

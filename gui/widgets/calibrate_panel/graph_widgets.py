@@ -56,6 +56,8 @@ class KHPReplicaGraphWidget(QWidget):
             for i, ax in enumerate(axes):
                 if event.inaxes == ax and i < len(self._replicas_data):
                     rep = self._replicas_data[i]
+                    if rep.get('local_khp'):
+                        return
                     t_doc = rep.get('t_doc')
                     y_doc_raw = rep.get('y_doc_raw', rep.get('y_doc'))
                     bl = rep.get('baseline_level', 0)
@@ -146,7 +148,10 @@ class KHPReplicaGraphWidget(QWidget):
         # Usar left_idx/right_idx (límits reals d'integració, fins a baseline)
         li_real = rep_direct.get('left_idx', li)
         ri_real = rep_direct.get('right_idx', ri)
-        if 0 <= li_real < ri_real < len(t_doc):
+        if rep_direct.get('local_khp'):
+            from .local_view import shade
+            shade(ax,rep_direct,shift_d or 0.)
+        elif 0 <= li_real < ri_real < len(t_doc):
             ax.fill_between(t_doc[li_real:ri_real+1], 0,
                            np.maximum(y_doc[li_real:ri_real+1], 0),
                            alpha=0.12, color=color_direct)

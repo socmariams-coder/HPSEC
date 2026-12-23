@@ -56,6 +56,12 @@ class NumpyEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
+from contextvars import ContextVar
+
+# Només el desat explícit d'una decisió instal·la aquest observador.
+before_publish = ContextVar("hpsec_before_publish", default=None)
+
+
 def _atomic_write_json(path, data, **dump_kwargs):
     """Escriu un JSON de forma atòmica: temp al mateix directori + os.replace.
 
@@ -72,6 +78,9 @@ def _atomic_write_json(path, data, **dump_kwargs):
             json.dump(data, f, **dump_kwargs)
             f.flush()
             os.fsync(f.fileno())
+        hook = before_publish.get()
+        if hook:
+            hook(tmp,path)
         os.replace(tmp, path)  # atòmic dins el mateix sistema de fitxers
     except Exception:
         try:

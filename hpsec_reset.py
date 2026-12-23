@@ -35,7 +35,7 @@ STAGE_FILES = {
     1: {"json": "calibration_result.json", "plots": "PLOTS_Calibration_*",
         "data_extra": ["khp_measured_delay.json", "khp_plots"]},
     2: {"json": "analysis_result.json",    "plots": "PLOTS_Analysis_*"},
-    3: {"json": "review_result.json",      "extra": ["RESULTATS", "CHECK/SUMMARY.xlsx"]},
+    3: {"json": "review_result.json",      "extra": ["RESULTATS/Informe.html", "CHECK/SUMMARY.xlsx"]},
 }
 
 STAGE_NAMES = {0: "Importar", 1: "Verificar", 2: "Analitzar", 3: "Resultats"}
@@ -108,6 +108,9 @@ def reset_stage(seq_path, from_stage, dry_run=False):
         for extra in stage_info.get("extra", []):
             _remove(seq_path / extra, deleted, errors, dry_run)
 
+    if stages and not dry_run and not errors and from_stage>0:
+        from hpsec_sequence_report import refresh
+        refresh(data_path,from_stage)
     return {"deleted": deleted, "errors": errors, "dry_run": dry_run}
 
 

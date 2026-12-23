@@ -1160,6 +1160,10 @@ def validate_khp_qc(khp_data, seq_date=None, signal='direct', mode='column', sen
         return dict(status="UNKNOWN", deviation_pct=None, rf_mass_measured=None, rf_mass_expected=None,
                     calibration_id=None, curve=ctx, message=("Pic no integrable" if khp_data.get("peak_blocked")
                     else ctx["reason"] if signal.lower()=="direct" else "Control exclusiu de DOC Direct"))
+    from hpsec_results import source_control
+    if source_control(ctx):
+        return dict(status="UNKNOWN", deviation_pct=None, rf_mass_measured=None, rf_mass_expected=None,
+                    calibration_id=ctx["id"], curve=ctx, message="Origen de la recta. Sense recuperació independent.")
     rf_mass_cal, cal_id = ctx["rf"], ctx["id"]
     # Obtenir rf_mass mesurat del KHP
     rf_mass_measured = khp_data.get('rf_mass') or 0
@@ -2654,7 +2658,8 @@ def save_local_calibrations(seq_path, calibrations):
             "updated": datetime.now().isoformat(),
             "calibrations": calibrations
         }
-        _atomic_write_json(filepath, data, indent=2, ensure_ascii=False, cls=NumpyEncoder)
+        from hpsec_decisions import save_khp
+        save_khp(filepath,data,lambda: _atomic_write_json(filepath, data, indent=2, ensure_ascii=False, cls=NumpyEncoder))
         return True
     except Exception as e:
         logger.error(f"Error guardant CHECK/data: {e}")
@@ -3822,6 +3827,9 @@ def _extract_replicas_info(khp_data):
         peak_info = rep.get('peak_info', {})
         info = {
             "filename": rep.get('filename', 'N/A'),
+            "name": rep.get('name'), "conc_ppm": rep.get('conc_ppm'), "is_bp": rep.get('is_bp'),
+            "volume_uL": rep.get('volume_uL'), "doc_source": rep.get('doc_source'),
+            "t_dad_max": rep.get('t_dad_max'), "t_retention": rep.get('t_retention'),
             "replica_num": rep.get('replica_num', 0),
             "area": rep.get('area', peak_info.get('area', 0)),
             "t_start": peak_info.get('t_start', 0),
@@ -3851,6 +3859,9 @@ def _extract_replicas_info(khp_data):
             "timeout_info": rep.get('timeout_info'),
             # 254nm
             "t_dad": _to_list(rep.get('t_dad')),
+            "local_khp": rep.get("local_khp"),
+            "a254_doc_ratio": rep.get("a254_doc_ratio"),
+            "peak_info": rep.get("peak_info"),
             "y_dad_254": _to_list(rep.get('y_dad_254')),
             "a254_area": rep.get('a254_area', 0),
             "dad_peak_info": rep.get('dad_peak_info'),
@@ -3976,7 +3987,7 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN", write_re
     if not conc or conc <= 0:
         logger.warning("register_calibration: skip entry with conc=0 for %s", seq_name)
         return {"success": False, "error": "KHP concentration is 0", "valid_for_calibration": False}
-    if not area or area <= 0:
+    if (not area or area <= 0) and not (khp_data.get("peak_blocked") and khp_data.get("direct_peaks")):
         logger.warning("register_calibration: skip entry with area=0 for %s", seq_name)
         return {"success": False, "error": "KHP area is 0", "valid_for_calibration": False}
 
@@ -4210,6 +4221,8 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN", write_re
         "baseline": khp_data.get('baseline_stats', {}).get('mean', 0),
         "baseline_std": khp_data.get('baseline_stats', {}).get('std', 0),
         "replicas_info": _extract_replicas_info(khp_data),
+        "excluded_traces": _extract_replicas_info({"replicas":[r for r in khp_data.get("review_replicas", [])
+            if not any(r is used for used in khp_data.get("replicas",[]))]}),
         "replicas_info_uib": _extract_replicas_info(khp_data['_uib_match_for_replicas']) if khp_data.get('_uib_match_for_replicas') else [],
 
         # Compatibilitat amb codi antic (DEPRECAT - usar els nous noms)
@@ -4258,30 +4271,28 @@ def register_calibration(seq_path, khp_data, khp_source, mode="COLUMN", write_re
 
 def upsert_khp_history(seq_path, entry):
     """Escriu (o substitueix) una entrada a REGISTRY/KHP_History.json."""
-    global_cals = load_khp_history(seq_path)
-
-    # Actualitzar o afegir entrada al global (una per seq+mode+conc, ignorant volum)
-    # Això assegura que un canvi de volum (reimportació) sobrescriu l'entrada antiga
-    updated = False
-    seq_name = entry.get("seq_name")
-    entry_mode = entry.get("mode", "")
-    entry_conc = entry.get("conc_ppm", 0)
-    for i, cal in enumerate(global_cals):
-        if (cal.get("seq_name") == seq_name
-                and cal.get("mode", "") == entry_mode
-                and abs(cal.get("conc_ppm", 0) - entry_conc) < max(0.01, entry_conc * 0.1)):
-            global_cals[i] = entry
-            updated = True
-            break
-
-    if not updated:
-        global_cals.append(entry)
-
-    global_cals.sort(key=lambda x: x.get("date", ""), reverse=True)
-    save_khp_history(seq_path, global_cals)
-
+    _merge_verified(seq_path,[entry])
     return entry
 
+
+def _merge_verified(seq_path,entries,complete=False):
+    """Una escriptura per verificació. Conservar tots els volums del mateix patró."""
+    def condition(e):
+        return e.get('seq_name'),e.get('mode'),e.get('conc_ppm'),e.get('volume_uL')
+    keys = {condition(e) for e in entries}
+    if not keys:
+        return
+    if len(keys) != len(entries):
+        raise ValueError("Condicions KHP duplicades")
+    # Una reverificació completa substitueix els volums antics de la mateixa
+    # concentració, fins i tot si s'ha corregit el volum al manifest.
+    levels = {k[:3] for k in keys}
+    old = load_khp_history(seq_path)
+    keep = [e for e in old if condition(e) not in keys and
+            not (complete and condition(e)[:3] in levels)]
+    global_cals = sorted(keep+list(entries),key=lambda e:e.get('date') or '',reverse=True)
+    if not save_khp_history(seq_path,global_cals):
+        raise OSError("No s’ha desat l’històric del KHP")
 
 
 def register_calibration_registry(seq_path, calibration_result):
@@ -4292,11 +4303,9 @@ def register_calibration_registry(seq_path, calibration_result):
         return 0
     entries = calibration_result.get("registered_calibrations") or (
         [calibration_result["calibration"]] if calibration_result.get("calibration") else [])
-    n = 0
-    for e in entries:
-        if isinstance(e, dict) and e.get("cal_id"):
-            upsert_khp_history(seq_path, e)
-            n += 1
+    verified = [e for e in entries if isinstance(e,dict) and e.get("cal_id")]
+    _merge_verified(seq_path,verified,complete=bool(calibration_result.get('registered_calibrations')))
+    n = len(verified)
     direct = calibration_result.get("calibrations_direct") or [calibration_result.get("khp_data_direct")]
     results = calibration_result.get("qc_results") or [calibration_result.get("qc_direct")]
     for level,qc in zip(direct,results):
@@ -4319,6 +4328,8 @@ def set_khp_decision(seq_path, cal_id, decision, user=""):
     if len(matches)!=1 or (decision=="acceptada" and matches[0].get("peak_blocked")):
         return False
     c = matches[0]
+    if decision=="acceptada" and (c.get("selection") or {}).get("method")=="pending":
+        return False
     c["decision"] = decision
     c["decision_by"] = user
     c["decision_date"] = datetime.now().isoformat()
@@ -4455,6 +4466,7 @@ def set_replica_selection(seq_path, cal_id, selection_method, user="manual"):
     """
     # Carregar calibracions locals
     local_cals = load_local_calibrations(seq_path)
+    before_change = copy.deepcopy(local_cals)
 
     entry_found = None
     entry_idx = None
@@ -4550,6 +4562,19 @@ def set_replica_selection(seq_path, cal_id, selection_method, user="manual"):
         del entry_found['factor']
     entry_found['shift_sec'] = new_shift_sec
     entry_found['shift_min'] = new_shift_sec / 60.0
+    if any(r.get('local_khp') for r in replicas):
+        chosen = [r for r in replicas if r['replica_num'] in selected_replicas]
+        if not chosen or any(r['local_khp']['blocked'] for r in chosen) or selection_method=='best_quality':
+            return dict(success=False,message="Selecció KHP no admissible",entry=None)
+        uv = float(np.mean([r['a254_area'] for r in chosen]))
+        new_a254_ratio = new_area/uv if uv else 0.
+        entry_found.update(area_254=uv, a254_area=uv, d254_d=new_a254_ratio, decision='pendent',
+                           rf_254=uv/conc, rf_mass_254=area_to_rf_mass(uv,conc,entry_found['volume_uL']),
+                           rf_mass_doc=entry_found['rf_mass'])
+        for key in ('t_retention','t_dad_max','snr','symmetry','fwhm_doc'):
+            entry_found[key] = float(np.mean([r[key] for r in chosen]))
+        if entry_found.get('area_u'):
+            entry_found['direct_uib_factor'] = new_area/entry_found['area_u']
     entry_found['a254_doc_ratio'] = new_a254_ratio
 
     # Actualitzar traçabilitat
@@ -4569,15 +4594,15 @@ def set_replica_selection(seq_path, cal_id, selection_method, user="manual"):
     if not save_local_calibrations(seq_path, local_cals):
         return {"success": False, "entry": None, "message": "No s'ha pogut desar la decisió local."}
 
-    # Actualitzar GLOBAL
-    global_cals = load_khp_history(seq_path)
+    global_cals = copy.deepcopy(load_khp_history(seq_path))
     for i, cal in enumerate(global_cals):
         if cal.get("cal_id") == cal_id:
             global_cals[i] = entry_found
+            if not save_khp_history(seq_path, global_cals):
+                restored = save_local_calibrations(seq_path,before_change)
+                return dict(success=False,entry=None,message="Històric no desat. " +
+                    ("Selecció anterior restaurada." if restored else "Revisa també el registre local."))
             break
-    if not save_khp_history(seq_path, global_cals):
-        return {"success": False, "entry": None,
-                "message": "Canvi local desat. No s'ha pogut actualitzar l'històric KHP."}
 
     return {
         "success": True,
@@ -5169,14 +5194,11 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
                     metadata_direct["timeout_info"] = direct["timeout_info"]
                 if direct.get("timeout_at_boundary"):
                     metadata_direct["timeout_at_boundary"] = True
-                khp_result_direct = analizar_khp_data(t_direct, y_net_direct, metadata_direct, df_dad, config)
-
-                if khp_result_direct:
-                    khp_result_direct["doc_source"] = "direct"
-                    _ovr = manual_repairs.get(manual_repair_key(khp_name, rep_num, "direct"))
-                    if _ovr:
-                        apply_manual_repair_to_khp(khp_result_direct, _ovr)
-                    khp_data_direct_list.append(khp_result_direct)
+                from hpsec_khp_local import direct_input
+                khp_result_direct = direct_input(t_direct,y_net_direct,metadata_direct,df_dad)
+                khp_result_direct['_manual_override'] = manual_repairs.get(
+                    manual_repair_key(khp_name, rep_num, "direct"))
+                khp_data_direct_list.append(khp_result_direct)
 
             # Analitzar DOC UIB si disponible
             if uib.get("t") is not None and uib.get("y_net") is not None:
@@ -5205,6 +5227,9 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
                         apply_manual_repair_to_khp(khp_result_uib, _ovr)
                     khp_data_uib_list.append(khp_result_uib)
 
+    from hpsec_khp_local import apply_local, compare_local
+    apply_local(khp_data_direct_list, imported_data)
+
     # Warnings per concentració i DAD 254
     for khp_result in khp_data_direct_list + khp_data_uib_list:
         kname = khp_result.get('name', 'KHP')
@@ -5219,7 +5244,7 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
 
     # Alineació derivada del KHP: amplada del pic (degradació) + consistència del
     # shift DOC↔254 entre concentracions (pic mal detectat / delay sospitós).
-    for _w in _check_khp_alignment(khp_data_direct_list):
+    for _w in _check_khp_alignment([r for r in khp_data_direct_list if not r['local_khp']['blocked']]):
         if _w not in result["warnings"]:
             result["warnings"].append(_w)
 
@@ -5241,7 +5266,7 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
                 "per_replica": [
                     {"khp": d.get('filename'), "conc_ppm": d.get('conc_ppm'),
                      "signal": "direct", "shift_min": d.get('shift_min')}
-                    for d in khp_data_direct_list if d.get('shift_min') is not None],
+                    for d in khp_data_direct_list if not d['local_khp']['blocked'] and d.get('shift_min') is not None],
             })
         except Exception as _e:
             logger.debug("No s'ha pogut desar khp_measured_delay: %s", _e)
@@ -5366,6 +5391,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
             ]
         }
 
+    prior_local = load_local_calibrations(seq_path) if seq_path else []
+
     def select_best_khp(khp_list, manual_selection=None):
         """
         Processa KHPs agrupant per condicions (nom + volum).
@@ -5440,7 +5467,14 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
                 rep['replica_num'] = i + 1
 
         # Comparar rèpliques
+        local = bool(replicas[0].get('local_khp'))
         comparison = compare_replicas(replicas)
+        if local:
+            pair = comparison['local'] = compare_local(replicas)
+            comparison['comparable'] = pair is not None
+            comparison['pearson_profiles'] = pair['doc'] if pair else None
+            if pair:
+                comparison['diff_area_pct'] = pair['diff']
         original = list(replicas)
 
         # === Auto-detecció replica outlier per RSD alta ===
@@ -5449,7 +5483,7 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
         # Criteri d'identificació de l'outlier:
         #   1) Si una té bigauss INVALID/baix R², és outlier (ja s'haurà marcat)
         #   2) Sinó, la d'àrea més baixa (probablement deformada)
-        if len(replicas) >= 2 and comparison.get('comparable'):
+        if not local and len(replicas) >= 2 and comparison.get('comparable'):
             diff_pct = comparison.get('diff_area_pct', 0)
             RSD_THRESHOLD_PCT = 25.0
             if diff_pct > RSD_THRESHOLD_PCT:
@@ -5505,7 +5539,7 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
 
         excluded_replica_anomalies = []
         n_replicas_total = len(replicas)
-        if not manual_selection or any(r.get("peak_gaps") for r in replicas):
+        if local or not manual_selection or any(r.get("peak_gaps") for r in replicas):
             _usable = [r for r in replicas if not _replica_has_blocker(r)]
             if _usable and len(_usable) < len(replicas):
                 for r in replicas:
@@ -5516,6 +5550,9 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
         from hpsec_khp import evidence
         peaks = [evidence(r) for r in original if r.get("doc_source")=="direct"]
         blocked = bool(peaks) and all(_replica_has_blocker(r) for r in replicas)
+        if local and not blocked:
+            from hpsec_khp_local import previous_selection
+            manual_selection = previous_selection(prior_local,peaks,group_conc,group_volume,replicas)
         if manual_selection and manual_selection.get("method","").startswith("R"):
             selected = int(manual_selection["method"][1:])
             if not any(r["replica_num"] == selected for r in replicas):
@@ -5575,9 +5612,9 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
         elif len(replicas) == 1:
             selection_method = 'single'
             selection_reason = 'only_one_replica'
-        elif rsd < 10.0:
+        elif local or rsd < 10.0:
             selection_method = 'average'
-            selection_reason = f'rsd_ok ({rsd:.1f}% < 10%)'
+            selection_reason = 'local' if local else f'rsd_ok ({rsd:.1f}% < 10%)'
         else:
             selection_method = 'best_quality'
             selection_reason = f'rsd_high ({rsd:.1f}% >= 10%)'
@@ -5634,6 +5671,18 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
             selected_a254_area = best.get('a254_area', 0)
             selected_replicas = [best.get('replica_num', 1)]
 
+        if local and selection_method.startswith('R'):
+            mean_t_retention = selected_rep['t_retention']
+            mean_t_dad_max = selected_rep['t_dad_max']
+            mean_symmetry = selected_rep['symmetry']
+            mean_snr = selected_rep['snr']
+            mean_fwhm = selected_rep['fwhm_doc']
+        if local and (blocked or ((comparison.get('local') or {}).get('warnings') and not manual_selection)):
+            selected_replicas = []
+            selection_method = 'pending'
+            status = 'Pendent de selecció'
+        if local and selected_a254_area:
+            selected_a254_ratio = selected_area / selected_a254_area
         # Bigaussian: agafar de la primera rèplica seleccionada (o millor qualitat)
         # Sempre propagar, encara que sigui INVALID (info QC valuosa)
         bg_source = replicas[0]
@@ -5692,6 +5741,9 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
             # Comparació entre rèpliques
             'replica_comparison': comparison,
             'direct_peaks': peaks,
+            'review_replicas': original if local else [],
+            'decision': 'pendent' if local and (blocked or excluded_replica_anomalies or any(
+                r['local_khp']['reason'] for r in original)) else 'auto',
             'peak_blocked': blocked,
 
             # Anomalies de validesa: NOMÉS de les rèpliques netes usades (no la unió
@@ -5778,6 +5830,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
     if has_unknown_conc:
         result["warnings"].append("KHP sense concentració coneguda: no es pot calcular RF ni comparar amb recta global")
         result["no_conc"] = True
+    elif (result.get("khp_data") or {}).get("peak_blocked"):
+        result["warnings"].append("KHP bloquejat. Consulta les injeccions a Integració KHP.")
     elif result["rf"] == 0:
         result["errors"].append("WARN: RF és zero (àrea o concentració invàlides)")
 
@@ -5898,6 +5952,10 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
                 result["errors"].append(calibration.get("error","Falta identificador KHP"))
                 result["success"] = False
                 return result
+            from hpsec_khp_local import restore_decision
+            restore_decision(calibration, prior_local)
+            from hpsec_khp_history import backgrounds
+            calibration["khp_background"] = backgrounds(calibration, imported_data.get("bp_alignment"))
             cal_data["decision"] = calibration["decision"]
             cal_data["cal_id"] = calibration["cal_id"]
             registered.append(calibration)
@@ -5920,7 +5978,8 @@ def calibrate_from_import(imported_data, config=None, progress_callback=None,
     qc_results = []
 
     # Obtenir data SEQ per seleccionar calibració correcta
-    seq_date = imported_data.get("seq_date") or imported_data.get("date")
+    seq_date = (registered[0].get("seq_date") if calibrations_list and registered else None)
+    seq_date = seq_date or imported_data.get("seq_date") or imported_data.get("date")
     if not seq_date and seq_path:
         # Intentar obtenir del manifest
         manifest_path = os.path.join(seq_path, "CHECK", "import_manifest.json")

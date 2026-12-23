@@ -265,18 +265,10 @@ class SequenceState:
 
     def _check_export(self) -> PhaseStatus:
         """Un PDF auxiliar no acredita un lliurament de la versió actual."""
-        from pathlib import Path
-        folder = Path(self.seq_path) / "RESULTATS"
-        files = [folder / "results_SEC.csv", folder / "datapackage.json"]
-        analysis = Path(self._check_data_path) / "analysis_result.json"
-        if not self.quantify_status.completed or not (self.review_status.data or {}).get("success"):
-            return PhaseStatus(completed=False)
-        try:
-            if all(p.is_file() and p.stat().st_size and p.stat().st_mtime_ns >= analysis.stat().st_mtime_ns
-                   for p in files):
-                return PhaseStatus(completed=True, data={"files": [p.name for p in files]})
-        except OSError as exc:
-            return PhaseStatus(completed=False, errors=[str(exc)])
+        from hpsec_sequence_report import NAME,current_report,level_on_disk
+        status=self.review_status.data or {}
+        if status.get("success") and current_report(self.seq_path) and level_on_disk(self.seq_path)==5:
+            return PhaseStatus(completed=True,data={"files":[NAME]})
         return PhaseStatus(completed=False)
 
     def _extract_metadata(self):

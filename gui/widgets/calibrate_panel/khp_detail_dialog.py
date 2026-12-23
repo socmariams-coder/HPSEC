@@ -136,6 +136,8 @@ class KHPDetailDialog(QDialog):
         btn_row.addWidget(self._btn_undo)
 
         self._btn_outlier = QPushButton()
+        if self.khp_data.get("local_khp"):
+            self._btn_outlier.hide()
         self._update_outlier_button()
         self._btn_outlier.clicked.connect(self._on_toggle_outlier)
         btn_row.addWidget(self._btn_outlier)
@@ -193,24 +195,28 @@ class KHPDetailDialog(QDialog):
                        label='reparat')
 
         # Baseline
-        ax.axhline(baseline, color='brown', lw=1.4, ls='-', alpha=0.7,
-                  label=f'baseline = {baseline:.2f}')
+        if self.khp_data.get('local_khp'):
+            from .local_view import shade
+            shade(ax,self.khp_data)
+        else:
+            ax.axhline(baseline, color='brown', lw=1.4, ls='-', alpha=0.7,
+                      label=f'baseline = {baseline:.2f}')
 
-        # Pic màxim
-        p_idx = peak_info.get('peak_idx')
-        if p_idx is not None and 0 <= p_idx < len(t):
-            ax.plot(t[p_idx], y[p_idx], 'v', color='red', markersize=10, zorder=5)
+            # Pic màxim
+            p_idx = peak_info.get('peak_idx')
+            if p_idx is not None and 0 <= p_idx < len(t):
+                ax.plot(t[p_idx], y[p_idx], 'v', color='red', markersize=10, zorder=5)
 
-        # Límits d'integració
-        l_idx = peak_info.get('left_idx', peak_info.get('peak_left_idx'))
-        r_idx = peak_info.get('right_idx', peak_info.get('peak_right_idx'))
-        if l_idx is not None and r_idx is not None and l_idx < r_idx:
-            mask = np.zeros(len(t), dtype=bool)
-            mask[l_idx:r_idx+1] = True
-            ax.fill_between(t[mask], baseline, y[mask], color='green', alpha=0.20,
-                          label=f"àrea = {peak_info.get('area', self.khp_data.get('area', 0)):.1f}")
-            ax.axvline(t[l_idx], color='green', lw=1.2, ls='--', alpha=0.7)
-            ax.axvline(t[r_idx], color='green', lw=1.2, ls='--', alpha=0.7)
+            # Límits d'integració
+            l_idx = peak_info.get('left_idx', peak_info.get('peak_left_idx'))
+            r_idx = peak_info.get('right_idx', peak_info.get('peak_right_idx'))
+            if l_idx is not None and r_idx is not None and l_idx < r_idx:
+                mask = np.zeros(len(t), dtype=bool)
+                mask[l_idx:r_idx+1] = True
+                ax.fill_between(t[mask], baseline, y[mask], color='green', alpha=0.20,
+                              label=f"àrea = {peak_info.get('area', self.khp_data.get('area', 0)):.1f}")
+                ax.axvline(t[l_idx], color='green', lw=1.2, ls='--', alpha=0.7)
+                ax.axvline(t[r_idx], color='green', lw=1.2, ls='--', alpha=0.7)
 
         # Bigauss fit overlay
         bg = self.khp_data.get('bigaussian_doc') or {}
@@ -242,7 +248,7 @@ class KHPDetailDialog(QDialog):
         anomalies = khp.get('calibration_anomalies', [])
 
         lines = []
-        lines.append(f"Àrea: {area:>9.2f}        Pic alçada: {peak_info.get('height', 0):>7.1f} ppb")
+        lines.append(f"Àrea: {area:>9.2f}        Pic alçada: {peak_info.get('height', 0):>7.0f} ppb")
         lines.append(f"t_max: {peak_info.get('t_max', 0):>8.3f} min   FWHM: {khp.get('fwhm_doc', 0):>6.3f} min   Sym(FWHM): {khp.get('symmetry', 1.0):.3f}")
         lines.append(f"Bigauss: status={bg.get('status', '?'):<8} R²={bg.get('r2', 0):.4f}  asym={bg.get('asymmetry', 1.0):.2f}")
         lines.append(f"SNR: {khp.get('snr', 0):.1f}    Shift vs 254: {khp.get('shift_sec', 0):+.1f} s")
