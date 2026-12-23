@@ -2201,9 +2201,7 @@ def _copy_seq_beside(seq, name):
 
 
 def test_regla3_export_carpeta_del_worker():
-    """El lliurament va a la SEQ amb què es llança, encara que el panell Exportar estigui
-    poblat amb una altra: panell poblat amb B (288), export llançat amb A (còpia de la 288
-    en una altra carpeta) → tot el que s'escriu cau a A; B no canvia."""
+    """Una ordre obsoleta no escriu. En activar A, només A rep l’HTML."""
     import json
     if not os.path.isdir(os.path.join(DADES3, "288_SEQ")):
         _sense_dades("regla 3 export carpeta")
@@ -2224,6 +2222,11 @@ def test_regla3_export_carpeta_del_worker():
                 b0, a0 = _sha_tree(seq_b), _sha_tree(seq_a)
                 ep._run_generate(silent=True, seq_path=seq_a, processed_data=pd)
                 g.pump(3)
+                check("ordre per una seqüència inactiva rebutjada sense escriure", not _diff(a0,_sha_tree(seq_a)) and not _diff(b0,_sha_tree(seq_b)))
+                # La finestra ha activat A mentre el panell encara conserva B.
+                g.win.seq_path = seq_a
+                ep._run_generate(silent=True, seq_path=seq_a, processed_data=pd)
+                g.pump(3)
                 ch_b, ch_a = _diff(b0, _sha_tree(seq_b)), _diff(a0, _sha_tree(seq_a))
     for c in ch_b[:10]:
         print("    B canviat:", c)
@@ -2231,7 +2234,8 @@ def test_regla3_export_carpeta_del_worker():
     print(f"   escrit a A: {len(ch_a)} fitxers; a B: {len(ch_b)}")
     check("export: res escrit a B (la SEQ del panell)", not ch_b)
     check("export: review_result.json a A", any(r.endswith("CHECK/data/review_result.json") for r in rel))
-    check("export: RESULTATS/datapackage.json a A", any(r.endswith("RESULTATS/datapackage.json") for r in rel))
+    check("export: HTML a A", any(r.endswith("RESULTATS/Informe.html") for r in rel))
+    check("export: paquet només a petició", not any(r.endswith("datapackage.json") for r in rel))
 
 
 def test_regla3_quantificar_es_buida():

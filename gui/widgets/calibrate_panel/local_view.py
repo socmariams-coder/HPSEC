@@ -73,7 +73,12 @@ class LocalView(QDialog):
                 if j==10:
                     item.setForeground(QColor('#ad3022' if m['blocked'] else '#934700' if m['reason'] else '#09695f'))
                 table.setItem(i,j,item)
+        table.ensurePolished()
         table.resizeColumnsToContents()
+        for col, header in enumerate(headers):
+            values = [header] + [table.item(row,col).text() for row in range(table.rowCount())]
+            width = max(table.fontMetrics().horizontalAdvance(v) for v in values)
+            table.setColumnWidth(col,max(table.columnWidth(col),width+30))
         table.horizontalHeader().setStretchLastSection(True)
         table.setMaximumHeight(210)
         layout.addWidget(table)
